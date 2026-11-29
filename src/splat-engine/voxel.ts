@@ -37,6 +37,9 @@ export interface Shape {
   pieceAt?: (p: Vec3) => number
 }
 
+/** How squarely a cell must face a part's `away` way to be left out: the cosine of 45 degrees. */
+export const AWAY_FACING = Math.SQRT1_2
+
 /** One part of a voxel scene: a shape, its paint and the bone that carries it. */
 export interface VoxelPart {
   /** The part's shape, as a distance function. */
@@ -53,6 +56,11 @@ export interface VoxelPart {
   opacity?: number
   /** Casts no shadow on other parts (thin things far from the ground, like birds). */
   noShadow?: boolean
+  /**
+   * A way it is never seen from (the outside of a dollhouse wall, which is taken away whenever the view is out there):
+   * cells facing that way, by more than `AWAY_FACING`, are left out. Light and shadows still go by the whole shape.
+   */
+  away?: Vec3
   /** A color (sRGB, 0–1) that gathers in its hollows and creases, as moss or dirt does. Needs the light's `crevice` to find them. */
   grime?: Vec3
   /** Takes none of the scene's `cover`: water, glass, anything that moves through it or was just made. */
@@ -1120,6 +1128,7 @@ export function buildVoxels(spec: VoxelSpec): Built {
       // leaving a row of holes wherever the sheet stepped from one layer of the grid to the next
       if (spec.trueShell && (d * s) / Math.max(Math.hypot(g[0], g[1], g[2]), 2 * e) <= -s) return
       const n = norm(g)
+      if (part.away && n[0] * part.away[0] + n[1] * part.away[1] + n[2] * part.away[2] > AWAY_FACING) return
       const p: Vec3 = [x, y, z]
       let base = typeof part.color === 'function' ? part.color(p, n) : part.color
       if (part.ink && !part.glow && inkedAt(part.ink, Math.round(x / s), Math.round(y / s), Math.round(z / s), n, pi * 13 + 5)) base = part.ink.color ?? inkOf(base)

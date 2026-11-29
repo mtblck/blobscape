@@ -450,6 +450,11 @@ export interface PartDoc {
    * each lose the face inside the other and leave a hole (Matt saw black windows by day, 2026-11-21).
    */
   laid?: boolean
+  /**
+   * Never seen from below (a dollhouse's floor slab, a tabletop on legs): cells facing down are left out, as a
+   * cutaway wall's outside is (`AWAY_FACING`). Light and shadows still go by the whole shape.
+   */
+  noUnderside?: boolean
   /** A color that gathers in its corners and cracks, as moss or soot does. */
   grime?: string
   /** Takes none of the scene's `cover`: water, glass, a fresh fire. */
@@ -1261,7 +1266,7 @@ export function checkScene(doc: unknown): string[] {
     }
     if (piecesIn(p.paint) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
     if (p.bone !== undefined) bone(p.bone, `${at}.bone`)
-    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
+    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
     litWhen(p.lit, `${at}.lit`)
     if (p.unlit !== undefined) {
       if (p.lit === undefined) bad(`${at}.unlit`, 'is for a part that says when it is lit (lit)')
@@ -2347,6 +2352,13 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   const bankBones = banks.map((_, mi) => Array.from({ length: BANK_BONES }, (_, k) => bankBone(mi, k)))
   const haze = doc.air?.haze
   const cutaways = (doc.bones ?? []).flatMap((b, i) => (b.cutaway ? [i + 1] : []))
+  // a cutaway wall is taken away whenever the view is outside it, so its outside is never seen and is not cut: the way
+  // out is the one `cutAway` tests, from the view's target to the wall's bone, on the level
+  const awayOf = new Map((doc.bones ?? []).flatMap((b): [string, Vec3][] => {
+    if (!b.cutaway) return []
+    const ox = b.at[0] - doc.camera.target[0], oz = b.at[2] - doc.camera.target[2], l = Math.hypot(ox, oz)
+    return l > 1e-6 ? [[b.name, [ox / l, 0, oz / l]]] : []
+  }))
 
   return {
     name: doc.name,
@@ -2385,7 +2397,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
         return {
         shape, color: t && typeof paint === 'function' ? (q: Vec3, n: Vec3) => paint(t.back(q), t.backDir(n)) : paint, bone: p.bone ?? 'land', glow: p.glow, laid: p.laid, noShadow: p.noShadow,
         grime: p.grime === undefined ? undefined : unit(p.grime), bare: p.bare,
-        glass: p.glass, strokes: p.strokes,
+        glass: p.glass, strokes: p.strokes, away: p.noUnderside ? [0, -1, 0] : awayOf.get(p.bone ?? 'land'),
         ink: p.ink && { kind: p.ink.kind, amount: p.ink.amount, color: p.ink.color === undefined ? undefined : unit(p.ink.color) },
         }
       })

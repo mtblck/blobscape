@@ -4620,6 +4620,12 @@
        "doc": "Laid on other parts (a pane on its frame): its own face is cut whole, and the face under it is what is left out.\n`litFor` sets it on a lamp's part it has put out: a glowing pane and the dark frame it lies in would otherwise\neach lose the face inside the other and leave a hole (Matt saw black windows by day, 2026-11-21)."
       },
       {
+       "name": "noUnderside",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Never seen from below (a dollhouse's floor slab, a tabletop on legs): cells facing down are left out, as a\ncutaway wall's outside is (`AWAY_FACING`). Light and shadows still go by the whole shape."
+      },
+      {
        "name": "grime",
        "optional": true,
        "type": "string",
@@ -7996,6 +8002,12 @@
      ]
     },
     {
+     "name": "AWAY_FACING",
+     "kind": "const",
+     "doc": "How squarely a cell must face a part's `away` way to be left out: the cosine of 45 degrees.",
+     "type": "number"
+    },
+    {
      "name": "VoxelPart",
      "kind": "interface",
      "doc": "One part of a voxel scene: a shape, its paint and the bone that carries it.",
@@ -8038,6 +8050,12 @@
        "optional": true,
        "type": "boolean",
        "doc": "Casts no shadow on other parts (thin things far from the ground, like birds)."
+      },
+      {
+       "name": "away",
+       "optional": true,
+       "type": "Vec3",
+       "doc": "A way it is never seen from (the outside of a dollhouse wall, which is taken away whenever the view is out there):\ncells facing that way, by more than `AWAY_FACING`, are left out. Light and shadows still go by the whole shape."
       },
       {
        "name": "grime",
