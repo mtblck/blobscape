@@ -128,6 +128,12 @@
        "doc": "The side of its cubes while the stage draws blocks (`setBlocks`), where it was cut on a grid of its own; left out, the look's `cell`."
       },
       {
+       "name": "grid",
+       "optional": true,
+       "type": "number",
+       "doc": "The side of the grid its blobs stand on (voxel.ts `Built.grid`): blocks finer than that fill each blob's square, so its rows never show as gaps (blocks.ts `BlockSource.grid`)."
+      },
+      {
        "name": "hole",
        "optional": true,
        "type": "BlockHole",
@@ -1613,51 +1619,6 @@
      "signatures": [
       {
        "code": "snapAnchor(kept: SnapAnchor | undefined, o: Orbit): SnapAnchor"
-      }
-     ]
-    },
-    {
-     "name": "RoomBox",
-     "kind": "interface",
-     "doc": "A room the view is held inside (`SceneDoc.camera.inside`): its inside, from its least corner to its greatest.",
-     "props": [
-      {
-       "name": "from",
-       "type": "readonly [number, number, number]",
-       "doc": "Its lowest corner."
-      },
-      {
-       "name": "to",
-       "type": "readonly [number, number, number]",
-       "doc": "Its highest corner."
-      }
-     ]
-    },
-    {
-     "name": "ROOM_CLEAR",
-     "kind": "const",
-     "doc": "How close the eye may come to a room's walls, floor and ceiling, and how near it may come to what it looks at.",
-     "type": "0.15"
-    },
-    {
-     "name": "ROOM_NEAREST",
-     "kind": "const",
-     "doc": "How close the eye may come to a room's walls, floor and ceiling, and how near it may come to what it looks at.",
-     "type": "0.3"
-    },
-    {
-     "name": "ROOM_ELEVATION",
-     "kind": "const",
-     "doc": "How far a view from inside a room may look up or down, in degrees: never through the ceiling or under the floor.",
-     "type": "[number, number]"
-    },
-    {
-     "name": "keepInside",
-     "kind": "function",
-     "doc": "An orbit held inside a room (Matt, 2026-11-29: a diorama seen from inside, where turning turns within the room): the\ntarget is kept in the room, the view's height kept within `ROOM_ELEVATION`, and the eye drawn in toward the target\nuntil it stands `ROOM_CLEAR` inside every wall, so turning the view about the target sweeps it across the room, the\nwall behind the eye never coming between them.",
-     "signatures": [
-      {
-       "code": "keepInside(o: Orbit, room: RoomBox): Orbit"
       }
      ]
     }
@@ -3975,12 +3936,12 @@
        "name": "grid",
        "optional": true,
        "type": "number",
-       "doc": "The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of\nopen water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as\na bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene that is all big surfaces seen close\n(a room from inside) takes a coarser one, or its finest detail passes what a phone holds."
+       "doc": "The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of\nopen water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as\na bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene of big surfaces seen from both\nsides (a room seen as a dollhouse) takes a coarser one, or its finest detail passes what a phone holds."
       },
       {
        "name": "camera",
-       "type": "Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }",
-       "doc": "Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop. `inside` makes\nit a view from inside a room (Matt, 2026-11-29): the box `from` to `to` is where the eye may stand (the room's open\nfloor, clear of what lines its walls), and the view is held within it as it turns (splat-core/orbit.ts\n`keepInside`), so turning about the target turns within the room. What faces away from it outside it is never\nseen, and is not cut (voxel.ts `inside`)."
+       "type": "Orbit & { swing?: number }",
+       "doc": "Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop."
       },
       {
        "name": "outdoors",
@@ -4582,6 +4543,12 @@
        "optional": true,
        "type": "(\"tree\" | \"crystal\" | \"night\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"space\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
        "doc": "With `prop`, what the prop is and how it behaves, from the fixed list (tags.ts): kinds such as tree, rock or lamp\nfor search, and qualities the shared recipes act on (leafy, evergreen, floats)."
+      },
+      {
+       "name": "cutaway",
+       "optional": true,
+       "type": "boolean",
+       "doc": "A wall of a room seen from outside, as a dollhouse's (Matt, 2026-11-29): it is taken away (size 0) whenever the\nview looks at the room from its side, so the room is open toward the eye however the view turns. Its outside is\nthe way from the view's target to the bone's place, on the level, so put the bone at the wall's middle."
       }
      ]
     },
@@ -4976,6 +4943,15 @@
        "signatures": [
         {
          "code": "blow(sk: Skeleton, t: number, wind: readonly [number, number], wrap?: { at: readonly [number, number]; half: number }, level?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "cutAway",
+       "doc": "Takes away (size 0) each wall marked `cutaway` that stands between the view and the room: the bone's place lies\nthe way the eye is from `target` (on the level), so a room seen from outside is open toward the eye as a\ndollhouse's is. Call it after posing and before `sk.update()`.",
+       "signatures": [
+        {
+         "code": "cutAway(sk: Skeleton, eye: readonly [number, number, number], target: readonly [number, number, number]): void"
         }
        ]
       },
@@ -7138,7 +7114,7 @@
      "doc": "The height rain and snow start from with the clouds left out (Matt, 2026-11-21: clouds close over a small scene\nlooked strange, the koi pond's nearly touching its tree and bamboo): over the top of the picture as the view\nstarts, wherever in their square they come down, so they fall in from above the frame.",
      "signatures": [
       {
-       "code": "aboveView(camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }): number"
+       "code": "aboveView(camera: Orbit & { swing?: number }): number"
       }
      ]
     },
@@ -7165,7 +7141,7 @@
      "doc": "Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one\nswarm, for any scene. Given a `square`, it falls over that alone (the outdoors seen through a room's window).",
      "signatures": [
       {
-       "code": "falling(kind: \"snow\" | \"rain\", camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }, count?: number, top?: number, square?: FallSquare): SpeckDoc"
+       "code": "falling(kind: \"snow\" | \"rain\", camera: Orbit & { swing?: number }, count?: number, top?: number, square?: FallSquare): SpeckDoc"
       }
      ]
     },
@@ -7175,7 +7151,7 @@
      "doc": "Where cloud `i` floats for a view: its flat underside at `cloudBase`, over the scene.",
      "signatures": [
       {
-       "code": "cloudAt(i: number, camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }): Vec3"
+       "code": "cloudAt(i: number, camera: Orbit & { swing?: number }): Vec3"
       }
      ]
     },
@@ -7204,7 +7180,7 @@
      "doc": "The weather for a view, as three descriptions laid over any scene: the clouds, the rain and the snow. Each holds\nthe most there can be; `poseWeather` shows the share a sky asks for. Rain and snow start at `top` (the clouds'\nundersides, or `aboveView` for a sky with its clouds left out). Compile them with the scene's `ground`, so what\nfalls lands on the scene.",
      "signatures": [
       {
-       "code": "weatherDocs(camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }, loop: number, look?: CloudLook, top?: number, square?: FallSquare): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc }"
+       "code": "weatherDocs(camera: Orbit & { swing?: number }, loop: number, look?: CloudLook, top?: number, square?: FallSquare): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc }"
       }
      ]
     },
@@ -8429,12 +8405,6 @@
        "optional": true,
        "type": "{ at: Vec3; r: number }",
        "doc": "Where the eye goes: within `r` of `at` the grid is as fine as `spacing`; further out it is twice as coarse, with\ndiscs twice the size, so the subject keeps its detail and the rest is painted broadly in a quarter of the blobs. Only parts at least\neight cells across every way go coarse: a thinner one could miss every coarse cell."
-      },
-      {
-       "name": "inside",
-       "optional": true,
-       "type": "{ from: Vec3; to: Vec3 }",
-       "doc": "A room the scene is only ever seen from inside (`SceneDoc.camera.inside`): cells outside its box that face away\nfrom it (the back of a wall, the underside of the floor, the far side of a tree outside the window) are never seen\nand are left out, about half of a room's blobs. Shadows and light still go by the shapes."
       },
       {
        "name": "eye",
@@ -12969,6 +12939,12 @@
        "doc": "The side of this source's blocks, where it was cut on a grid of its own (a finer cut of the place underfoot); left out, the look's `cell`."
       },
       {
+       "name": "grid",
+       "optional": true,
+       "type": "number",
+       "doc": "The side of the grid its blobs stand on (voxel.ts `Built.grid`, times the size it was set down at). Where it is wider\nthan a block, each blob also fills the cells of its own square along its plane (`rowFill`), so blocks finer than the\ncut never show the rows between its blobs as gaps."
+      },
+      {
        "name": "hole",
        "optional": true,
        "type": "BlockHole",
@@ -13116,6 +13092,16 @@
      "signatures": [
       {
        "code": "faceLit(solid: (x: number, y: number, z: number) => boolean, x: number, y: number, z: number, face: number, from: readonly [number, number, number], lo: readonly number[], hi: readonly number[]): boolean"
+      }
+     ]
+    },
+    {
+     "name": "rowFill",
+     "kind": "function",
+     "doc": "Where a blob of a cut on `grid` fills cells of side `cell` besides its own, as offsets along each of its two widest\naxes: none while the blocks are as big as the grid's rows or bigger, else steps no more than half a block apart\nacross the square the blob stands for, so the squares of neighboring blobs leave no cell between them empty (Matt\nsaw a gap round every block at size 1 where a scene was cut on a grid coarser than its blocks, 2026-11-29).",
+     "signatures": [
+      {
+       "code": "rowFill(grid: number | undefined, cell: number): number[] | undefined"
       }
      ]
     },
@@ -17356,7 +17342,7 @@
     {
      "name": "gridOf",
      "kind": "function",
-     "doc": "The side of one cell for a subject: the grid the page says it was cut on, else the grid the cut records (`Built.grid`,\nfrom voxel.ts), else a share of its longest side. A guessed cell that is not the cut's own grid falls between the\nblobs' rows and leaves rows of empty cells, so blocks drawn from a cut always snap to its grid.",
+     "doc": "The side of one cell for a subject: the grid the cut records (`Built.grid`, from voxel.ts), else the grid the page\nsays it was cut on, else a share of its longest side. The cut's own grid comes first because it is the one the blobs\nstand on: a scene may be cut finer or coarser than its detail level (`SceneDoc.grid`, a room of big walls on 1.3), and\nblocks a cell smaller than the blobs' rows leave a row of empty cells between every two (Matt saw gaps between every\nblock at size 1, 2026-11-29). A guessed cell falls between the rows the same way, so it is the last resort.",
      "signatures": [
       {
        "code": "gridOf(spacing: number | undefined, centers: ArrayLike<number>, count: number, own?: number): number"
