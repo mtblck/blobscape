@@ -1,25 +1,63 @@
 /**
  * Veggie Slayer's sounds, made on the spot with Web Audio (no files): a squelchy pop for a burst, a crack for a
  * pumpkin's side, a chime for the golden sprout, a sad honk for a treat, a thud for a heart lost and a fanfare that
- * falls flat at the end. Nothing plays until the visitor has pressed Play (browsers start audio only after a press).
+ * falls flat at the end, and the music (music.ts). Nothing plays until the visitor has pressed Play (browsers start
+ * audio only after a press). Everything goes through one output, which a recording can take a copy of (`stream`).
  */
+import { Music } from './music.ts'
+
 export type Cue = 'pop' | 'crack' | 'gold' | 'treat' | 'miss' | 'combo' | 'over'
 
 type Ctx = AudioContext
 
 export class Sounds {
   private ctx?: Ctx
+  private out?: GainNode
+  private tap?: MediaStreamAudioDestinationNode
+  private music = new Music()
+  private playing = false
   on = true
 
   /** Starts audio; call it from a press. */
   wake() {
     if (typeof window === 'undefined') return
     try {
-      this.ctx ??= new AudioContext()
+      if (!this.ctx) {
+        this.ctx = new AudioContext()
+        this.out = this.ctx.createGain()
+        this.out.connect(this.ctx.destination)
+      }
       if (this.ctx.state === 'suspended') void this.ctx.resume()
+      if (this.playing) this.music.play(this.ctx, this.out!)
     } catch {
-      this.ctx = undefined
+      this.ctx = this.out = undefined
     }
+  }
+
+  /** Whether the music plays (once audio has started). */
+  set musicOn(on: boolean) {
+    this.playing = on
+    if (!on) this.music.stop()
+    else if (this.ctx && this.out && this.ctx.state === 'running') this.music.play(this.ctx, this.out)
+  }
+
+  /** How loud the music is, 0 to 1. */
+  set musicVolume(v: number) { this.music.volume = v }
+
+  /** Holds every sound while the page is out of sight, and lets it go on when it is back. */
+  set away(away: boolean) {
+    const c = this.ctx
+    if (!c || c.state === 'closed') return
+    if (away && c.state === 'running') void c.suspend()
+    else if (!away && c.state === 'suspended') void c.resume()
+  }
+
+  /** A stream of everything that plays, for a recording; none before audio has started. */
+  stream(): MediaStream | undefined {
+    const c = this.ctx
+    if (!c || !this.out || c.state === 'closed' || typeof c.createMediaStreamDestination !== 'function') return
+    if (!this.tap) { this.tap = c.createMediaStreamDestination(); this.out.connect(this.tap) }
+    return this.tap.stream
   }
 
   play(cue: Cue, pitch = 1) {
@@ -48,7 +86,7 @@ export class Sounds {
     o.frequency.exponentialRampToValueAtTime(Math.max(20, to), at + long)
     g.gain.setValueAtTime(loud, at)
     g.gain.exponentialRampToValueAtTime(0.0001, at + long)
-    o.connect(g).connect(c.destination)
+    o.connect(g).connect(this.out ?? c.destination)
     o.start(at)
     o.stop(at + long + 0.02)
   }
@@ -61,9 +99,9 @@ export class Sounds {
     f.type = 'lowpass'
     f.frequency.value = cut
     g.gain.value = loud
-    s.connect(f).connect(g).connect(c.destination)
+    s.connect(f).connect(g).connect(this.out ?? c.destination)
     s.start(at)
   }
 
-  close() { void this.ctx?.close(); this.ctx = undefined }
+  close() { this.music.stop(); void this.ctx?.close(); this.ctx = this.out = this.tap = undefined }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
-import { Button, Toggle } from '../shared/ui.tsx'
+import { Button, Slider, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import type { CreatureStage } from './creature/stage.ts'
@@ -44,6 +44,12 @@ function planeFor(w: number, h: number) {
   return { halfW: halfH * aspect, halfH, distance: halfH / Math.tan(((STAGE_FOV / 2) * Math.PI) / 180) }
 }
 
+/** The music's volume is kept for the next visit in this browser. */
+const VOLUME_KEY = 'blobscape-veggie-music-volume'
+function readVolume() {
+  try { const v = Number(localStorage.getItem(VOLUME_KEY) ?? NaN); return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5 } catch { return 0.5 }
+}
+
 function readBest() {
   try { return Math.max(0, Number(localStorage.getItem(BEST_KEY)) || 0) } catch { return 0 }
 }
@@ -69,6 +75,8 @@ export function VeggieSlayer() {
   const calm = useMemo(() => media('(prefers-reduced-motion: reduce)'), [])
   const [lessMotion, setLessMotion] = useState(calm)
   const [sound, setSound] = useState(() => params().get('sound') !== '0')
+  const [music, setMusic] = useState(() => params().get('music') !== '0')
+  const [volume, setVolume] = useState(0.5)
   const [treats, setTreats] = useState(() => params().get('treats') !== '0')
   /** A friend's score to beat, from a shared link. */
   const beat = useMemo(() => { const n = Number(params().get('beat')); return Number.isInteger(n) && n > 0 && n < 100000 ? n : 0 }, [])
@@ -95,7 +103,21 @@ export function VeggieSlayer() {
   const plane = useRef(planeFor(4, 3))
   const popupId = useRef(0)
   useEffect(() => { sounds.current.on = sound }, [sound])
-  useEffect(() => { setBest(readBest()) }, [])
+  useEffect(() => { sounds.current.musicOn = music }, [music])
+  useEffect(() => { sounds.current.musicVolume = volume }, [volume])
+  useEffect(() => { setBest(readBest()); setVolume(readVolume()) }, [])
+  const changeVolume = (v: number) => {
+    setVolume(v)
+    try { localStorage.setItem(VOLUME_KEY, String(v)) } catch { /* no storage: it lasts the visit */ }
+  }
+  // the Record button takes the music and the sounds along with the pictures
+  useEffect(() => {
+    const c = canvas.current
+    if (!c) return
+    let off: (() => void) | undefined, gone = false
+    void import('../shared/record.ts').then(({ recordSound }) => { if (!gone) off = recordSound(c, () => sounds.current.stream()) })
+    return () => { gone = true; off?.() }
+  }, [])
 
   useEffect(() => {
     let live: CreatureStage | undefined, gone = false
@@ -214,7 +236,10 @@ export function VeggieSlayer() {
   useEffect(() => { if (phase === 'over' && document.activeElement === canvas.current) again.current?.focus({ preventScroll: true }) }, [phase])
   // a game left in the background waits
   useEffect(() => {
-    const away = () => { if (document.hidden && phaseNow.current === 'playing') setPhase('paused') }
+    const away = () => {
+      if (document.hidden && phaseNow.current === 'playing') setPhase('paused')
+      sounds.current.away = document.hidden
+    }
     document.addEventListener('visibilitychange', away)
     return () => document.removeEventListener('visibilitychange', away)
   }, [])
@@ -344,7 +369,7 @@ export function VeggieSlayer() {
             }}
           />
           {/* words over the view: points, combos, hearts lost */}
-          <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div aria-hidden data-record className="pointer-events-none absolute inset-0 overflow-hidden">
             {popups.map((p) => (
               <span
                 key={p.id}
@@ -356,13 +381,16 @@ export function VeggieSlayer() {
           {/* hearts and score */}
           {(phase === 'playing' || phase === 'paused') && (
             <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2 sm:p-3">
-              <div className="flex gap-0.5 rounded-full bg-[#3a1c5a]/70 px-2 py-1" role="img" aria-label={`${hud.hearts} of ${HEARTS} hearts left`} data-testid="veggie-hearts">
+              <div className="flex gap-0.5 rounded-full bg-[#3a1c5a]/70 px-2 py-1" role="img" aria-label={`${hud.hearts} of ${HEARTS} hearts left`} data-testid="veggie-hearts" data-record>
                 {Array.from({ length: HEARTS }, (_, i) => (
                   <svg key={i} viewBox="0 0 16 16" aria-hidden className="size-5 sm:size-6"><path d="M8 14.5 2 8.6C.3 6.9.4 4.2 2.2 2.8 3.8 1.6 6.1 1.9 7.3 3.4L8 4.2l.7-.8c1.2-1.5 3.5-1.8 5.1-.6 1.8 1.4 1.9 4.1.2 5.8z" fill={i < hud.hearts ? '#ff4d6d' : 'rgba(255,255,255,0.25)'} stroke="#fff" strokeWidth={i < hud.hearts ? 1 : 0.6} /></svg>
                 ))}
               </div>
               <div className="pointer-events-auto flex items-center gap-1.5">
-                <span className="rounded-full bg-[#3a1c5a]/70 px-3 py-1 font-display text-lg text-white tabular-nums sm:text-xl" data-testid="veggie-score">{hud.score} <span className="text-sm opacity-80">pts</span></span>
+                <span className="rounded-full bg-[#3a1c5a]/70 px-3 py-1 font-display text-lg text-white tabular-nums sm:text-xl" data-testid="veggie-score" data-record>{hud.score} <span className="text-sm opacity-80">pts</span></span>
+                <button type="button" onClick={() => setMusic(!music)} className="zoom-btn" aria-pressed={music} aria-label="Music" title={music ? 'Music on' : 'Music off'} data-testid="veggie-music">
+                  <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5" fill="currentColor"><path d="M6 2.5 14 1v9.6a2.2 2.2 0 1 1-1.4-2V3.6L7.4 4.6v7.5a2.2 2.2 0 1 1-1.4-2z" />{!music && <path d="M1.5 1.5 14.5 14.5" stroke="currentColor" strokeWidth="1.6" />}</svg>
+                </button>
                 <button type="button" onClick={() => setPhase(phase === 'paused' ? 'playing' : 'paused')} className="zoom-btn" aria-label={phase === 'paused' ? 'Resume' : 'Pause'} title={phase === 'paused' ? 'Resume' : 'Pause'} data-testid="veggie-pause">
                   <svg viewBox="0 0 16 16" aria-hidden className="h-3.5 w-3.5" fill="currentColor">{phase === 'paused' ? <path d="M4 2.5v11l9-5.5z" /> : <path d="M4 2.5h3v11H4zM9 2.5h3v11H9z" />}</svg>
                 </button>
@@ -456,8 +484,13 @@ export function VeggieSlayer() {
             id: 'settings', label: 'Settings', content: (
               <div className={TAB_SECTIONS}>
                 <div>
-                  <Toggle label="Sound" checked={sound} onChange={setSound} />
-                  <p className="mt-1.5 text-xs text-ink-faint">Pops, cracks and chimes, made in the browser as they play.</p>
+                  <Toggle label="Music" checked={music} onChange={setMusic} />
+                  <div className="mt-2"><Slider label="Music volume" value={Math.round(volume * 100)} min={0} max={100} step={5} onChange={(v) => changeVolume(v / 100)} format={(v) => `${v}%`} /></div>
+                  <p className="mt-1.5 text-xs text-ink-faint">A slow, mellow loop made in the browser from notes written for the game. It starts when you press Play; the button by the score turns it off.</p>
+                </div>
+                <div>
+                  <Toggle label="Sound effects" checked={sound} onChange={setSound} />
+                  <p className="mt-1.5 text-xs text-ink-faint">Pops, cracks and chimes, made in the browser as they play. Recordings take the music and sounds you hear.</p>
                 </div>
                 <div>
                   <Toggle label="Less motion" checked={lessMotion} onChange={setLessMotion} />

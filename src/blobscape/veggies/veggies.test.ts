@@ -157,3 +157,16 @@ test('only what flies is shown, where the game has it', () => {
   for (const s of veggies.slots.values()) if (sk.size[s.bone] > 0) shown++
   assert.equal(shown, 1)
 })
+
+test('the music is one seamless loop: every note starts inside it, the same each time, and its tail folds back over the start', async () => {
+  const { BARS, BPM, LOOP, foldTail, loopNotes } = await import('./music.ts')
+  assert.equal(LOOP, (BARS * 4 * 60) / BPM)
+  const notes = loopNotes()
+  assert.deepEqual(notes, loopNotes())
+  for (const n of notes) if (!(n.at >= 0 && n.at < LOOP && n.long > 0 && n.loud > 0 && n.loud <= 1)) assert.fail(`a note out of the loop: ${JSON.stringify(n)}`)
+  for (const v of ['keys', 'bass', 'bell', 'kick', 'snare', 'hat', 'crackle']) assert.ok(notes.some((n) => n.voice === v), v)
+  // a slow, calm tempo
+  assert.ok(BPM >= 60 && BPM <= 90)
+  const s = new Float32Array([1, 2, 3, 4, 10, 20])
+  assert.deepEqual([...foldTail(s, 4)], [11, 22, 3, 4])
+})
