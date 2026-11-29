@@ -4345,6 +4345,12 @@
        "doc": "Beams of light, as from a window or a gap in the leaves, at most six: what they land on is lit by them."
       },
       {
+       "name": "windows",
+       "optional": true,
+       "type": "WindowDoc[]",
+       "doc": "Windows the sun comes in through, at most four: their beams are not written down or baked into what they land on\nbut worked out from where the sun stands at the moment (a time of day moves them, the dark puts them out), and\ndrawn as light in dusty air with a pool where they land and dust drifting in them (sunbeams.ts `SceneBeams`)."
+      },
+      {
        "name": "specks",
        "optional": true,
        "type": "SpeckDoc[]",
@@ -4422,6 +4428,69 @@
        "optional": true,
        "type": "LitWhen",
        "doc": "When it shines (rule 14): a beam of sunlight is `'day'`. Left out, always."
+      }
+     ]
+    },
+    {
+     "name": "WindowDoc",
+     "kind": "interface",
+     "doc": "A window the sun comes in through (`AirDoc.windows`).",
+     "props": [
+      {
+       "name": "at",
+       "type": "Vec3",
+       "doc": "Its middle."
+      },
+      {
+       "name": "half",
+       "type": "[number, number]",
+       "doc": "Half its width along the wall and half its height."
+      },
+      {
+       "name": "facing",
+       "type": "\"z\" | \"x\"",
+       "doc": "The axis the wall runs across: 'z' for a wall facing along z (running along x), 'x' for one facing along x."
+      },
+      {
+       "name": "color",
+       "type": "string",
+       "doc": "The beams' color."
+      },
+      {
+       "name": "strength",
+       "optional": true,
+       "type": "number",
+       "doc": "How bright the pool where they land is, 0 to 1 (0.6 when left out)."
+      },
+      {
+       "name": "seen",
+       "optional": true,
+       "type": "number",
+       "doc": "How much they are seen in the air, 0 to 1 (0.5 when left out)."
+      },
+      {
+       "name": "across",
+       "optional": true,
+       "type": "number",
+       "doc": "How many beams side by side across it, 1 to 4 (2): one a pane, say."
+      },
+      {
+       "name": "floor",
+       "optional": true,
+       "type": "number",
+       "doc": "The height of the floor they land on (0)."
+      },
+      {
+       "name": "motes",
+       "optional": true,
+       "type": "number",
+       "doc": "How many motes of dust drift in each beam, 0 to 60 (24 when left out)."
+      },
+      {
+       "name": "lit",
+       "optional": true,
+       "type": "LitWhen",
+       "doc": "When the sun comes in (rule 14): `'day'` when left out."
       }
      ]
     },
@@ -4679,7 +4748,7 @@
      "name": "PaintDoc",
      "kind": "type",
      "doc": "A part's paint: one color, or a pattern of several.",
-     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] }"
+     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] }"
     },
     {
      "name": "During",
@@ -4908,6 +4977,11 @@
        "name": "beams",
        "type": "ShaftDoc[]",
        "doc": "Its beams of light seen in the air (`ShaftDoc.seen`), those shining as it was compiled: what `SceneBeams` draws."
+      },
+      {
+       "name": "windows",
+       "type": "WindowDoc[]",
+       "doc": "Its windows the sun comes in through (`AirDoc.windows`), those shining as it was compiled: `SceneBeams` works their beams out for the sun of the moment."
       },
       {
        "name": "landed",
@@ -7448,6 +7522,12 @@
        "name": "hour",
        "type": "number",
        "doc": "The hour a live sun stands at for it (Scene Creator's Light mode sets its clock to this)."
+      },
+      {
+       "name": "sunWay",
+       "optional": true,
+       "type": "readonly [number, number, number]",
+       "doc": "The way toward the sun, in a scene's own frame, for what is worked out from where it stands (sunbeams through a\nwindow, sunbeams.ts): behind the scene and a little to its right as it is first seen, low in the morning and high in\nthe afternoon. None by night."
       }
      ]
     },
@@ -7638,7 +7718,7 @@
    "id": "sunbeams",
    "title": "Sunbeams through a window",
    "group": "scenes",
-   "doc": "Sunlight through a window as a recipe (Matt, 2026-11-29: the cabin room's sunbeams through its window and onto the\nfloor): the beams a window lets in for the scene's own sun, worked out from where the window is and where the sun\nstands, so moving either moves the beams. Each beam lights what it lands on (`ShaftDoc`, baked as the scene is cut)\nand is seen in the air as light through dust (`seen`), shines by day only, and goes as cloud comes over\n(`SceneBeams`, drawn beside the scene so every style shows it).",
+   "doc": "Sunlight through a window as a recipe (Matt, 2026-11-29: the cabin room's sunbeams through its window and onto the\nfloor): the beams a window lets in for the scene's own sun, worked out from where the window is and where the sun\nstands, so moving either moves the beams. A scene's `air.windows` are worked out live for the sun of the moment\n(Matt, 2026-11-29: simulated, not baked; a time of day moves them, `TimeOfDay.sunWay`, and none come in by night):\nlight through dust with a pool where they land and motes drifting in them (`SceneBeams`, drawn beside the scene so\nevery style shows it), going as cloud comes over. `sunThrough` also writes beams down as `ShaftDoc`s, which light\nwhat they land on as the scene is cut.",
    "entries": [
     {
      "name": "Opening",
@@ -7769,12 +7849,18 @@
      ]
     },
     {
+     "name": "MOTES",
+     "kind": "const",
+     "doc": "How many motes of dust drift in a window's beam when the window leaves it out.",
+     "type": "24"
+    },
+    {
      "name": "SceneBeams",
      "kind": "class",
-     "doc": "The beams a scene has seen in the air (`CompiledScene.beams`), drawn as one soft actor beside the scene's own, with a\nbone a beam: soft, so it stays light in the air among blocks, and every style draws it. A scene compiled for the\nnight has none. `show` puts them out as cloud comes over.",
+     "doc": "The beams a scene has seen in the air, drawn as one soft actor beside the scene's own, with a bone a beam: soft, so\nit stays light in the air among blocks, and every style draws it. Written beams (`CompiledScene.beams`) stand where\nthe description put them; a window's (`CompiledScene.windows`) are worked out here for `sun`, the way toward the sun\nof the moment (none: the sun is down or it is night, and the window lets no beam in), and carry motes of dust on bones\nof their own that drift and twinkle in the light, a function of the scene's time alone so the loop still joins.\n`show` puts it all out as cloud comes over.",
      "ctor": [
       {
-       "code": "new SceneBeams(beams: readonly ShaftDoc[])"
+       "code": "new SceneBeams(written: readonly ShaftDoc[], opts?: { windows?: readonly WindowDoc[]; sun?: Vec3; loop?: number })"
       }
      ],
      "props": [
@@ -7788,14 +7874,20 @@
      "methods": [
       {
        "name": "show",
-       "doc": "Shows the beams under `cover` of cloud (0 clear to 1 overcast). Call it each pose; it does nothing when nothing changed.",
+       "doc": "Shows the beams under `cover` of cloud (0 clear to 1 overcast) at the scene's time `t`: the motes drift on. Call it\neach pose; with no motes it does nothing when nothing changed.",
        "signatures": [
         {
-         "code": "show(cover: number): void"
+         "code": "show(cover: number, t?: number): void"
         }
        ]
       }
      ]
+    },
+    {
+     "name": "MOTE_SIZE",
+     "kind": "const",
+     "doc": "The size of a mote of dust.",
+     "type": "0.006"
     }
    ]
   },

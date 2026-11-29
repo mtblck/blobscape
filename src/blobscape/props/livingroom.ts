@@ -1,7 +1,6 @@
 import type { Vec3 } from '../../splat-core/blobs.ts'
 import type { PropDoc, SceneProject } from '../../splat-engine/project.ts'
 import type { PartDoc, SceneDoc } from '../../splat-engine/sceneDoc.ts'
-import { sunThrough } from '../../splat-engine/sunbeams.ts'
 import type { MadeProp } from './garden.ts'
 
 /**
@@ -10,7 +9,8 @@ import type { MadeProp } from './garden.ts'
  * Bookshelves line two walls, a stone fireplace has a fire going (the shared fire recipe), a rocking chair rocks a
  * little by it, a dog sleeps on the rug, and a blue bird hops in a cage on a stand. A big window beside the
  * fireplace looks out on a yard behind the cabin (`outdoors`), where the shared weather falls and lies; by day a low
- * sun comes in through it as beams through dusty air onto the floor (`sunThrough`, sunbeams.ts).
+ * sun comes in through it as beams through dusty air onto the floor, worked out for the sun of the moment
+ * (`air.windows`, sunbeams.ts), so a time of day moves them and none come in by night.
  * Each thing is a library piece written on its own (docs/scenes-from-props.md); data only, as a scene description is.
  */
 
@@ -22,7 +22,7 @@ const PALETTE = [
   '#140e0c', '#2a1a14', '#45281a', '#6b4024', '#8e5a32', '#b07a45', '#d2a368', '#f2e6cc',
   '#2b2a2e', '#55545c', '#7a726a', '#a89e92', '#d6ccbe', '#6e1c1c', '#a8322a', '#d8563a',
   '#24402a', '#3e6a3c', '#6e9a52', '#1e3a6a', '#2f6cc0', '#6aa8e8', '#7a4a1c', '#c08a3c',
-  '#e8b866', '#b8902c', '#ffb04a', '#ffe68a', '#9cc4e4', '#e8f0f4',
+  '#e8b866', '#b8902c', '#ffb04a', '#ffe68a', '#9cc4e4', '#e8f0f4', '#dcb070', '#c89a58',
 ]
 /** A clear day's sky, seen through the window. */
 const SKY: [string, string] = ['#6a9ed4', '#e0ecf4']
@@ -53,7 +53,8 @@ function made(name: string, tall: number, parts: PartDoc[], more: Partial<Pick<S
 
 const round = (v: number) => Math.round(v * 1e4) / 1e4
 
-const PLANKS = { kind: 'bands' as const, axis: 'x' as const, size: 0.17, colors: ['#8e5a32', '#6b4024', '#b07a45', '#6b4024', '#8e5a32', '#45281a'] }
+/** Pale honey floorboards, lighter and yellower than the log walls so the floor stands apart from them (Matt, 2026-11-29). */
+const PLANKS = { kind: 'boards' as const, size: [0.62, 0.13] as [number, number], colors: ['#d2a368', '#c08a3c', '#dcb070', '#c89a58'], line: '#7a4a1c' }
 /** Log walls: courses of round logs, light on the log and dark in the chinking between. */
 const LOGS = { kind: 'bands' as const, axis: 'y' as const, size: 0.055, colors: ['#8e5a32', '#b07a45', '#8e5a32', '#45281a'] }
 
@@ -110,7 +111,8 @@ export const CABIN_ROOM: PropDoc = {
       stars: { count: 30, from: [-2.4, 2.8, -4.4], to: [2.6, 4.4, -4.2], size: 0.016 },
     },
     air: {
-      shafts: sunThrough({ ...WINDOW, facing: 'z' }, SUN, { color: '#ffa850', across: 2, seen: 0.6, strength: 0.85 }),
+      // worked out live from the sun of the moment, not baked: the time of day moves them, and none come in by night
+      windows: [{ ...WINDOW, facing: 'z', color: '#ffa850', across: 2, seen: 0.6, strength: 0.85, motes: 28 }],
     },
     bones: [
       WALL('back wall', [0, 0, -1.66]),
@@ -273,43 +275,48 @@ export const SLEEPING_DOG = made('Sleeping dog', 0.3, [
 // ---- the bird in its cage ----
 
 /** Where the cage hangs from its stand's arm. */
-const CAGE: Vec3 = [0.2, 0.96, 0]
-const BARS = 12
+const CAGE: Vec3 = [0.27, 0.96, 0]
+/** The cage's radius: wide, so the gaps between bars are several cells at any detail. */
+const CAGE_R = 0.2
+/** Bars round the cage: few, so the bird shows between them at a cut's coarse grid, where a bar is a cell wide whatever its own width. */
+const BARS = 7
+/** The bird drawn a third bigger about the middle of its body: `v` is a place written for a bird its old size, from the cage's floor. */
+const B = ([x, y, z]: Vec3): Vec3 => [round(CAGE[0] + x * 1.3), round(CAGE[1] + 0.12 + (y - 0.12) * 1.3), round(z * 1.3)]
 /** A blue bird in a round brass cage hung from an iron stand: the cage sways a little, the bird hops on its perch and looks about. */
 export const BIRDCAGE = made('Birdcage on a stand', 1.5, [
   // the stand: a round foot, a pole and an arm curling over
   { shape: { kind: 'cylinder', at: [0, 0, 0], height: 0.035, r: 0.17 }, paint: '#2b2a2e' },
   { shape: { kind: 'cylinder', at: [0, 0.03, 0], height: 1.38, r: 0.018 }, paint: '#2b2a2e' },
-  { shape: { kind: 'sweep', path: [[0, 1.4, 0], [0.07, 1.47, 0], [0.16, 1.47, 0], [CAGE[0], 1.43, 0]], r: 0.014 }, paint: '#2b2a2e', noShadow: true },
+  { shape: { kind: 'sweep', path: [[0, 1.4, 0], [0.07, 1.47, 0], [0.2, 1.47, 0], [CAGE[0], 1.43, 0]], r: 0.014 }, paint: '#2b2a2e', noShadow: true },
   // the cage: a tray, rings and bars, a dome of bent bars, and its hook
-  { shape: { kind: 'cylinder', at: [CAGE[0], CAGE[1] - 0.04, 0], height: 0.04, r: 0.17 }, paint: '#b8902c', bone: 'cage' },
-  ...[CAGE[1] + 0.005, CAGE[1] + 0.27].map((y): PartDoc => ({ shape: { kind: 'ring', at: [CAGE[0], y, 0], r: 0.15, tube: 0.008 }, paint: '#b8902c', bone: 'cage', noShadow: true })),
+  { shape: { kind: 'cylinder', at: [CAGE[0], CAGE[1] - 0.04, 0], height: 0.04, r: CAGE_R + 0.02 }, paint: '#b8902c', bone: 'cage' },
+  ...[CAGE[1] + 0.005, CAGE[1] + 0.27].map((y): PartDoc => ({ shape: { kind: 'ring', at: [CAGE[0], y, 0], r: CAGE_R, tube: 0.008 }, paint: '#b8902c', bone: 'cage', noShadow: true })),
   ...Array.from({ length: BARS }, (_, k): PartDoc => {
-    const a = (k / BARS) * Math.PI * 2, x = +(CAGE[0] + 0.15 * Math.cos(a)).toFixed(4), z = +(0.15 * Math.sin(a)).toFixed(4)
+    const a = (k / BARS) * Math.PI * 2, x = +(CAGE[0] + CAGE_R * Math.cos(a)).toFixed(4), z = +(CAGE_R * Math.sin(a)).toFixed(4)
     return { shape: { kind: 'cylinder', at: [x, CAGE[1], z], height: 0.27, r: 0.006 }, paint: '#b8902c', bone: 'cage', noShadow: true }
   }),
-  ...Array.from({ length: BARS / 2 }, (_, k): PartDoc => {
-    const a = (k / (BARS / 2)) * Math.PI, c = Math.cos(a), s = Math.sin(a)
+  ...Array.from({ length: 2 }, (_, k): PartDoc => {
+    const a = (k / 2) * Math.PI + Math.PI / 4, c = Math.cos(a), s = Math.sin(a)
     const at = (r: number, y: number): Vec3 => [+(CAGE[0] + r * c).toFixed(4), y, +(r * s).toFixed(4)]
     const back = (r: number, y: number): Vec3 => [+(CAGE[0] - r * c).toFixed(4), y, +(-r * s).toFixed(4)]
-    return { shape: { kind: 'sweep', path: [at(0.15, CAGE[1] + 0.27), at(0.11, CAGE[1] + 0.36), [CAGE[0], CAGE[1] + 0.395, 0], back(0.11, CAGE[1] + 0.36), back(0.15, CAGE[1] + 0.27)], r: 0.006 }, paint: '#b8902c', bone: 'cage', noShadow: true }
+    return { shape: { kind: 'sweep', path: [at(CAGE_R, CAGE[1] + 0.27), at(CAGE_R * 0.72, CAGE[1] + 0.37), [CAGE[0], CAGE[1] + 0.41, 0], back(CAGE_R * 0.72, CAGE[1] + 0.37), back(CAGE_R, CAGE[1] + 0.27)], r: 0.006 }, paint: '#b8902c', bone: 'cage', noShadow: true }
   }),
   { shape: { kind: 'sweep', path: [[CAGE[0], CAGE[1] + 0.36, 0], [CAGE[0], 1.48, 0]], r: 0.012 }, paint: '#b8902c', bone: 'cage', noShadow: true },
   // the perch across the cage
-  { shape: { kind: 'cone', from: [CAGE[0] - 0.13, CAGE[1] + 0.08, 0], to: [CAGE[0] + 0.13, CAGE[1] + 0.08, 0], r: 0.008 }, paint: '#8e5a32', bone: 'cage', noShadow: true },
-  // the bird: a blue body with a pale breast, wings and tail, and a head that turns
-  { shape: { kind: 'ball', at: [CAGE[0], CAGE[1] + 0.125, 0], r: [0.045, 0.042, 0.035] }, paint: { kind: 'faces', top: '#2f6cc0', side: '#2f6cc0', under: '#6aa8e8', up: 0.2 }, bone: 'bird' },
-  ...[0.03, -0.03].map((z): PartDoc => ({ shape: { kind: 'ball', at: [CAGE[0] - 0.008, CAGE[1] + 0.13, z], r: [0.036, 0.026, 0.01] }, paint: '#1e3a6a', bone: 'bird', noShadow: true })),
-  { shape: { kind: 'cone', from: [CAGE[0] - 0.035, CAGE[1] + 0.115, 0], to: [CAGE[0] - 0.085, CAGE[1] + 0.085, 0], r: 0.022, rTo: 0.008 }, paint: '#1e3a6a', bone: 'tail', noShadow: true },
-  { shape: { kind: 'sphere', at: [CAGE[0] + 0.03, CAGE[1] + 0.17, 0], r: 0.03 }, paint: '#2f6cc0', bone: 'head' },
-  { shape: { kind: 'cone', from: [CAGE[0] + 0.05, CAGE[1] + 0.168, 0], to: [CAGE[0] + 0.085, CAGE[1] + 0.162, 0], r: 0.014, rTo: 0.004 }, paint: '#e8b866', bone: 'head', noShadow: true },
-  ...[0.022, -0.022].map((z): PartDoc => ({ shape: { kind: 'sphere', at: [CAGE[0] + 0.042, CAGE[1] + 0.178, z], r: 0.006 }, paint: '#140e0c', bone: 'head', noShadow: true })),
+  { shape: { kind: 'cone', from: [CAGE[0] - CAGE_R + 0.02, CAGE[1] + 0.08, 0], to: [CAGE[0] + CAGE_R - 0.02, CAGE[1] + 0.08, 0], r: 0.008 }, paint: '#8e5a32', bone: 'cage', noShadow: true },
+  // the bird: a blue body with a pale breast, wings and tail, and a head that turns; drawn a size up so it reads through the bars
+  { shape: { kind: 'ball', at: B([0, 0.125, 0]), r: [0.058, 0.054, 0.045] }, paint: { kind: 'faces', top: '#2f6cc0', side: '#2f6cc0', under: '#6aa8e8', up: 0.2 }, bone: 'bird' },
+  ...[0.039, -0.039].map((z): PartDoc => ({ shape: { kind: 'ball', at: B([-0.008, 0.13, z]), r: [0.047, 0.034, 0.013] }, paint: '#1e3a6a', bone: 'bird', noShadow: true })),
+  { shape: { kind: 'cone', from: B([-0.035, 0.115, 0]), to: B([-0.085, 0.085, 0]), r: 0.028, rTo: 0.01 }, paint: '#1e3a6a', bone: 'tail', noShadow: true },
+  { shape: { kind: 'sphere', at: B([0.03, 0.17, 0]), r: 0.039 }, paint: '#2f6cc0', bone: 'head' },
+  { shape: { kind: 'cone', from: B([0.05, 0.168, 0]), to: B([0.085, 0.162, 0]), r: 0.018, rTo: 0.005 }, paint: '#e8b866', bone: 'head', noShadow: true },
+  ...[0.022, -0.022].map((z): PartDoc => ({ shape: { kind: 'sphere', at: B([0.042, 0.178, z * 1.3]), r: 0.008 }, paint: '#140e0c', bone: 'head', noShadow: true })),
 ], {
   bones: [
     { name: 'cage', at: [CAGE[0], 1.43, 0] },
-    { name: 'bird', at: [CAGE[0], CAGE[1] + 0.085, 0], parent: 'cage' },
-    { name: 'head', at: [CAGE[0] + 0.02, CAGE[1] + 0.15, 0], parent: 'bird' },
-    { name: 'tail', at: [CAGE[0] - 0.035, CAGE[1] + 0.115, 0], parent: 'bird' },
+    { name: 'bird', at: B([0, 0.075, 0]), parent: 'cage' },
+    { name: 'head', at: B([0.02, 0.15, 0]), parent: 'bird' },
+    { name: 'tail', at: B([-0.035, 0.115, 0]), parent: 'bird' },
   ],
   moves: [
     { kind: 'sway', bone: 'cage', axis: 'z', degrees: 1.5, times: 1 },

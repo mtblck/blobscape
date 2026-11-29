@@ -398,7 +398,7 @@ export function PixelDiorama() {
       // carry on from where the wind left them)
       d.blow?.(sk, t, windAt(now, t, d.loop), undefined, now.wind)
       showHeavens(sk.size, heavens, Math.max(now.clouds, own))
-      rays?.show(Math.max(now.clouds, own))
+      rays?.show(Math.max(now.clouds, own), t)
       // a room's walls on the side the view looks in from are taken away, as a dollhouse's are
       d.cutAway?.(sk, eyeOf(stage.orbit))
       // the wind's turns and the sky's sizes come after the scene's pose worked the bones out

@@ -90,3 +90,36 @@ test('cutaway walls go when the view is on their side of the room, and only then
   // straight in front, only the front wall; a bone not marked never goes
   assert.deepEqual(gone([0, 3, 6]), ['front'])
 })
+
+test('a window\'s beams are worked out for the sun of the moment, carry drifting motes that stay in the light, and go by night', () => {
+  const room: SceneDoc = { ...ROOM, air: { windows: [{ ...WINDOW, color: '#ffe0a0', seen: 0.6, motes: 10 }] } }
+  assert.deepEqual(checkScene(room), [])
+  assert.ok(checkScene({ ...room, air: { windows: [{ ...WINDOW, facing: 'y' as 'x', color: '#ffe0a0' }] } }).some((e) => e.includes('facing')))
+  const c = compileScene(room)
+  assert.equal(c.beams.length, 0, 'nothing written down or baked')
+  assert.equal(c.windows.length, 1)
+  assert.equal(compileScene(litFor(room, true)).windows.length, 0, 'none by night')
+  // two suns, two sets of beams: a low sun throws them further into the room
+  const low = new SceneBeams(c.beams, { windows: c.windows, sun: [0.4, 0.5, -1], loop: 8 })
+  const high = new SceneBeams(c.beams, { windows: c.windows, sun: [0.1, 2, -0.4], loop: 8 })
+  const reach = (r: SceneBeams) => Math.max(...[...r.actor.blobs.center].filter((_, i) => i % 3 === 2))
+  assert.ok(reach(low) > reach(high) + 0.3)
+  assert.equal(new SceneBeams(c.beams, { windows: c.windows, loop: 8 }).actor.blobs.count, 0, 'no sun, no beams')
+  // two beams and ten motes each; motes move with the time and stay inside their beam, and the loop joins
+  const sk = low.actor.skeleton
+  assert.equal(sk.count, 2 + 20)
+  const beams = sunThrough(WINDOW, [0.4, 0.5, -1], { color: '#ffe0a0', across: 2 })
+  const at = (t: number) => { low.show(0, t); return Array.from({ length: 20 }, (_, j) => [0, 1, 2].map((k) => sk.posedHead[(2 + j) * 3 + k])) }
+  const a = at(0), b = at(2), c8 = at(8)
+  assert.ok(a.some((p, j) => Math.hypot(...p.map((v, k) => v - b[j][k])) > 0.005), 'they drift')
+  a.forEach((p, j) => assert.ok(Math.hypot(...p.map((v, k) => v - c8[j][k])) < 1e-4, 'the loop joins'))
+  for (const t of [0, 1.3, 2.9, 5.1]) at(t).forEach((p, j) => {
+    const m = beams[Math.floor(j / 10)], way = m.to.map((v, k) => v - m.from[k]), n = Math.hypot(...way)
+    const d = p.map((v, k) => v - m.from[k]), along = (d[0] * way[0] + d[1] * way[1] + d[2] * way[2]) / n
+    const off = Math.sqrt(Math.max(0, d.reduce((s, v) => s + v * v, 0) - along * along))
+    assert.ok(along > 0 && along < n && off <= m.r + 1e-6, 'inside its beam')
+  })
+  // cloud puts the motes out with the beams
+  low.show(BEAMS_GO[1], 1)
+  assert.ok([...sk.size].every((v) => v === 0))
+})

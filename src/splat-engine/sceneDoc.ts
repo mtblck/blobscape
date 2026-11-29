@@ -301,6 +301,12 @@ export interface AirDoc {
   mist?: MistDoc[]
   /** Beams of light, as from a window or a gap in the leaves, at most six: what they land on is lit by them. */
   shafts?: ShaftDoc[]
+  /**
+   * Windows the sun comes in through, at most four: their beams are not written down or baked into what they land on
+   * but worked out from where the sun stands at the moment (a time of day moves them, the dark puts them out), and
+   * drawn as light in dusty air with a pool where they land and dust drifting in them (sunbeams.ts `SceneBeams`).
+   */
+  windows?: WindowDoc[]
   /** Swarms of small things, each moving on its own, at most eight swarms and 300 specks in all. */
   specks?: SpeckDoc[]
 }
@@ -336,6 +342,30 @@ export interface ShaftDoc {
    */
   seen?: number
   /** When it shines (rule 14): a beam of sunlight is `'day'`. Left out, always. */
+  lit?: LitWhen
+}
+
+/** A window the sun comes in through (`AirDoc.windows`). */
+export interface WindowDoc {
+  /** Its middle. */
+  at: Vec3
+  /** Half its width along the wall and half its height. */
+  half: [number, number]
+  /** The axis the wall runs across: 'z' for a wall facing along z (running along x), 'x' for one facing along x. */
+  facing: 'x' | 'z'
+  /** The beams' color. */
+  color: string
+  /** How bright the pool where they land is, 0 to 1 (0.6 when left out). */
+  strength?: number
+  /** How much they are seen in the air, 0 to 1 (0.5 when left out). */
+  seen?: number
+  /** How many beams side by side across it, 1 to 4 (2): one a pane, say. */
+  across?: number
+  /** The height of the floor they land on (0). */
+  floor?: number
+  /** How many motes of dust drift in each beam, 0 to 60 (24 when left out). */
+  motes?: number
+  /** When the sun comes in (rule 14): `'day'` when left out. */
   lit?: LitWhen
 }
 
@@ -616,6 +646,11 @@ export type PaintDoc =
   | { kind: 'bands'; axis: 'x' | 'y' | 'z'; size: number; colors: string[] }
   /** Courses of bricks, tiles or planks: `size` is [length, height], `line` the color between them. */
   | { kind: 'bricks'; size: [number, number]; colors: string[]; line: string }
+  /**
+   * Floorboards seen from above: rows `size[1]` wide running along `axis` (x when left out), each board `size[0]`
+   * long and a color of its own, the ends staggered row to row, `line` the seam between. For a floor or a deck.
+   */
+  | { kind: 'boards'; size: [number, number]; colors: string[]; line: string; axis?: 'x' | 'z' }
   /** Six-sided cells `size` across, as honeycomb, scales or paving: each cell picks a color (earlier ones commoner), with `line` between cells and, if given, `deep` in the middle of each, which reads as a hollow. */
   | { kind: 'hex'; size: number; colors: string[]; line: string; deep?: string }
   /** Small flecks: each cell of `size` picks one color; earlier colors are commoner. */
@@ -1214,6 +1249,7 @@ export function checkScene(doc: unknown): string[] {
     switch (p.kind) {
       case 'bands': axis(p.axis, `${at}.axis`); num(p.size, `${at}.size`, 0.005, REACH); hexes(p.colors, `${at}.colors`, 2, 8); break
       case 'bricks': vec(p.size, `${at}.size`, 0.01, REACH, 2); hexes(p.colors, `${at}.colors`, 1, 8); hex(p.line, `${at}.line`); break
+      case 'boards': vec(p.size, `${at}.size`, 0.01, REACH, 2); hexes(p.colors, `${at}.colors`, 1, 8); hex(p.line, `${at}.line`); if (p.axis !== undefined && p.axis !== 'x' && p.axis !== 'z') bad(`${at}.axis`, `${show(p.axis)} must be 'x' or 'z'`); break
       case 'hex': num(p.size, `${at}.size`, 0.03, REACH); hexes(p.colors, `${at}.colors`, 1, 8); hex(p.line, `${at}.line`); if (p.deep !== undefined) hex(p.deep, `${at}.deep`); break
       case 'key':
         if (!obj(p.colors) || !Object.keys(p.colors).length) bad(`${at}.colors`, 'must map letters to colors')
@@ -1511,6 +1547,15 @@ export function checkScene(doc: unknown): string[] {
         opt(m.seen, `${at}.seen`, 0, 1)
         litWhen(m.lit, `${at}.lit`)
       })
+      list(air.windows, 'air.windows', 4).forEach((m, i) => {
+        if (!m) return
+        const at = `air.windows[${i}]`
+        vec(m.at, `${at}.at`); hex(m.color, `${at}.color`)
+        if (!Array.isArray(m.half) || m.half.length !== 2 || m.half.some((v: unknown) => typeof v !== 'number' || !(v >= 0.05 && v <= 3))) bad(`${at}.half`, 'must be [half width, half height], each 0.05 to 3')
+        if (m.facing !== 'x' && m.facing !== 'z') bad(`${at}.facing`, `${show(m.facing)} must be 'x' or 'z'`)
+        opt(m.strength, `${at}.strength`, 0, 1); opt(m.seen, `${at}.seen`, 0, 1); opt(m.across, `${at}.across`, 1, 4); opt(m.floor, `${at}.floor`, -REACH, REACH); opt(m.motes, `${at}.motes`, 0, 60)
+        litWhen(m.lit, `${at}.lit`)
+      })
       let specks = 0
       list(air.specks, 'air.specks', 8).forEach((m, i) => {
         if (!m) return
@@ -1692,6 +1737,18 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
         return cs[Math.floor(hash(row, col, 1) * cs.length)]
       }
     }
+    case 'boards': {
+      const cs = p.colors.map(unit), line = unit(p.line)
+      const long = Math.max(p.size[0], cell * 4), wide = Math.max(p.size[1], cell * 2.5), alongX = p.axis !== 'z'
+      return (q) => {
+        const u = alongX ? q[0] : q[2], v = alongX ? q[2] : q[0]
+        const row = Math.floor(v / wide), fv = v / wide - row
+        // the ends move along by a share of a board that changes row to row, as boards are laid
+        const along = u / long + hash(row, 0, 5), col = Math.floor(along), fu = along - col
+        if (fv < Math.min(0.3, (cell * 0.7) / wide) || fu < Math.min(0.15, (cell * 0.7) / long)) return line
+        return cs[Math.floor(hash(row, col, 6) * cs.length)]
+      }
+    }
     case 'hex': {
       const cs = p.colors.map(unit), line = unit(p.line), deep = p.deep === undefined ? undefined : unit(p.deep)
       // wide enough that the line, the cell and its hollow each get a grid cell
@@ -1837,6 +1894,8 @@ export interface CompiledScene {
   fires: FirePlan[]
   /** Its beams of light seen in the air (`ShaftDoc.seen`), those shining as it was compiled: what `SceneBeams` draws. */
   beams: ShaftDoc[]
+  /** Its windows the sun comes in through (`AirDoc.windows`), those shining as it was compiled: `SceneBeams` works their beams out for the sun of the moment. */
+  windows: WindowDoc[]
   /**
    * Raindrops of this scene's that come down on water over one loop (where it, or the `water` it was compiled with,
    * has some): where, when, and the share of its swarm before its speck (0 to 1), so a sky that shows only some of a
@@ -2368,6 +2427,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     palette,
     bones,
     beams: (doc.air?.shafts ?? []).filter((m) => (m.seen ?? 0) > 0),
+    windows: doc.air?.windows ?? [],
     fires: (doc.fires ?? []).map((f, i) => ({
       at: f.at, r: f.r, height: f.height ?? f.r * 3.6, sparks: f.sparks ?? 1.5, seed: f.seed ?? i + 1, ...(f.sheltered ? { sheltered: true } : {}),
       colors: (f.colors ?? FIRE_COLORS).map((c) => unit(c)) as FirePlan['colors'],
@@ -2602,7 +2662,7 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
   // the shared moon and stars wait for the night, and the sun for the day, as parts written out do
   const doc = withHeavens(given)
   const on = (w: LitWhen | undefined) => isLit(w, dark, lamps)
-  if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
+  if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.air?.windows ?? []).every((k) => on(k.lit ?? 'day')) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
   // a fire that is out is not there, and the lights that name the ones still burning follow them to their new places in the list
   const burning = (doc.fires ?? []).map((f) => on(f.lit)), moved = burning.map((_, i) => burning.slice(0, i).filter(Boolean).length)
   const added = new Set<string>()
@@ -2625,6 +2685,6 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
     parts,
     lights: doc.lights?.map((l) => { const { fire, ...rest } = l; const lit = on(l.lit) ? rest : { ...rest, strength: 0 }; return fire !== undefined && burning[fire] ? { ...lit, fire: moved[fire] } : lit }),
     ...(doc.fires ? { fires: doc.fires.filter((_, i) => burning[i]) } : {}),
-    air: doc.air && { ...doc.air, specks: doc.air.specks?.filter((k) => on(k.lit)), shafts: doc.air.shafts?.filter((k) => on(k.lit)) },
+    air: doc.air && { ...doc.air, specks: doc.air.specks?.filter((k) => on(k.lit)), shafts: doc.air.shafts?.filter((k) => on(k.lit)), windows: doc.air.windows?.filter((k) => on(k.lit ?? 'day')) },
   }
 }

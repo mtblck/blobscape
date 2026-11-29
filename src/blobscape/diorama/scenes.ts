@@ -202,7 +202,11 @@ const night = (palette: Rgb[]): [Rgb, Rgb] => {
 /** A scene written as a description (splat-engine/sceneDoc.ts), made ready for the page. */
 /** What the page calls the palette a scene was made with. */
 
-export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay'> = {}): Diorama {
+/**
+ * A described scene made ready for the page. `sun` is the way toward the sun its windows' beams are worked out for
+ * (sunbeams.ts): the description's own light when left out, none for `null` (a time of day with no sun up).
+ */
+export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay'> = {}, sun?: readonly number[] | null): Diorama {
   // a scene written as a day keeps its lamps as written but has no moon or stars out ('always' never lights the night's)
   const c = compileScene(more.byDay ? litFor(doc, false, 'always') : doc)
   let pond: SceneWater | undefined
@@ -256,7 +260,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     heavens: doc.heavens,
     water: c.water ? () => (pond ??= new SceneWater(c)) : undefined,
     fire: c.fires.length ? () => (flames ??= new SceneFire(c)) : undefined,
-    beams: c.beams.length ? () => (rays ??= new SceneBeams(c.beams)) : undefined,
+    beams: c.beams.length || c.windows.length ? () => (rays ??= new SceneBeams(c.beams, { windows: c.windows, sun: sun === null ? undefined : [...(sun ?? doc.light?.from ?? DEFAULT_LIGHT.dir)] as [number, number, number], loop: c.loop })) : undefined,
     // `lamps` 'always' is a day too gloomy for lamps to stay out (a storm, skyRecipes.ts `gloomy`): what waits for the dark is lit
     timed: (when, lamps) => {
       const key = `${when}|${lamps ?? ''}`
@@ -268,7 +272,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
         // at night what glows only to keep its own color (a cloud, a flower, a gull: no `lit`) takes the night's light like the rest
         const parts = time.dark ? lit.parts.map((p) => (p.glow && !p.lit ? { ...p, glow: undefined, laid: true } : p)) : lit.parts
         const at: SceneDoc = { ...lit, parts, sky: time.sky, skyReach: undefined }
-        const t = described(id, at, about, { ...more, byDay: undefined })
+        const t = described(id, at, about, { ...more, byDay: undefined }, time.sunWay ?? null)
         // its clouds keep their own color by night only as the scene was written; set at night they take the night's light
         const clouds = doc.heavens?.clouds
         const heavens = doc.heavens && { ...doc.heavens, clouds: clouds && { ...clouds, glow: clouds.glow && !time.dark } }
