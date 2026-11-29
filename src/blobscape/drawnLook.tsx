@@ -49,7 +49,7 @@ const lum = (c: readonly number[]) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c
 export interface DrawnSubject {
   /** What is in the view, once it is: its colors are gathered into flat fills for cel shading. */
   actor?: { blobs: Blobs; partOf?: ArrayLike<number> }
-  /** The side of a cell of the grid it was cut on, where it was cut on one: blocks are whole numbers of it. */
+  /** The page's detail level, for blocks only where the actor records no grid of its own (`Built.grid` comes first: a scene's `grid` cuts it finer or coarser than this). */
   spacing?: number
   /** Whether that was built with no light baked in (`unlit`), as cel shading needs. */
   plain: boolean

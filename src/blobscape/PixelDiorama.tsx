@@ -638,7 +638,7 @@ export function PixelDiorama() {
       try {
         const { built, of } = scene
         const spacing = DETAIL.find((d) => d.id === scene.detail)!.spacing
-        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: spacing * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
+        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: (built.grid ?? spacing) * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
         const sk = new Bones(built.skeleton.bones)
         const clip = recordClip('loop', sk, (k, t) => of.pose(k, t), of.loop, 24)
         const bytes = writeRiggedMeshGlb({ name: of.label, mesh, skeleton: sk, clips: [clip] })
