@@ -447,7 +447,7 @@ export function PixelDiorama() {
   // in the scene's own share of light in shade, a little cool, and all of it held under the baked light's brightest
   // (`LIT_MAX`), so only what gives its own light reaches the pixel pass's glow
   const pixelCel = useMemo<CelLook | undefined>(() => (pixels && shadedNow && !touring ? pixelCelLook(shown.sun, shown.shade ?? 0.5) : undefined), [pixels, shadedNow, touring, shown.sun, shown.shade])
-  const drawing = useDrawnLook(stage, touring ? undefined : drawnStyle, { pixelCel, palette: (shown.of ?? shown).palette.colors, actor: onStage?.built, water: !!onStage?.of.water, weather: weathered || !!onStage?.of.heavens?.clouds, spacing: DETAIL.find((d) => d.id === onStage?.detail)?.spacing, plain: !!onStage?.plain, time: timeNow, azimuth: shown.views[0].orbit.azimuth, offscreen, light: coarse, loop: shown.loop, sky: shown.finish.sky || weathered ? [styleSky[0], styleSky[1]] : undefined }, drawnKept)
+  const drawing = useDrawnLook(stage, touring ? undefined : drawnStyle, { pixelCel, palette: (shown.of ?? shown).palette.colors, actor: onStage?.built, water: !!onStage?.of.water, weather: weathered || !!onStage?.of.heavens?.clouds, spacing: (DETAIL.find((d) => d.id === onStage?.detail)?.spacing ?? NaN) * (onStage?.of.coarser ?? 1) || undefined, plain: !!onStage?.plain, time: timeNow, azimuth: shown.views[0].orbit.azimuth, offscreen, light: coarse, loop: shown.loop, sky: shown.finish.sky || weathered ? [styleSky[0], styleSky[1]] : undefined }, drawnKept)
   // The color behind the canvas is the new scene's as soon as its cut is in hand, a moment before the canvas holds
   // anything but the old scene: it showed behind the old picture, then the transition laid the old picture and its
   // own backdrop back over it, then gave way to the new (Matt saw the backdrop change, change back and change again,
@@ -646,7 +646,7 @@ export function PixelDiorama() {
       try {
         const { built, of } = scene
         const spacing = DETAIL.find((d) => d.id === scene.detail)!.spacing
-        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: spacing * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
+        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: spacing * (scene.of.coarser ?? 1) * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
         const sk = new Bones(built.skeleton.bones)
         const clip = recordClip('loop', sk, (k, t) => of.pose(k, t), of.loop, 24)
         const bytes = writeRiggedMeshGlb({ name: of.label, mesh, skeleton: sk, clips: [clip] })
