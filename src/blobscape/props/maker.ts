@@ -6,7 +6,7 @@ import type { MadeProp } from './garden.ts'
 /**
  * The maker's world (Matt, 2026-11-29: "envision yourself as a grand creator, looking down upon their creations"), seen
  * from high above as its maker sees it. A round world floats in a starry void, half made. Its far half is finished and
- * alive: meadows, a lake whose river pours off the edge and falls away into stardust, a village with lit windows, a
+ * alive: meadows, a lake whose river pours off the edge as a waterfall into a cloud of spray, a village with lit windows, a
  * windmill, orchards and sheep. Its near half is still bare clay ruled with chalk, where a timber frame stands
  * waiting for walls, clay trees wait for their color, a deer of light gathers out of motes and breaks up again, and
  * lumps of rock rise out of the void to the ragged edge. The maker's brush hangs over the line between, painting
@@ -59,7 +59,7 @@ function made(name: string, tall: number, parts: PartDoc[], more: Partial<Pick<S
 const R = 2
 const SLAB = 0.32
 /** The lake in the finished half, and the river that runs from it to the edge, where it falls. */
-const LAKE: ShapeDoc = { kind: 'ball', at: [-0.85, -0.05, 0.2], r: [0.6, 0.2, 0.46] }
+const LAKE: ShapeDoc = { kind: 'ball', at: [-0.85, -0.05, 0.2], r: [0.53, 0.2, 0.46] }
 const RIVER: ShapeDoc = { kind: 'sweep', path: [[-0.9, -0.06, 0.6], [-1.04, -0.06, 0.98], [-0.96, -0.06, 1.38], [-1.06, -0.06, 2.1]], r: 0.1 }
 /** Where the river leaves the edge, for the waterfall. */
 export const LIP: Vec3 = [-1.0, -0.05, 1.79]
@@ -119,7 +119,7 @@ export const MAKERS_VOID: PropDoc = {
     air: {
       specks: [{ kind: 'dust', count: 70, from: [-4.2, -4.2, -4], to: [4.2, -1.2, 3.4], colors: ['#f4f2ff', '#a8c4ff', '#ffe08a', '#8a6ac8'], size: 0.02, glow: true }],
     },
-    water: { level: LEVEL, from: [-1.55, -0.32], to: [-0.3, 1.98], color: '#2f78bc', sky: ['#2a2160', '#4a3790'], clear: 0.45, ripple: 3, deep: 0.05 },
+    water: { level: LEVEL, from: [-1.4, -0.32], to: [-0.3, 1.74], color: '#2f78bc', sky: ['#2a2160', '#4a3790'], clear: 0.45, ripple: 3, deep: 0.05 },
     parts: [
       // the world: its top slab and the rock under it, with the lake, the river and the ragged unmade edge cut away
       {
@@ -409,26 +409,57 @@ export const RISING_ROCKS: PropDoc = made('Rising rocks', 2, LUMPS.flatMap(([at,
 
 // ---- the waterfall ----
 
-/** Streams of water and the motes they turn into, under the lip of the edge. */
-const STREAMS = 7
+/** Where the falling water's strands run across its width, and the way each falls: over the lip, out, and straight down. */
+const SHEET_X = [-0.1, -0.05, 0, 0.05, 0.1]
+const FALL_PATH = (x: number): Vec3[] => [[x, 0, -0.06], [x, -0.03, 0.04], [x, -0.13, 0.12], [x, -0.45, 0.19], [x, -1.08, 0.22]]
+/** The white streaks that run down the falling water, so it is seen to fall, and the puffs of its cloud of spray. */
+const STREAKS = 8
+/** How far down its way each streak is as the loop starts, the way it goes (from the top of the fall), and so where it is drawn: a `pass` draws its thing at its phase along the way. */
+const STREAK_PHASE = (i: number) => round(((i * 3) % STREAKS) / STREAKS)
+const STREAK_BY: Vec3 = [0, -0.98, 0.12]
+const STREAK_AT = (i: number, x = 0): Vec3 => [x, round(-0.08 + STREAK_PHASE(i) * STREAK_BY[1]), round(0.17 + STREAK_PHASE(i) * STREAK_BY[2])]
+const PUFFS: [Vec3, number][] = [
+  [[0, -1.12, 0.22], 0.12], [[-0.13, -1.08, 0.2], 0.09], [[0.14, -1.1, 0.24], 0.1], [[0.02, -1.06, 0.36], 0.09],
+  [[-0.06, -1.2, 0.3], 0.1], [[0.1, -1.2, 0.12], 0.08], [[-0.16, -1.16, 0.34], 0.07], [[0.2, -1.04, 0.36], 0.06],
+]
+const DROPS = 6
 /**
- * A waterfall pouring over the world's edge into the void: streams of water falling and thinning out as they go, foam
- * at the lip, and the spray at the bottom turning into stardust that drifts away. Set it down at the lip of a river.
+ * A waterfall pouring over an edge: the river bulges white over the lip, falls as one sheet that curves out and down
+ * with white streaks running down it, and ends in a billowing cloud of spray with droplets thrown out of it. Nothing
+ * catches it: set it down at the lip of a river that runs off a floating world.
  */
-export const STARFALL: PropDoc = made('Starfall waterfall', 1.6, [
-  { shape: { kind: 'join', shapes: [[-0.07, 0.01], [0.03, 0.03], [0.08, -0.01], [-0.02, -0.02]].map(([x, z]): ShapeDoc => ({ kind: 'sphere', at: [x, -0.02, z], r: 0.045 })) }, paint: '#f3ece0', noShadow: true, bare: true },
-  ...Array.from({ length: STREAMS }, (_, i): PartDoc => ({ shape: { kind: 'ball', at: [round(((i % 3) - 1) * 0.05), -0.12, round(0.02 + (i % 2) * 0.03)], r: [0.045, 0.13, 0.035] }, paint: i % 3 === 1 ? '#f3ece0' : '#86ccef', bone: `stream${i}`, glow: true, lit: 'always', noShadow: true, bare: true })),
-  ...Array.from({ length: 6 }, (_, i): PartDoc => ({ shape: { kind: 'sphere', at: [round(((i % 3) - 1) * 0.12), -1.3, round(0.06 + (i % 2) * 0.1)], r: 0.022 }, paint: i % 2 ? '#f4f2ff' : '#a8c4ff', bone: `mote${i}`, glow: true, lit: 'always', noShadow: true, bare: true })),
+export const EDGE_WATERFALL: PropDoc = made('Waterfall over the edge', 1.35, [
+  // white water over the lip
+  { shape: { kind: 'join', shapes: SHEET_X.map((x): ShapeDoc => ({ kind: 'ball', at: [x, -0.01, -0.01], r: [0.05, 0.035, 0.06] })) }, paint: { kind: 'speckle', size: 0.02, colors: ['#f3ece0', '#86ccef', '#f4f2ff'] }, noShadow: true, bare: true },
+  // the falling sheet
+  { shape: { kind: 'join', shapes: SHEET_X.map((x): ShapeDoc => ({ kind: 'sweep', path: FALL_PATH(x), r: 0.028, rTo: 0.04 })) }, paint: { kind: 'clumps', size: 0.05, base: '#2f78bc', colors: ['#86ccef', '#163e70'], amount: 0.4, seed: 3 }, noShadow: true, bare: true },
+  // streaks running down it
+  ...Array.from({ length: STREAKS }, (_, i): PartDoc => {
+    const x = SHEET_X[(i * 3) % SHEET_X.length]
+    return { shape: { kind: 'ball', at: STREAK_AT(i, x), r: [0.026, 0.09, 0.035] }, paint: i % 3 ? '#f4f2ff' : '#86ccef', bone: `streak${i}`, noShadow: true, bare: true }
+  }),
+  // the cloud of spray at the foot
+  ...[0, 1, 2].map((k): PartDoc => ({ shape: { kind: 'join', shapes: PUFFS.filter((_, i) => i % 3 === k).map(([at, r]): ShapeDoc => ({ kind: 'sphere', at, r })) }, paint: { kind: 'speckle', size: 0.025, colors: k % 2 ? ['#f4f2ff', '#a8c4ff'] : ['#d8e8f6', '#f4f2ff', '#86ccef'] }, bone: `puff${k}`, noShadow: true, bare: true })),
+  // droplets thrown out of it
+  ...Array.from({ length: DROPS }, (_, i): PartDoc => ({ shape: { kind: 'sphere', at: [0, -1.1, 0.24], r: 0.018 }, paint: i % 2 ? '#f4f2ff' : '#86ccef', bone: `spray${i}`, noShadow: true, bare: true })),
 ], {
   bones: [
-    ...Array.from({ length: STREAMS }, (_, i): BoneDoc => ({ name: `stream${i}`, at: [0, -0.12, 0.02] })),
-    ...Array.from({ length: 6 }, (_, i): BoneDoc => ({ name: `mote${i}`, at: [0, -1.3, 0.06] })),
+    ...Array.from({ length: STREAKS }, (_, i): BoneDoc => ({ name: `streak${i}`, at: STREAK_AT(i) })),
+    ...[0, 1, 2].map((i): BoneDoc => ({ name: `puff${i}`, at: [0, -1.12, 0.26] })),
+    ...Array.from({ length: DROPS }, (_, i): BoneDoc => ({ name: `spray${i}`, at: [0, -1.1, 0.24] })),
   ],
   moves: [
-    ...Array.from({ length: STREAMS }, (_, i): MoveDoc => ({ kind: 'pass', bone: `stream${i}`, by: [0, -1.25, 0.12], times: 6, phase: round(i / STREAMS) })),
-    ...Array.from({ length: 6 }, (_, i): MoveDoc => ({ kind: 'drift', bone: `mote${i}`, by: [round(((i % 3) - 1) * 0.3), -0.5, 0.2], times: 3, grow: [1, 0.2], phase: round(i / 6) })),
+    // down the sheet, following its curve closely enough: out a little as they fall
+    ...Array.from({ length: STREAKS }, (_, i): MoveDoc => ({ kind: 'pass', bone: `streak${i}`, by: STREAK_BY, times: 6, phase: STREAK_PHASE(i) })),
+    // the spray billows
+    ...[0, 1, 2].map((i): MoveDoc => ({ kind: 'pulse', bone: `puff${i}`, size: [0.8, 1.12], times: 3 + i, phase: round(i / 3) })),
+    // and throws droplets out and away
+    ...Array.from({ length: DROPS }, (_, i): MoveDoc => {
+      const a = (i / DROPS) * 2 * Math.PI
+      return { kind: 'drift', bone: `spray${i}`, by: [round(0.32 * Math.cos(a)), round(0.12 + (i % 3) * 0.06), round(0.18 + 0.22 * Math.sin(a))], times: 4, grow: [1, 0.2], phase: round(i / DROPS) }
+    }),
   ],
-}, 0.6, [0, -1.3, 0])
+}, 0.6, [0, -1.32, 0])
 
 /** The maker's world's pieces as the library lists them. */
 export const MAKER_MADE: MadeProp[] = [
@@ -441,7 +472,7 @@ export const MAKER_MADE: MadeProp[] = [
   { id: 'clay-pine', tags: ['tree', 'evergreen'], kind: 'prop', about: 'A pine of bare clay in three tiers, waiting for its color', prop: CLAY_PINE },
   { id: 'dreamed-deer', tags: ['animal', 'magic'], kind: 'prop', group: 'living', about: 'A deer of golden light that gathers out of drifting motes, stands with its antlers up, and breaks into motes again', prop: DREAMED_DEER },
   { id: 'rising-rocks', tags: ['rock', 'floats'], kind: 'prop', about: 'Lumps of rock rising slowly out of the void, turning as they come up, and gone at the top', prop: RISING_ROCKS },
-  { id: 'starfall', tags: ['magic'], kind: 'prop', about: 'A waterfall pouring over an edge into the void, its spray turning to stardust as it falls', prop: STARFALL },
+  { id: 'edge-waterfall', tags: ['thing'], kind: 'prop', about: 'A waterfall pouring over the edge of a floating world: white water at the lip, one falling sheet streaked white, and a billowing cloud of spray at its foot', prop: EDGE_WATERFALL },
 ]
 
 /** A point on the world's top `k` of the way out at `a` degrees round from +x toward +z. */
@@ -474,7 +505,7 @@ export const MAKER_PROJECT: SceneProject = {
     { prop: 'haystack', at: [-0.75, 0, -1.4], turn: 0, size: 0.5 },
     { prop: 'lily-pad', at: [-0.95, LEVEL, 0.1], turn: 0, size: 0.6 },
     { prop: 'lily-pad-in-flower', at: [-0.7, LEVEL, 0.35], turn: 70, size: 0.6 },
-    { prop: 'starfall', at: [LIP[0], round(LIP[1] - 1.3), LIP[2]], turn: 0, size: 1 },
+    { prop: 'edge-waterfall', at: [LIP[0], round(LIP[1] - 1.32), LIP[2]], turn: 0, size: 1 },
     // the unmade half: a cottage going up, clay trees, a deer being dreamed, rocks rising to the ragged edge
     { prop: 'unfinished-cottage', at: [1.0, 0, -0.75], turn: -25, size: 0.85 },
     { prop: 'clay-tree', at: [0.85, 0, 0.35], turn: 0, size: 0.75 },
