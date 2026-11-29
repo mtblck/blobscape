@@ -7,7 +7,7 @@ export { paletteUnder } from '../../splat-engine/sceneWeather.ts'
 /** The engine's `SceneWeather` for a Diorama scene: its rain, snow and clouds, made once and posed by time and sky. */
 export class SceneWeather extends Weather {
   constructor(d: Diorama, options: { overhead?: boolean } = {}) {
-    super({ loop: d.loop, view: d.views[0].orbit, heavens: d.heavens, ground: d.ground, lying: d.lying, bones: d.bones, water: d.water?.(), sun: d.sun, lights: d.lights(0) }, options)
+    super({ loop: d.loop, view: d.views[0].orbit, heavens: d.heavens, ground: d.ground, lying: d.lying, bones: d.bones, water: d.water?.(), sun: d.sun, lights: d.lights(0), outdoors: d.outdoors }, options)
   }
 }
 
@@ -32,8 +32,11 @@ export function underSky(d: Diorama, sky: () => SkyState, calm = false): Diorama
       return [skyUnder(top, s, f), skyUnder(low, s, f)]
     },
     hazeAt: (distance) => {
-      const s = sky(), h = hazeUnder(s, distance)
-      if (!h) return d.haze
+      const s = sky(), got = hazeUnder(s, distance)
+      if (!got) return d.haze
+      // seen from inside a room the air is clear: the haze starts past the far wall, out of the window
+      const past = d.inside ? Math.max(...d.inside.to.map((v, k) => v - d.inside!.from[k])) : 0
+      const h = { from: got.from + past, to: got.to + past }
       // the air is the color of the sky low down, so what is far fades into it
       const low = skyUnder((d.skyAt?.(0) ?? d.sky)[1], s).map((v) => linear(v / 255)) as [number, number, number]
       return { color: low, from: Math.min(h.from, d.haze?.from ?? Infinity), to: Math.min(h.to, d.haze?.to ?? Infinity) }

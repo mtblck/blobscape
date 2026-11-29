@@ -72,3 +72,38 @@ export function snapAnchor(kept: SnapAnchor | undefined, o: Orbit): SnapAnchor {
   const view = `${o.azimuth}|${o.elevation}|${o.distance}`
   return kept && kept.view === view ? kept : { at: [o.target[0], o.target[1], o.target[2]], view }
 }
+
+/** A room the view is held inside (`SceneDoc.camera.inside`): its inside, from its least corner to its greatest. */
+export interface RoomBox {
+  /** Its lowest corner. */
+  from: readonly [number, number, number]
+  /** Its highest corner. */
+  to: readonly [number, number, number]
+}
+
+/** How close the eye may come to a room's walls, floor and ceiling, and how near it may come to what it looks at. */
+export const ROOM_CLEAR = 0.15, ROOM_NEAREST = 0.3
+/** How far a view from inside a room may look up or down, in degrees: never through the ceiling or under the floor. */
+export const ROOM_ELEVATION: [number, number] = [-15, 55]
+
+/**
+ * An orbit held inside a room (Matt, 2026-11-29: a diorama seen from inside, where turning turns within the room): the
+ * target is kept in the room, the view's height kept within `ROOM_ELEVATION`, and the eye drawn in toward the target
+ * until it stands `ROOM_CLEAR` inside every wall, so turning the view about the target sweeps it across the room, the
+ * wall behind the eye never coming between them.
+ */
+export function keepInside(o: Orbit, room: RoomBox): Orbit {
+  const lo = room.from.map((v) => v + ROOM_CLEAR), hi = room.to.map((v) => v - ROOM_CLEAR)
+  const target = o.target.map((v, k) => Math.min(hi[k], Math.max(lo[k], v))) as [number, number, number]
+  const elevation = Math.min(ROOM_ELEVATION[1], Math.max(ROOM_ELEVATION[0], o.elevation))
+  const az = (o.azimuth * Math.PI) / 180, el = (elevation * Math.PI) / 180
+  const way = [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)]
+  // the furthest along that way from the target the eye can stand and still be inside
+  let reach = Infinity
+  for (let k = 0; k < 3; k++) {
+    if (way[k] > 1e-9) reach = Math.min(reach, (hi[k] - target[k]) / way[k])
+    else if (way[k] < -1e-9) reach = Math.min(reach, (lo[k] - target[k]) / way[k])
+  }
+  const distance = Math.max(Math.min(ROOM_NEAREST, reach), Math.min(o.distance, reach))
+  return { ...o, target, elevation, distance }
+}

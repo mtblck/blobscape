@@ -273,6 +273,12 @@ export interface VoxelSpec {
    * eight cells across every way go coarse: a thinner one could miss every coarse cell.
    */
   focus?: { at: Vec3; r: number }
+  /**
+   * A room the scene is only ever seen from inside (`SceneDoc.camera.inside`): cells outside its box that face away
+   * from it (the back of a wall, the underside of the floor, the far side of a tree outside the window) are never seen
+   * and are left out, about half of a room's blobs. Shadows and light still go by the shapes.
+   */
+  inside?: { from: Vec3; to: Vec3 }
   /** Where `glass` parts are looked at from: the scene's camera. */
   eye?: Vec3
   /** The sky a `glass` part mirrors where its mirror line meets nothing: [overhead, at the horizon]. Dark when left out. */
@@ -1080,6 +1086,7 @@ export function buildVoxels(spec: VoxelSpec): Built {
   const blobs = new Blobs(4096)
   const parts: number[] = []
   const e = s * 0.5
+  const room = spec.inside
   spec.parts.forEach((part, pi) => {
     const { sdf, min, max } = part.shape
     // parts on the same bone never move apart, so a cell buried in a neighbor is never seen
@@ -1121,6 +1128,13 @@ export function buildVoxels(spec: VoxelSpec): Built {
       if (spec.trueShell && (d * s) / Math.max(Math.hypot(g[0], g[1], g[2]), 2 * e) <= -s) return
       const n = norm(g)
       const p: Vec3 = [x, y, z]
+      if (room) {
+        // the face is seen from some point of the room's box only if it faces some corner of it: the most it faces any is
+        // at the corner furthest along its normal, so a face turned away from that one by more than a cell is never seen
+        let most = 0
+        for (let k = 0; k < 3; k++) most += n[k] * ((n[k] > 0 ? room.to[k] : room.from[k]) - p[k])
+        if (most < -s) return
+      }
       let base = typeof part.color === 'function' ? part.color(p, n) : part.color
       if (part.ink && !part.glow && inkedAt(part.ink, Math.round(x / s), Math.round(y / s), Math.round(z / s), n, pi * 13 + 5)) base = part.ink.color ?? inkOf(base)
       let color = base

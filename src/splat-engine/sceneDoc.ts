@@ -89,13 +89,27 @@ export interface SceneDoc {
    */
   huge?: boolean
   /**
-   * The grid it is cut on, as a share of the detail's own: 0.5 to 1, 1 when left out. A small subject in a scene of
+   * The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of
    * open water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as
-   * a bigger subject's would. It costs blobs: 0.72 is about twice as many.
+   * a bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene that is all big surfaces seen close
+   * (a room from inside) takes a coarser one, or its finest detail passes what a phone holds.
    */
   grid?: number
-  /** Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop. */
-  camera: Orbit & { swing?: number }
+  /**
+   * Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop. `inside` makes
+   * it a view from inside a room (Matt, 2026-11-29): the box `from` to `to` is where the eye may stand (the room's open
+   * floor, clear of what lines its walls), and the view is held within it as it turns (splat-core/orbit.ts
+   * `keepInside`), so turning about the target turns within the room. What faces away from it outside it is never
+   * seen, and is not cut (voxel.ts `inside`).
+   */
+  camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }
+  /**
+   * For a scene inside a room with a window: the stretch of the outdoors seen through it, a square `at` [x, z] with
+   * `half` its half side, open to the sky up to `top`. The shared weather falls and lies only there, so it rains
+   * outside the window and never in the room, and the scene keeps its time of day and weather though its land is
+   * `indoor`.
+   */
+  outdoors?: { at: [number, number]; half: number; top: number }
   /** Things that move. The land itself needs none: parts with no bone stand still. */
   bones?: BoneDoc[]
   /** Everything in the scene, each a shape with its paint. */
@@ -319,6 +333,14 @@ export interface ShaftDoc {
   color: string
   /** How bright, 0 to 1 (0.6 when left out). */
   strength?: number
+  /**
+   * How much the beam is seen in the air itself, as light through dust, 0 to 1 (0, only what it lands on, when left
+   * out): faint blobs along it and a pool of light where it lands, drawn by sunbeams.ts `SceneBeams` beside the scene
+   * (so every style shows them, blocks too), which cloud over the sky puts out.
+   */
+  seen?: number
+  /** When it shines (rule 14): a beam of sunlight is `'day'`. Left out, always. */
+  lit?: LitWhen
 }
 
 /**
@@ -681,6 +703,8 @@ export interface FireDoc {
   lit?: LitWhen
   /** Another fire of the same size burns differently with another seed. */
   seed?: number
+  /** Under a roof (a hearth, a lantern): rain, snow and wind never reach it, so it burns as it is whatever the weather. */
+  sheltered?: boolean
 }
 
 /** The colors of a fire when a scene names none: deep orange, orange, yellow, white-hot. */
@@ -912,7 +936,7 @@ export function checkScene(doc: unknown): string[] {
   opt(doc.skyReach, 'skyReach', 0.05, 1)
   opt(doc.disc, 'disc', 0.4, 1)
   for (const k of ['trueShell', 'big', 'huge']) if (doc[k] !== undefined && typeof doc[k] !== 'boolean') bad(k, 'must be true or false')
-  opt(doc.grid, 'grid', 0.5, 1)
+  opt(doc.grid, 'grid', 0.5, 1.5)
   if (doc.look !== undefined) {
     if (!obj(doc.look)) bad('look', 'must be an object')
     else {
@@ -937,6 +961,23 @@ export function checkScene(doc: unknown): string[] {
     num(doc.camera.azimuth, 'camera.azimuth', -360, 360)
     num(doc.camera.elevation, 'camera.elevation', -10, 89)
     opt(doc.camera.swing, 'camera.swing', 0, 60)
+    if (doc.camera.inside !== undefined) {
+      const room = doc.camera.inside
+      if (!obj(room)) bad('camera.inside', 'must be an object')
+      else if (vec(room.from, 'camera.inside.from') && vec(room.to, 'camera.inside.to')) {
+        const [a, b] = [room.from as Vec3, room.to as Vec3]
+        if (a.some((v, k) => b[k] - v < 0.5)) bad('camera.inside', 'must run from its least corner to its greatest, at least 0.5 each way')
+        else if (Array.isArray(doc.camera.target) && (doc.camera.target as Vec3).some((v, k) => v <= a[k] || v >= b[k])) bad('camera.target', 'must be inside camera.inside')
+      }
+    }
+  }
+  if (doc.outdoors !== undefined) {
+    if (!obj(doc.outdoors)) bad('outdoors', 'must be an object')
+    else {
+      const o = doc.outdoors
+      if (!Array.isArray(o.at) || o.at.length !== 2 || o.at.some((v: unknown) => typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > REACH)) bad('outdoors.at', `must be [x, z] within ${REACH} of the middle`)
+      num(o.half, 'outdoors.half', 0.3, REACH); num(o.top, 'outdoors.top', 0.2, REACH * 2)
+    }
   }
 
   const names = new Set<string>()
@@ -1393,6 +1434,7 @@ export function checkScene(doc: unknown): string[] {
       if (f.colors !== undefined) hexes(f.colors, `${at}.colors`, 4, 4)
       opt(f.sparks, `${at}.sparks`, 0, 8)
       litWhen(f.lit, `${at}.lit`)
+      if (f.sheltered !== undefined && typeof f.sheltered !== 'boolean') bad(`${at}.sheltered`, 'must be true or false')
       if (f.seed !== undefined && (typeof f.seed !== 'number' || !Number.isInteger(f.seed) || f.seed < 0 || f.seed > 9999)) bad(`${at}.seed`, 'must be a whole number from 0 to 9999')
     })
   }
@@ -1467,6 +1509,8 @@ export function checkScene(doc: unknown): string[] {
         if (!m) return
         const at = `air.shafts[${i}]`
         vec(m.from, `${at}.from`); vec(m.to, `${at}.to`); num(m.r, `${at}.r`, 0.02, 1); hex(m.color, `${at}.color`); opt(m.strength, `${at}.strength`, 0, 1)
+        opt(m.seen, `${at}.seen`, 0, 1)
+        litWhen(m.lit, `${at}.lit`)
       })
       let specks = 0
       list(air.specks, 'air.specks', 8).forEach((m, i) => {
@@ -1786,6 +1830,8 @@ export interface CompiledScene {
   water?: WaterPlan
   /** The scene's fires, with their defaults filled in: what `SceneFire` plays. */
   fires: FirePlan[]
+  /** Its beams of light seen in the air (`ShaftDoc.seen`), those shining as it was compiled: what `SceneBeams` draws. */
+  beams: ShaftDoc[]
   /**
    * Raindrops of this scene's that come down on water over one loop (where it, or the `water` it was compiled with,
    * has some): where, when, and the share of its swarm before its speck (0 to 1), so a sky that shows only some of a
@@ -1872,6 +1918,8 @@ export interface FirePlan {
   sparks: number
   /** What tells it from another fire of the same size. */
   seed: number
+  /** Under a roof: the weather never reaches it. */
+  sheltered?: boolean
   /** The scene's lights that are this fire's (their places among `lights`), each with the flicker it falls back on, which the fire's own burning takes the place of. */
   lights: { index: number; flicker?: { by: number; times: number } }[]
 }
@@ -2306,8 +2354,9 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     swing: doc.camera.swing ?? 0,
     palette,
     bones,
+    beams: (doc.air?.shafts ?? []).filter((m) => (m.seen ?? 0) > 0),
     fires: (doc.fires ?? []).map((f, i) => ({
-      at: f.at, r: f.r, height: f.height ?? f.r * 3.6, sparks: f.sparks ?? 1.5, seed: f.seed ?? i + 1,
+      at: f.at, r: f.r, height: f.height ?? f.r * 3.6, sparks: f.sparks ?? 1.5, seed: f.seed ?? i + 1, ...(f.sheltered ? { sheltered: true } : {}),
       colors: (f.colors ?? FIRE_COLORS).map((c) => unit(c)) as FirePlan['colors'],
       lights: lights.flatMap((l, index) => (l.fire === i ? [{ index, ...(l.flicker ? { flicker: l.flicker } : {}) }] : [])),
     })),
@@ -2354,7 +2403,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const ra = (az * Math.PI) / 180, re = (el * Math.PI) / 180
       const eye: Vec3 = [tg[0] + dist * Math.sin(ra) * Math.cos(re), tg[1] + dist * Math.sin(re), tg[2] + dist * Math.cos(ra) * Math.cos(re)]
       const sky: [Vec3, Vec3] | undefined = doc.sky ? [unit(doc.sky[0]), unit(doc.sky[1])] : doc.air?.haze ? [unit(doc.air.haze.color), unit(doc.air.haze.color)] : undefined
-      return { bones, parts, spacing, light, loose: looseAir(doc.air), beams, lamps, cover, eye, sky, focus: doc.focus, disc: doc.disc, trueShell: doc.trueShell }
+      return { bones, parts, spacing, light, loose: looseAir(doc.air), beams, lamps, cover, eye, sky, focus: doc.focus, disc: doc.disc, trueShell: doc.trueShell, inside: doc.camera.inside }
     },
     empty(built) {
       const seen = new Set<number>()
@@ -2533,7 +2582,7 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
   // the shared moon and stars wait for the night, and the sun for the day, as parts written out do
   const doc = withHeavens(given)
   const on = (w: LitWhen | undefined) => isLit(w, dark, lamps)
-  if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
+  if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
   // a fire that is out is not there, and the lights that name the ones still burning follow them to their new places in the list
   const burning = (doc.fires ?? []).map((f) => on(f.lit)), moved = burning.map((_, i) => burning.slice(0, i).filter(Boolean).length)
   const added = new Set<string>()
@@ -2556,6 +2605,6 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
     parts,
     lights: doc.lights?.map((l) => { const { fire, ...rest } = l; const lit = on(l.lit) ? rest : { ...rest, strength: 0 }; return fire !== undefined && burning[fire] ? { ...lit, fire: moved[fire] } : lit }),
     ...(doc.fires ? { fires: doc.fires.filter((_, i) => burning[i]) } : {}),
-    air: doc.air && { ...doc.air, specks: doc.air.specks?.filter((k) => on(k.lit)) },
+    air: doc.air && { ...doc.air, specks: doc.air.specks?.filter((k) => on(k.lit)), shafts: doc.air.shafts?.filter((k) => on(k.lit)) },
   }
 }

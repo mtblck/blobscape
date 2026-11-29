@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { STAGE_FOV, placeCamera, snapAnchor, type Orbit, type SnapAnchor } from './orbit.ts'
+import { ROOM_CLEAR, ROOM_ELEVATION, STAGE_FOV, keepInside, placeCamera, snapAnchor, type Orbit, type SnapAnchor } from './orbit.ts'
 import { snapShift } from './pixel.ts'
 
 /** The art-grid shift `snap` makes for the world point `at`, seen from `o` on art `w` × `h` pixels. */
@@ -49,4 +49,22 @@ test('snapAnchor: a pan keeps the anchor where it was in the world; a turn or zo
   assert.equal(snapAnchor(a, { ...o, target: [2, 2, 3] }), a)
   assert.deepEqual(snapAnchor(a, { ...o, target: [2, 2, 3], azimuth: 11 }).at, [2, 2, 3])
   assert.deepEqual(snapAnchor(a, { ...o, target: [2, 2, 3], distance: 3 }).at, [2, 2, 3])
+})
+
+test('a view held inside a room keeps its eye within the walls, its target in the room and its height in bounds', () => {
+  const room = { from: [-1.6, 0, -1.6], to: [1.6, 2.3, 1.6] } as const
+  for (let az = -180; az < 180; az += 15) {
+    for (const el of [-40, 0, 20, 70]) {
+      const o = keepInside({ target: [0.2, 0.9, -0.3], distance: 6, azimuth: az, elevation: el }, room)
+      const a = (o.azimuth * Math.PI) / 180, e = (o.elevation * Math.PI) / 180
+      const eye = [o.target[0] + o.distance * Math.sin(a) * Math.cos(e), o.target[1] + o.distance * Math.sin(e), o.target[2] + o.distance * Math.cos(a) * Math.cos(e)]
+      eye.forEach((v, k) => assert.ok(v >= room.from[k] + ROOM_CLEAR - 1e-9 && v <= room.to[k] - ROOM_CLEAR + 1e-9, `eye ${eye} at ${az}°, ${el}°`))
+      assert.ok(o.elevation >= ROOM_ELEVATION[0] && o.elevation <= ROOM_ELEVATION[1])
+    }
+  }
+  // a view already inside is left as it is
+  const near = { target: [0, 0.9, 0] as [number, number, number], distance: 0.8, azimuth: 30, elevation: 10 }
+  assert.deepEqual(keepInside(near, room), near)
+  // a target outside is brought in
+  assert.ok(keepInside({ ...near, target: [5, 0.9, 0] }, room).target[0] <= room.to[0] - ROOM_CLEAR)
 })

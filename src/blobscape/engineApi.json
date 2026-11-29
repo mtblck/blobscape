@@ -1615,6 +1615,51 @@
        "code": "snapAnchor(kept: SnapAnchor | undefined, o: Orbit): SnapAnchor"
       }
      ]
+    },
+    {
+     "name": "RoomBox",
+     "kind": "interface",
+     "doc": "A room the view is held inside (`SceneDoc.camera.inside`): its inside, from its least corner to its greatest.",
+     "props": [
+      {
+       "name": "from",
+       "type": "readonly [number, number, number]",
+       "doc": "Its lowest corner."
+      },
+      {
+       "name": "to",
+       "type": "readonly [number, number, number]",
+       "doc": "Its highest corner."
+      }
+     ]
+    },
+    {
+     "name": "ROOM_CLEAR",
+     "kind": "const",
+     "doc": "How close the eye may come to a room's walls, floor and ceiling, and how near it may come to what it looks at.",
+     "type": "0.15"
+    },
+    {
+     "name": "ROOM_NEAREST",
+     "kind": "const",
+     "doc": "How close the eye may come to a room's walls, floor and ceiling, and how near it may come to what it looks at.",
+     "type": "0.3"
+    },
+    {
+     "name": "ROOM_ELEVATION",
+     "kind": "const",
+     "doc": "How far a view from inside a room may look up or down, in degrees: never through the ceiling or under the floor.",
+     "type": "[number, number]"
+    },
+    {
+     "name": "keepInside",
+     "kind": "function",
+     "doc": "An orbit held inside a room (Matt, 2026-11-29: a diorama seen from inside, where turning turns within the room): the\ntarget is kept in the room, the view's height kept within `ROOM_ELEVATION`, and the eye drawn in toward the target\nuntil it stands `ROOM_CLEAR` inside every wall, so turning the view about the target sweeps it across the room, the\nwall behind the eye never coming between them.",
+     "signatures": [
+      {
+       "code": "keepInside(o: Orbit, room: RoomBox): Orbit"
+      }
+     ]
     }
    ]
   },
@@ -3930,12 +3975,18 @@
        "name": "grid",
        "optional": true,
        "type": "number",
-       "doc": "The grid it is cut on, as a share of the detail's own: 0.5 to 1, 1 when left out. A small subject in a scene of\nopen water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as\na bigger subject's would. It costs blobs: 0.72 is about twice as many."
+       "doc": "The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of\nopen water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as\na bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene that is all big surfaces seen close\n(a room from inside) takes a coarser one, or its finest detail passes what a phone holds."
       },
       {
        "name": "camera",
-       "type": "Orbit & { swing?: number }",
-       "doc": "Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop."
+       "type": "Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }",
+       "doc": "Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop. `inside` makes\nit a view from inside a room (Matt, 2026-11-29): the box `from` to `to` is where the eye may stand (the room's open\nfloor, clear of what lines its walls), and the view is held within it as it turns (splat-core/orbit.ts\n`keepInside`), so turning about the target turns within the room. What faces away from it outside it is never\nseen, and is not cut (voxel.ts `inside`)."
+      },
+      {
+       "name": "outdoors",
+       "optional": true,
+       "type": "{ at: [number, number]; half: number; top: number }",
+       "doc": "For a scene inside a room with a window: the stretch of the outdoors seen through it, a square `at` [x, z] with\n`half` its half side, open to the sky up to `top`. The shared weather falls and lies only there, so it rains\noutside the window and never in the room, and the scene keeps its time of day and weather though its land is\n`indoor`."
       },
       {
        "name": "bones",
@@ -4398,6 +4449,18 @@
        "optional": true,
        "type": "number",
        "doc": "How bright, 0 to 1 (0.6 when left out)."
+      },
+      {
+       "name": "seen",
+       "optional": true,
+       "type": "number",
+       "doc": "How much the beam is seen in the air itself, as light through dust, 0 to 1 (0, only what it lands on, when left\nout): faint blobs along it and a pool of light where it lands, drawn by sunbeams.ts `SceneBeams` beside the scene\n(so every style shows them, blocks too), which cloud over the sky puts out."
+      },
+      {
+       "name": "lit",
+       "optional": true,
+       "type": "LitWhen",
+       "doc": "When it shines (rule 14): a beam of sunlight is `'day'`. Left out, always."
       }
      ]
     },
@@ -4701,6 +4764,12 @@
        "optional": true,
        "type": "number",
        "doc": "Another fire of the same size burns differently with another seed."
+      },
+      {
+       "name": "sheltered",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Under a roof (a hearth, a lantern): rain, snow and wind never reach it, so it burns as it is whatever the weather."
       }
      ]
     },
@@ -4861,6 +4930,11 @@
        "name": "fires",
        "type": "FirePlan[]",
        "doc": "The scene's fires, with their defaults filled in: what `SceneFire` plays."
+      },
+      {
+       "name": "beams",
+       "type": "ShaftDoc[]",
+       "doc": "Its beams of light seen in the air (`ShaftDoc.seen`), those shining as it was compiled: what `SceneBeams` draws."
       },
       {
        "name": "landed",
@@ -5134,6 +5208,12 @@
        "name": "seed",
        "type": "number",
        "doc": "What tells it from another fire of the same size."
+      },
+      {
+       "name": "sheltered",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Under a roof: the weather never reaches it."
       },
       {
        "name": "lights",
@@ -7058,17 +7138,34 @@
      "doc": "The height rain and snow start from with the clouds left out (Matt, 2026-11-21: clouds close over a small scene\nlooked strange, the koi pond's nearly touching its tree and bamboo): over the top of the picture as the view\nstarts, wherever in their square they come down, so they fall in from above the frame.",
      "signatures": [
       {
-       "code": "aboveView(camera: Orbit & { swing?: number }): number"
+       "code": "aboveView(camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }): number"
+      }
+     ]
+    },
+    {
+     "name": "FallSquare",
+     "kind": "interface",
+     "doc": "A square of ground [x, z] with its half side, which what falls is kept over (`SceneDoc.outdoors`: outside a room's window).",
+     "props": [
+      {
+       "name": "at",
+       "type": "readonly [number, number]",
+       "doc": "Its middle, [x, z]."
+      },
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half its width."
       }
      ]
     },
     {
      "name": "falling",
      "kind": "function",
-     "doc": "Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one swarm, for any scene.",
+     "doc": "Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one\nswarm, for any scene. Given a `square`, it falls over that alone (the outdoors seen through a room's window).",
      "signatures": [
       {
-       "code": "falling(kind: \"snow\" | \"rain\", camera: Orbit & { swing?: number }, count?: number, top?: number): SpeckDoc"
+       "code": "falling(kind: \"snow\" | \"rain\", camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }, count?: number, top?: number, square?: FallSquare): SpeckDoc"
       }
      ]
     },
@@ -7078,7 +7175,7 @@
      "doc": "Where cloud `i` floats for a view: its flat underside at `cloudBase`, over the scene.",
      "signatures": [
       {
-       "code": "cloudAt(i: number, camera: Orbit & { swing?: number }): Vec3"
+       "code": "cloudAt(i: number, camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }): Vec3"
       }
      ]
     },
@@ -7107,7 +7204,7 @@
      "doc": "The weather for a view, as three descriptions laid over any scene: the clouds, the rain and the snow. Each holds\nthe most there can be; `poseWeather` shows the share a sky asks for. Rain and snow start at `top` (the clouds'\nundersides, or `aboveView` for a sky with its clouds left out). Compile them with the scene's `ground`, so what\nfalls lands on the scene.",
      "signatures": [
       {
-       "code": "weatherDocs(camera: Orbit & { swing?: number }, loop: number, look?: CloudLook, top?: number): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc }"
+       "code": "weatherDocs(camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }, loop: number, look?: CloudLook, top?: number, square?: FallSquare): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc }"
       }
      ]
     },
@@ -7217,6 +7314,12 @@
        "optional": true,
        "type": "readonly [number, number, number]",
        "doc": "The way to the scene's sun, which shades snow lying on faces turned from it."
+      },
+      {
+       "name": "outdoors",
+       "optional": true,
+       "type": "{ at: readonly [number, number]; half: number; top: number }",
+       "doc": "For a room with a window (`SceneDoc.outdoors`): the square outside it, open to the sky up to `top`. Rain and snow\nfall over it alone, from that height, and snow lies only there, so nothing falls or lies in the room."
       },
       {
        "name": "lights",
@@ -7544,6 +7647,171 @@
      "signatures": [
       {
        "code": "showHeavens(size: Float32Array, bones: HeavenBones, cover: number): void"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sunbeams",
+   "title": "Sunbeams through a window",
+   "group": "scenes",
+   "doc": "Sunlight through a window as a recipe (Matt, 2026-11-29: the cabin room's sunbeams through its window and onto the\nfloor): the beams a window lets in for the scene's own sun, worked out from where the window is and where the sun\nstands, so moving either moves the beams. Each beam lights what it lands on (`ShaftDoc`, baked as the scene is cut)\nand is seen in the air as light through dust (`seen`), shines by day only, and goes as cloud comes over\n(`SceneBeams`, drawn beside the scene so every style shows it).",
+   "entries": [
+    {
+     "name": "Opening",
+     "kind": "interface",
+     "doc": "A window or other opening the sun comes in through.",
+     "props": [
+      {
+       "name": "at",
+       "type": "Vec3",
+       "doc": "Its middle."
+      },
+      {
+       "name": "half",
+       "type": "[number, number]",
+       "doc": "Half its width along the wall and half its height."
+      },
+      {
+       "name": "facing",
+       "type": "\"z\" | \"x\"",
+       "doc": "The axis the wall runs across: 'z' for a wall facing along z (running along x), 'x' for one facing along x."
+      }
+     ]
+    },
+    {
+     "name": "BeamLook",
+     "kind": "interface",
+     "doc": "How the beams look: their color, how bright where they land, how much they are seen in the air, and how many across.",
+     "props": [
+      {
+       "name": "color",
+       "type": "string",
+       "doc": "Their color, a palette color."
+      },
+      {
+       "name": "strength",
+       "optional": true,
+       "type": "number",
+       "doc": "How bright what they land on is lit, 0 to 1 (0.6)."
+      },
+      {
+       "name": "seen",
+       "optional": true,
+       "type": "number",
+       "doc": "How much they are seen in the air, 0 to 1 (0.5)."
+      },
+      {
+       "name": "across",
+       "optional": true,
+       "type": "number",
+       "doc": "How many beams side by side across the opening (2): one a pane, say."
+      },
+      {
+       "name": "floor",
+       "optional": true,
+       "type": "number",
+       "doc": "The height of the floor they land on (0)."
+      },
+      {
+       "name": "lit",
+       "optional": true,
+       "type": "LitWhen",
+       "doc": "When they shine ('day')."
+      }
+     ]
+    },
+    {
+     "name": "sunThrough",
+     "kind": "function",
+     "doc": "The beams the sun lets in through `opening`: `sun` is the way toward the sun (a scene's `light.from`), which must\nstand above the horizon. Each starts on the opening, side by side across it, and runs away from the sun until it\nmeets the floor. Nothing when the sun is below the horizon.",
+     "signatures": [
+      {
+       "code": "sunThrough(opening: Opening, sun: Vec3, look: BeamLook): ShaftDoc[]"
+      }
+     ]
+    },
+    {
+     "name": "BEAMS_GO",
+     "kind": "const",
+     "doc": "The cover at which beams seen in the air start to fade, and at which they are gone.",
+     "type": "[number, number]"
+    },
+    {
+     "name": "beamsUnder",
+     "kind": "const",
+     "doc": "How much of a beam is seen under a sky with `cover` of cloud, 0 to 1.",
+     "type": "(cover: number) => number"
+    },
+    {
+     "name": "BeamBlob",
+     "kind": "interface",
+     "doc": "One blob of a beam seen in the air, or of the pool of light it leaves where it lands.",
+     "props": [
+      {
+       "name": "center",
+       "type": "Vec3",
+       "doc": "Its middle."
+      },
+      {
+       "name": "scale",
+       "type": "Vec3",
+       "doc": "Its size along its own three axes."
+      },
+      {
+       "name": "quat",
+       "type": "Quat",
+       "doc": "How it is turned."
+      },
+      {
+       "name": "color",
+       "type": "Vec3",
+       "doc": "Its color, 0 to 1 (sRGB)."
+      },
+      {
+       "name": "opacity",
+       "type": "number",
+       "doc": "How much it covers, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "beamBlobs",
+     "kind": "function",
+     "doc": "A beam seen in the air (`ShaftDoc.seen`): faint blobs drawn out along it from where it comes in to where it lands,\noverlapping by half so it reads as one shaft of light through dust, thinning toward where it lands; then a pool of\nflat blobs on the floor where it lands, as wide as the beam across and drawn out along the way it goes.",
+     "signatures": [
+      {
+       "code": "beamBlobs(m: ShaftDoc): BeamBlob[]"
+      }
+     ]
+    },
+    {
+     "name": "SceneBeams",
+     "kind": "class",
+     "doc": "The beams a scene has seen in the air (`CompiledScene.beams`), drawn as one soft actor beside the scene's own, with a\nbone a beam: soft, so it stays light in the air among blocks, and every style draws it. A scene compiled for the\nnight has none. `show` puts them out as cloud comes over.",
+     "ctor": [
+      {
+       "code": "new SceneBeams(beams: readonly ShaftDoc[])"
+      }
+     ],
+     "props": [
+      {
+       "name": "actor",
+       "readonly": true,
+       "type": "Actor",
+       "doc": "The actor to hand the stage beside the scene's (`Stage.setActor`'s extras)."
+      }
+     ],
+     "methods": [
+      {
+       "name": "show",
+       "doc": "Shows the beams under `cover` of cloud (0 clear to 1 overcast). Call it each pose; it does nothing when nothing changed.",
+       "signatures": [
+        {
+         "code": "show(cover: number): void"
+        }
+       ]
       }
      ]
     }
@@ -8161,6 +8429,12 @@
        "optional": true,
        "type": "{ at: Vec3; r: number }",
        "doc": "Where the eye goes: within `r` of `at` the grid is as fine as `spacing`; further out it is twice as coarse, with\ndiscs twice the size, so the subject keeps its detail and the rest is painted broadly in a quarter of the blobs. Only parts at least\neight cells across every way go coarse: a thinner one could miss every coarse cell."
+      },
+      {
+       "name": "inside",
+       "optional": true,
+       "type": "{ from: Vec3; to: Vec3 }",
+       "doc": "A room the scene is only ever seen from inside (`SceneDoc.camera.inside`): cells outside its box that face away\nfrom it (the back of a wall, the underside of the floor, the far side of a tree outside the window) are never seen\nand are left out, about half of a room's blobs. Shadows and light still go by the shapes."
       },
       {
        "name": "eye",

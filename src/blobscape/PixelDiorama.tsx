@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Orbit } from '../splat-core/view.ts'
+import { keepInside, type RoomBox } from '../splat-core/orbit.ts'
 import { Magnifier, TourStrip } from './diorama/HowItsMade.tsx'
 import { TOUR, clay, kept } from './diorama/tour.ts'
 import type { CelLook } from '../splat-core/cel.ts'
@@ -58,7 +59,11 @@ declare global {
 }
 
 /** The view `orbit`, rocked `swing` degrees to either side once every `loop` seconds, as it is at `t`. */
-const swung = (orbit: Orbit, swing: number, loop: number, t: number): Orbit => (swing ? { ...orbit, azimuth: orbit.azimuth + Math.sin((t / loop) * Math.PI * 2) * swing } : orbit)
+const swung = (orbit: Orbit, swing: number, loop: number, t: number, room?: RoomBox): Orbit => {
+  const o = swing ? { ...orbit, azimuth: orbit.azimuth + Math.sin((t / loop) * Math.PI * 2) * swing } : orbit
+  // rocked inside a room, the view still never leaves it
+  return room ? keepInside(o, room) : o
+}
 
 
 /**
@@ -194,10 +199,15 @@ export function PixelDiorama() {
   glowNow.current = glow
   // the view as a shared link gives it: one of the scene's views, turned and zoomed from there (`?view=`, `?orbit=`)
   const [view, setView] = useState(() => diorama.views.find((v) => v.id === new URLSearchParams(location.search).get('view'))?.id ?? diorama.views[0].id)
-  const [orbit, setOrbit] = useState<Orbit>(() => {
+  // a scene seen from inside a room holds every view within it (`keepInside`): turning turns within the room
+  const room = useRef(diorama.inside)
+  room.current = diorama.inside
+  const inRoom = (o: Orbit) => (room.current ? keepInside(o, room.current) : o)
+  const [orbit, setOrbitFree] = useState<Orbit>(() => {
     const o = orbitFrom(new URLSearchParams(location.search).get('orbit'))
-    return o ? { ...o, target: [...o.target] } : (diorama.views.find((v) => v.id === view) ?? diorama.views[0]).orbit
+    return inRoom(o ? { ...o, target: [...o.target] } : (diorama.views.find((v) => v.id === view) ?? diorama.views[0]).orbit)
   })
+  const setOrbit = useCallback((next: Orbit | ((o: Orbit) => Orbit)) => setOrbitFree((o) => inRoom(typeof next === 'function' ? next(o) : next)), [])
   const [art, setArt] = useState<{ width: number; height: number }>()
   /** The 3D model export: blocks on the scene's grid (and how many grid cells a block is) or a smooth surface. */
   const [modelShape, setModelShape] = useState<'blocks' | 'smooth'>('blocks')
@@ -336,6 +346,8 @@ export function PixelDiorama() {
     const pond = scene.of.water?.()
     // a scene's fires are blobs of their own too: hot gas carried up off each bed, kept as one loop
     const flames = scene.of.fire?.()
+    // sunbeams seen in the air, and the pool of light each leaves on the floor: an actor of their own too, so every style shows them
+    const rays = scene.of.beams?.()
     // rain, snow and clouds are actors of their own beside the scene's, made once a scene and shown by the sky's numbers
     // (a scene with clouds of its own has them drawn this way too, whatever the weather)
     let fall: SceneWeather | undefined
@@ -349,7 +361,7 @@ export function PixelDiorama() {
     // the shared moon, sun and stars, which cloud cover puts out
     const heavens = heavenBones(scene.built.skeleton.bones.map((b) => b.name))
     const own = ownClouds(scene.of)
-    stage.setActor(scene.built, undefined, [...(pond ? [pond.surface] : []), ...(pond?.spray ? [pond.spray] : []), ...(flames ? [flames.actor] : []), ...(fall?.actors ?? [])])
+    stage.setActor(scene.built, undefined, [...(pond ? [pond.surface] : []), ...(pond?.spray ? [pond.spray] : []), ...(flames ? [flames.actor] : []), ...(rays ? [rays.actor] : []), ...(fall?.actors ?? [])])
     // a new cut is not on screen until a frame holding it is through the GPU: the waiting mark stays up until then
     if (given.current !== scene.built) {
       const mine = given.current = scene.built
@@ -396,6 +408,7 @@ export function PixelDiorama() {
       // carry on from where the wind left them)
       d.blow?.(sk, t, windAt(now, t, d.loop), undefined, now.wind)
       showHeavens(sk.size, heavens, Math.max(now.clouds, own))
+      rays?.show(Math.max(now.clouds, own))
       // the wind's turns and the sky's sizes come after the scene's pose worked the bones out
       sk.update()
       // what floats rides the water as it stands at this moment: a boat or a buoy rocks on the waves that pass
@@ -419,7 +432,7 @@ export function PixelDiorama() {
       // a scene that asks for it rocks the view gently as it plays, about wherever the view has been turned to;
       // an export holds the view it was started from, and rocks about it when the switch is on (once a loop, so it still joins)
       const about = held.current ?? orbitNow.current
-      if (d.swing && !calm && rock) stage.orbit = swung(about, d.swing, d.loop, t)
+      if (d.swing && !calm && rock) stage.orbit = swung(about, d.swing, d.loop, t, d.inside)
       else if (held.current) stage.orbit = held.current
       wet.current?.()
     }, from)
@@ -503,7 +516,7 @@ export function PixelDiorama() {
     const d = posed.current
     // while a loop is exported the view stays as it was when it began; what is turned meanwhile shows afterwards
     if (held.current) return
-    stage.orbit = d && !calm && rock ? swung(orbit, d.swing, d.loop, stage.time) : orbit
+    stage.orbit = d && !calm && rock ? swung(orbit, d.swing, d.loop, stage.time, d.inside) : orbit
     // haze is measured from the view's target, so it stays put on the scene as the view moves in and out
     fog.current = () => {
       const h = d?.hazeAt ? d.hazeAt(orbit.distance) : d?.haze
@@ -942,7 +955,7 @@ export function PixelDiorama() {
                 </div>
                 {picked0.space ? <p className="text-sm text-ink-muted" data-testid="diorama-space">{picked0.indoor ? 'Inside a room there is no time of day or weather: the scene keeps its own light.' : 'Out in space there is no time of day or weather: the scene keeps its own sky, stars and far sun.'}</p> : <>
                 <TimeControls time={time} onPick={setTimeOfDay} timed={!!picked0.timed} prefix="diorama" />
-                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" />
+                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" window={!!picked0.outdoors} />
                 </>}
                 <Field label="Changing scenes">
                   <div className="flex flex-wrap gap-1.5" data-testid="diorama-transitions">

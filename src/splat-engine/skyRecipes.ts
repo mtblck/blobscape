@@ -321,9 +321,20 @@ export function aboveView(camera: View): number {
 /** The lowest the box rain and snow fall through reaches: scenes stand on about 0, and a small scene's air ends at -4. */
 const FALL_FLOOR = -3
 
-/** Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one swarm, for any scene. */
-export function falling(kind: 'rain' | 'snow', camera: View, count = kind === 'rain' ? RAIN_MOST : SNOW_MOST, top = cloudBase(camera)): SpeckDoc {
-  const [x, y, z] = camera.target, r = fallReach(camera)
+/** A square of ground [x, z] with its half side, which what falls is kept over (`SceneDoc.outdoors`: outside a room's window). */
+export interface FallSquare {
+  /** Its middle, [x, z]. */
+  at: readonly [number, number]
+  /** Half its width. */
+  half: number
+}
+
+/**
+ * Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one
+ * swarm, for any scene. Given a `square`, it falls over that alone (the outdoors seen through a room's window).
+ */
+export function falling(kind: 'rain' | 'snow', camera: View, count = kind === 'rain' ? RAIN_MOST : SNOW_MOST, top = cloudBase(camera), square?: FallSquare): SpeckDoc {
+  const y = camera.target[1], [x, z] = square ? square.at : [camera.target[0], camera.target[2]], r = square ? square.half : fallReach(camera)
   return {
     kind, count, colors: kind === 'rain' ? RAIN_COLORS : SNOW_COLORS, land: true,
     // fine streaks of rain and small flakes, in proportion to the view rather than the scene's own specks
@@ -395,7 +406,7 @@ function cloudPart(i: number, camera: View, look: CloudLook = {}): PartDoc {
  * undersides, or `aboveView` for a sky with its clouds left out). Compile them with the scene's `ground`, so what
  * falls lands on the scene.
  */
-export function weatherDocs(camera: View, loop: number, look: CloudLook = {}, top = cloudBase(camera)): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc } {
+export function weatherDocs(camera: View, loop: number, look: CloudLook = {}, top = cloudBase(camera), square?: FallSquare): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc } {
   const view = { target: camera.target, distance: camera.distance, azimuth: camera.azimuth, elevation: camera.elevation }
   const bones: BoneDoc[] = [], parts: PartDoc[] = [], moves: MoveDoc[] = []
   for (let i = 0; i < CLOUDS; i++) {
@@ -412,8 +423,8 @@ export function weatherDocs(camera: View, loop: number, look: CloudLook = {}, to
     // the heavy cover reaches past a small scene's room, roofing the view
     clouds: { ...base, big: true, name: 'Clouds', palette: [...(look.colors ?? CLOUD_COLORS)], bones, parts, moves },
     // (with the clouds left out, a far view's rain starts above a small scene's room)
-    rain: { ...base, ...none, big: true, name: 'Rain', palette: RAIN_COLORS, air: { specks: [falling('rain', camera, RAIN_MOST, top)] } },
-    snow: { ...base, ...none, big: true, name: 'Snow', palette: SNOW_COLORS, air: { specks: [falling('snow', camera, SNOW_MOST, top)] } },
+    rain: { ...base, ...none, big: true, name: 'Rain', palette: RAIN_COLORS, air: { specks: [falling('rain', camera, RAIN_MOST, top, square)] } },
+    snow: { ...base, ...none, big: true, name: 'Snow', palette: SNOW_COLORS, air: { specks: [falling('snow', camera, SNOW_MOST, top, square)] } },
   }
 }
 
