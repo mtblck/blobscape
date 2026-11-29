@@ -128,6 +128,12 @@
        "doc": "The side of its cubes while the stage draws blocks (`setBlocks`), where it was cut on a grid of its own; left out, the look's `cell`."
       },
       {
+       "name": "grid",
+       "optional": true,
+       "type": "number",
+       "doc": "The side of the grid its blobs stand on (voxel.ts `Built.grid`): blocks finer than that fill each blob's square, so its rows never show as gaps (blocks.ts `BlockSource.grid`)."
+      },
+      {
        "name": "hole",
        "optional": true,
        "type": "BlockHole",
@@ -12695,6 +12701,12 @@
        "doc": "The side of this source's blocks, where it was cut on a grid of its own (a finer cut of the place underfoot); left out, the look's `cell`."
       },
       {
+       "name": "grid",
+       "optional": true,
+       "type": "number",
+       "doc": "The side of the grid its blobs stand on (voxel.ts `Built.grid`, times the size it was set down at). Where it is wider\nthan a block, each blob also fills the cells of its own square along its plane (`rowFill`), so blocks finer than the\ncut never show the rows between its blobs as gaps."
+      },
+      {
        "name": "hole",
        "optional": true,
        "type": "BlockHole",
@@ -12842,6 +12854,16 @@
      "signatures": [
       {
        "code": "faceLit(solid: (x: number, y: number, z: number) => boolean, x: number, y: number, z: number, face: number, from: readonly [number, number, number], lo: readonly number[], hi: readonly number[]): boolean"
+      }
+     ]
+    },
+    {
+     "name": "rowFill",
+     "kind": "function",
+     "doc": "Where a blob of a cut on `grid` fills cells of side `cell` besides its own, as offsets along each of its two widest\naxes: none while the blocks are as big as the grid's rows or bigger, else steps no more than half a block apart\nacross the square the blob stands for, so the squares of neighboring blobs leave no cell between them empty (Matt\nsaw a gap round every block at size 1 where a scene was cut on a grid coarser than its blocks, 2026-11-29).",
+     "signatures": [
+      {
+       "code": "rowFill(grid: number | undefined, cell: number): number[] | undefined"
       }
      ]
     },
@@ -17082,7 +17104,7 @@
     {
      "name": "gridOf",
      "kind": "function",
-     "doc": "The side of one cell for a subject: the grid the page says it was cut on, else the grid the cut records (`Built.grid`,\nfrom voxel.ts), else a share of its longest side. A guessed cell that is not the cut's own grid falls between the\nblobs' rows and leaves rows of empty cells, so blocks drawn from a cut always snap to its grid.",
+     "doc": "The side of one cell for a subject: the grid the cut records (`Built.grid`, from voxel.ts), else the grid the page\nsays it was cut on, else a share of its longest side. The cut's own grid comes first because it is the one the blobs\nstand on: a scene may be cut finer or coarser than its detail level (`SceneDoc.grid`, a room of big walls on 1.3), and\nblocks a cell smaller than the blobs' rows leave a row of empty cells between every two (Matt saw gaps between every\nblock at size 1, 2026-11-29). A guessed cell falls between the rows the same way, so it is the last resort.",
      "signatures": [
       {
        "code": "gridOf(spacing: number | undefined, centers: ArrayLike<number>, count: number, own?: number): number"
