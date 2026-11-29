@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Orbit } from '../splat-core/view.ts'
-import { keepInside, type RoomBox } from '../splat-core/orbit.ts'
 import { Magnifier, TourStrip } from './diorama/HowItsMade.tsx'
 import { TOUR, clay, kept } from './diorama/tour.ts'
 import type { CelLook } from '../splat-core/cel.ts'
@@ -59,11 +58,7 @@ declare global {
 }
 
 /** The view `orbit`, rocked `swing` degrees to either side once every `loop` seconds, as it is at `t`. */
-const swung = (orbit: Orbit, swing: number, loop: number, t: number, room?: RoomBox): Orbit => {
-  const o = swing ? { ...orbit, azimuth: orbit.azimuth + Math.sin((t / loop) * Math.PI * 2) * swing } : orbit
-  // rocked inside a room, the view still never leaves it
-  return room ? keepInside(o, room) : o
-}
+const swung = (orbit: Orbit, swing: number, loop: number, t: number): Orbit => (swing ? { ...orbit, azimuth: orbit.azimuth + Math.sin((t / loop) * Math.PI * 2) * swing } : orbit)
 
 
 /**
@@ -199,15 +194,10 @@ export function PixelDiorama() {
   glowNow.current = glow
   // the view as a shared link gives it: one of the scene's views, turned and zoomed from there (`?view=`, `?orbit=`)
   const [view, setView] = useState(() => diorama.views.find((v) => v.id === new URLSearchParams(location.search).get('view'))?.id ?? diorama.views[0].id)
-  // a scene seen from inside a room holds every view within it (`keepInside`): turning turns within the room
-  const room = useRef(diorama.inside)
-  room.current = diorama.inside
-  const inRoom = (o: Orbit) => (room.current ? keepInside(o, room.current) : o)
-  const [orbit, setOrbitFree] = useState<Orbit>(() => {
+  const [orbit, setOrbit] = useState<Orbit>(() => {
     const o = orbitFrom(new URLSearchParams(location.search).get('orbit'))
-    return inRoom(o ? { ...o, target: [...o.target] } : (diorama.views.find((v) => v.id === view) ?? diorama.views[0]).orbit)
+    return o ? { ...o, target: [...o.target] } : (diorama.views.find((v) => v.id === view) ?? diorama.views[0]).orbit
   })
-  const setOrbit = useCallback((next: Orbit | ((o: Orbit) => Orbit)) => setOrbitFree((o) => inRoom(typeof next === 'function' ? next(o) : next)), [])
   const [art, setArt] = useState<{ width: number; height: number }>()
   /** The 3D model export: blocks on the scene's grid (and how many grid cells a block is) or a smooth surface. */
   const [modelShape, setModelShape] = useState<'blocks' | 'smooth'>('blocks')
@@ -409,6 +399,8 @@ export function PixelDiorama() {
       d.blow?.(sk, t, windAt(now, t, d.loop), undefined, now.wind)
       showHeavens(sk.size, heavens, Math.max(now.clouds, own))
       rays?.show(Math.max(now.clouds, own))
+      // a room's walls on the side the view looks in from are taken away, as a dollhouse's are
+      d.cutAway?.(sk, eyeOf(stage.orbit))
       // the wind's turns and the sky's sizes come after the scene's pose worked the bones out
       sk.update()
       // what floats rides the water as it stands at this moment: a boat or a buoy rocks on the waves that pass
@@ -432,7 +424,7 @@ export function PixelDiorama() {
       // a scene that asks for it rocks the view gently as it plays, about wherever the view has been turned to;
       // an export holds the view it was started from, and rocks about it when the switch is on (once a loop, so it still joins)
       const about = held.current ?? orbitNow.current
-      if (d.swing && !calm && rock) stage.orbit = swung(about, d.swing, d.loop, t, d.inside)
+      if (d.swing && !calm && rock) stage.orbit = swung(about, d.swing, d.loop, t)
       else if (held.current) stage.orbit = held.current
       wet.current?.()
     }, from)
@@ -447,7 +439,7 @@ export function PixelDiorama() {
   // in the scene's own share of light in shade, a little cool, and all of it held under the baked light's brightest
   // (`LIT_MAX`), so only what gives its own light reaches the pixel pass's glow
   const pixelCel = useMemo<CelLook | undefined>(() => (pixels && shadedNow && !touring ? pixelCelLook(shown.sun, shown.shade ?? 0.5) : undefined), [pixels, shadedNow, touring, shown.sun, shown.shade])
-  const drawing = useDrawnLook(stage, touring ? undefined : drawnStyle, { pixelCel, palette: (shown.of ?? shown).palette.colors, actor: onStage?.built, water: !!onStage?.of.water, weather: weathered || !!onStage?.of.heavens?.clouds, spacing: (DETAIL.find((d) => d.id === onStage?.detail)?.spacing ?? NaN) * (onStage?.of.coarser ?? 1) || undefined, plain: !!onStage?.plain, time: timeNow, azimuth: shown.views[0].orbit.azimuth, offscreen, light: coarse, loop: shown.loop, sky: shown.finish.sky || weathered ? [styleSky[0], styleSky[1]] : undefined }, drawnKept)
+  const drawing = useDrawnLook(stage, touring ? undefined : drawnStyle, { pixelCel, palette: (shown.of ?? shown).palette.colors, actor: onStage?.built, water: !!onStage?.of.water, weather: weathered || !!onStage?.of.heavens?.clouds, spacing: DETAIL.find((d) => d.id === onStage?.detail)?.spacing, plain: !!onStage?.plain, time: timeNow, azimuth: shown.views[0].orbit.azimuth, offscreen, light: coarse, loop: shown.loop, sky: shown.finish.sky || weathered ? [styleSky[0], styleSky[1]] : undefined }, drawnKept)
   // The color behind the canvas is the new scene's as soon as its cut is in hand, a moment before the canvas holds
   // anything but the old scene: it showed behind the old picture, then the transition laid the old picture and its
   // own backdrop back over it, then gave way to the new (Matt saw the backdrop change, change back and change again,
@@ -516,7 +508,7 @@ export function PixelDiorama() {
     const d = posed.current
     // while a loop is exported the view stays as it was when it began; what is turned meanwhile shows afterwards
     if (held.current) return
-    stage.orbit = d && !calm && rock ? swung(orbit, d.swing, d.loop, stage.time, d.inside) : orbit
+    stage.orbit = d && !calm && rock ? swung(orbit, d.swing, d.loop, stage.time) : orbit
     // haze is measured from the view's target, so it stays put on the scene as the view moves in and out
     fog.current = () => {
       const h = d?.hazeAt ? d.hazeAt(orbit.distance) : d?.haze
@@ -646,7 +638,7 @@ export function PixelDiorama() {
       try {
         const { built, of } = scene
         const spacing = DETAIL.find((d) => d.id === scene.detail)!.spacing
-        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: spacing * (scene.of.coarser ?? 1) * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
+        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: spacing * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
         const sk = new Bones(built.skeleton.bones)
         const clip = recordClip('loop', sk, (k, t) => of.pose(k, t), of.loop, 24)
         const bytes = writeRiggedMeshGlb({ name: of.label, mesh, skeleton: sk, clips: [clip] })

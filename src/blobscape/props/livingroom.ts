@@ -5,12 +5,12 @@ import { sunThrough } from '../../splat-engine/sunbeams.ts'
 import type { MadeProp } from './garden.ts'
 
 /**
- * A cozy cabin living room seen from inside (Matt, 2026-11-29): the first diorama that is a square room rather than a
- * round of land seen from outside. The view is held inside the room (`camera.inside`), so turning it turns within the
- * room. Bookshelves line two walls, a stone fireplace has a fire going (the shared fire recipe), a rocking chair rocks
- * a little by it, a dog sleeps on the rug, and a blue bird hops in a cage on a stand. A big window beside the
- * fireplace looks out on a strip of outdoors (`outdoors`), where the shared weather falls and lies; by day the sun
- * comes in through it as beams through dusty air onto the floor (`sunThrough`, sunbeams.ts).
+ * A cozy cabin living room (Matt, 2026-11-29), a square room seen from outside as a dollhouse is: the walls are
+ * marked `cutaway`, so the ones between the view and the room are taken away as it turns, and there is no ceiling.
+ * Bookshelves line two walls, a stone fireplace has a fire going (the shared fire recipe), a rocking chair rocks a
+ * little by it, a dog sleeps on the rug, and a blue bird hops in a cage on a stand. A big window beside the
+ * fireplace looks out on a yard behind the cabin (`outdoors`), where the shared weather falls and lies; by day a low
+ * sun comes in through it as beams through dusty air onto the floor (`sunThrough`, sunbeams.ts).
  * Each thing is a library piece written on its own (docs/scenes-from-props.md); data only, as a scene description is.
  */
 
@@ -26,17 +26,15 @@ const PALETTE = [
 ]
 /** A clear day's sky, seen through the window. */
 const SKY: [string, string] = ['#6a9ed4', '#e0ecf4']
-/** The way to the sun: high behind the window wall, a little to the right, so its beams cross the room toward the view. */
-const SUN: Vec3 = [0.3, 0.72, -1]
+/** The way to the sun: low behind the window wall, a little to the right, so the back wall shades the room and its beams cross the floor toward the view. */
+const SUN: Vec3 = [0.3, 0.5, -1]
 const LIGHT: SceneDoc['light'] = { from: SUN, ambient: 0.68, shadow: 0.95, crevice: 0.4 }
 const LOOK: SceneDoc['look'] = { dither: 0.5, glow: 1.15, outline: true, edges: true }
 
 /** The room's walls, inside. */
 const ROOM = { from: [-1.6, 0, -1.6] as Vec3, to: [1.6, 2.3, 1.6] as Vec3 }
-/** Where the eye may go: the open floor between the shelves and in front of the hearth, so it never stands inside them. */
-const OPEN = { from: [-1.22, 0.05, -0.95] as Vec3, to: [1.22, 2.25, 1.5] as Vec3 }
 /** The window in the back wall beside the fireplace: its middle and half its width and height. */
-const WINDOW = { at: [0.85, 1.25, -1.62] as Vec3, half: [0.45, 0.5] as [number, number] }
+const WINDOW = { at: [1.14, 1.25, -1.62] as Vec3, half: [0.36, 0.5] as [number, number] }
 
 /** A prop written on the origin, framed for its card. */
 function made(name: string, tall: number, parts: PartDoc[], more: Partial<Pick<SceneDoc, 'bones' | 'moves' | 'lights' | 'fires'>> = {}): PropDoc {
@@ -57,9 +55,13 @@ const PLANKS = { kind: 'bands' as const, axis: 'x' as const, size: 0.17, colors:
 /** Log walls: courses of round logs, light on the log and dark in the chinking between. */
 const LOGS = { kind: 'bands' as const, axis: 'y' as const, size: 0.055, colors: ['#8e5a32', '#b07a45', '#8e5a32', '#45281a'] }
 
+/** A log wall on its own bone at the wall's middle, marked to be taken away when it stands between the view and the room. */
+const WALL = (name: string, at: Vec3) => ({ name, at, cutaway: true })
+
 /**
- * The room: a plank floor and ceiling on beams, log walls, a door, and the window in the back wall with a strip of
- * grass outside it under the sky. Seen from inside (`camera.inside`); the weather falls outside only (`outdoors`).
+ * The room: a plank floor, four log walls with no ceiling, the window in the back wall and a door in the right one,
+ * and a yard behind the cabin under the sky. Seen from outside as a dollhouse (`cutaway` walls); the weather falls in
+ * the yard only (`outdoors`).
  */
 export const CABIN_ROOM: PropDoc = {
   name: 'Cabin living room',
@@ -68,48 +70,52 @@ export const CABIN_ROOM: PropDoc = {
     name: 'Cabin living room',
     loop: LIVING_ROOM_LOOP,
     tags: ['indoor'],
-    // the walls, floor and ceiling between them are well past a small scene's room
+    // the yard behind and the walls are well past a small scene's room
     big: true,
     light: LIGHT,
     palette: PALETTE,
     sky: SKY,
-    // walls seen from one side only (the outer faces are never cut): fuller discs so the snow outside never shows through
+    // walls seen at a slant from either side: fuller discs, so neither side shows through
     disc: 0.75, trueShell: true,
-    // a room is all big walls: cut on a grid a third coarser, or Finest passes what a phone holds
+    // a room is all big walls seen from both sides: cut on a grid a third coarser, or Finest passes what a phone holds
     grid: 1.3,
     skyReach: 0.9,
     look: LOOK,
-    camera: { target: [0.1, 0.95, -0.75], distance: 2.05, azimuth: 12, elevation: 4, swing: 8, inside: OPEN },
-    outdoors: { at: [WINDOW.at[0], -2.95], half: 1.05, top: 2.9 },
+    camera: { target: [0, 0.75, -0.15], distance: 6.4, azimuth: 32, elevation: 30, swing: 6 },
+    outdoors: { at: [0.6, -2.75], half: 1.0, top: 3.2 },
     heavens: {
-      moon: { at: [1.7, 2.15, -3.75], r: 0.13 },
-      stars: { count: 26, from: [-0.6, 1.3, -3.85], to: [2.6, 2.9, -3.7], size: 0.014 },
+      moon: { at: [1.9, 3.4, -4.2], r: 0.16 },
+      stars: { count: 30, from: [-2.4, 2.8, -4.4], to: [2.6, 4.4, -4.2], size: 0.016 },
     },
     air: {
       shafts: sunThrough({ ...WINDOW, facing: 'z' }, SUN, { color: '#ffa850', across: 2, seen: 0.6, strength: 0.85 }),
     },
+    bones: [
+      WALL('back wall', [0, 0, -1.66]),
+      WALL('left wall', [-1.66, 0, 0]),
+      WALL('right wall', [1.66, 0, 0]),
+      WALL('front wall', [0, 0, 1.66]),
+    ],
     parts: [
-      // the floor and the ceiling, on beams
-      { shape: { kind: 'box', at: [0, -0.06, 0], half: [1.72, 0.06, 1.72] }, paint: { kind: 'faces', top: PLANKS, side: '#45281a' } },
-      { shape: { kind: 'box', at: [0, 2.36, 0], half: [1.72, 0.06, 1.72] }, paint: { kind: 'faces', under: { ...PLANKS, colors: ['#6b4024', '#45281a', '#6b4024', '#8e5a32'] }, side: '#45281a', top: '#2a1a14' } },
-      ...[-0.95, 0, 0.95].map((z): PartDoc => ({ shape: { kind: 'box', at: [0, 2.22, z], half: [1.6, 0.08, 0.09] }, paint: { kind: 'faces', under: '#6b4024', side: '#45281a' } })),
-      // log walls; the back one has the window cut through it
-      { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 1.15, -1.66], half: [1.72, 1.27, 0.06] }, hole: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.66], half: [WINDOW.half[0], WINDOW.half[1], 0.12] } }, paint: LOGS },
-      { shape: { kind: 'box', at: [-1.66, 1.15, 0], half: [0.06, 1.27, 1.72] }, paint: LOGS },
-      { shape: { kind: 'box', at: [1.66, 1.15, 0], half: [0.06, 1.27, 1.72] }, paint: LOGS },
-      { shape: { kind: 'box', at: [0, 1.15, 1.66], half: [1.72, 1.27, 0.06] }, paint: LOGS },
+      // the floor, its edge showing where the walls are taken away
+      { shape: { kind: 'box', at: [0, -0.06, 0], half: [1.6, 0.06, 1.6] }, paint: { kind: 'faces', top: PLANKS, side: '#45281a', under: '#2a1a14' } },
+      // log walls; the back one has the window cut through it, and the side walls stand between the back and front
+      { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 1.04, -1.66], half: [1.72, 1.16, 0.06] }, hole: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.66], half: [WINDOW.half[0], WINDOW.half[1], 0.12] } }, paint: LOGS, bone: 'back wall', laid: true },
+      { shape: { kind: 'box', at: [-1.66, 1.04, 0], half: [0.06, 1.16, 1.6] }, paint: LOGS, bone: 'left wall', laid: true },
+      { shape: { kind: 'box', at: [1.66, 1.04, 0], half: [0.06, 1.16, 1.6] }, paint: LOGS, bone: 'right wall', laid: true },
+      { shape: { kind: 'box', at: [0, 1.04, 1.66], half: [1.72, 1.16, 0.06] }, paint: LOGS, bone: 'front wall', laid: true },
       // the window: its sill, its frame and the cross of its bars
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] - WINDOW.half[1] - 0.03, -1.6], half: [WINDOW.half[0] + 0.08, 0.035, 0.09] }, paint: '#d2a368' },
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + WINDOW.half[1] + 0.03, -1.585], half: [WINDOW.half[0] + 0.06, 0.035, 0.03] }, paint: '#b07a45' },
-      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [WINDOW.at[0] + s * (WINDOW.half[0] + 0.03), WINDOW.at[1], -1.585], half: [0.035, WINDOW.half[1] + 0.06, 0.03] }, paint: '#b07a45' })),
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.655], half: [0.018, WINDOW.half[1], 0.018] }, paint: '#d2a368' },
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + 0.06, -1.655], half: [WINDOW.half[0], 0.018, 0.018] }, paint: '#d2a368' },
-      // the door in the front wall, with its handle
-      { shape: { kind: 'box', at: [0.75, 0.98, 1.585], half: [0.4, 0.98, 0.03] }, paint: { kind: 'bands', axis: 'x', size: 0.13, colors: ['#6b4024', '#45281a'] } },
-      { shape: { kind: 'sphere', at: [0.45, 0.98, 1.55], r: 0.03 }, paint: '#b8902c', noShadow: true },
-      // the strip of grass outside the window, with a few stones
-      { shape: { kind: 'box', at: [0.6, -0.1, -2.75], half: [1.9, 0.12, 1.05] }, paint: { kind: 'clumps', size: 0.22, base: '#3e6a3c', colors: ['#24402a', '#6e9a52'] } },
-      ...[[0.3, -2.2, 0.08], [1.4, -2.0, 0.06], [-0.4, -2.9, 0.1]].map(([x, z, r]): PartDoc => ({ shape: { kind: 'ball', at: [x, 0.02, z], r: [r * 1.3, r * 0.7, r] }, paint: '#7a726a' })),
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] - WINDOW.half[1] - 0.03, -1.6], half: [WINDOW.half[0] + 0.08, 0.035, 0.09] }, paint: '#d2a368', bone: 'back wall' },
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + WINDOW.half[1] + 0.03, -1.585], half: [WINDOW.half[0] + 0.06, 0.035, 0.03] }, paint: '#b07a45', bone: 'back wall' },
+      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [WINDOW.at[0] + s * (WINDOW.half[0] + 0.03), WINDOW.at[1], -1.585], half: [0.035, WINDOW.half[1] + 0.06, 0.03] }, paint: '#b07a45', bone: 'back wall' })),
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.655], half: [0.018, WINDOW.half[1], 0.018] }, paint: '#d2a368', bone: 'back wall' },
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + 0.06, -1.655], half: [WINDOW.half[0], 0.018, 0.018] }, paint: '#d2a368', bone: 'back wall' },
+      // the door in the right wall, with its handle
+      { shape: { kind: 'box', at: [1.585, 0.98, 0.85], half: [0.03, 0.98, 0.4] }, paint: { kind: 'bands', axis: 'z', size: 0.13, colors: ['#6b4024', '#45281a'] }, bone: 'right wall' },
+      { shape: { kind: 'sphere', at: [1.55, 0.98, 0.55], r: 0.03 }, paint: '#b8902c', noShadow: true, bone: 'right wall' },
+      // the yard behind the cabin, with a few stones
+      { shape: { kind: 'box', at: [0, -0.08, -2.7], half: [1.9, 0.1, 0.98] }, paint: { kind: 'clumps', size: 0.22, base: '#3e6a3c', colors: ['#24402a', '#6e9a52'] } },
+      ...[[0.3, -2.1, 0.08], [1.6, -2.0, 0.06], [-1.4, -2.4, 0.1], [-0.5, -3.4, 0.09]].map(([x, z, r]): PartDoc => ({ shape: { kind: 'ball', at: [x, 0.02, z], r: [r * 1.3, r * 0.7, r] }, paint: '#7a726a' })),
     ],
   },
 }
@@ -293,7 +299,7 @@ export const BRAIDED_RUG = made('Braided rug', 0.1, [
 
 /** The living room's pieces as the library lists them. */
 export const LIVING_ROOM_MADE: MadeProp[] = [
-  { id: 'cabin-room', tags: ['indoor'], kind: 'land', about: 'A log cabin living room seen from inside, with a big window onto a strip of grass where the weather falls, and sunbeams through it by day', prop: CABIN_ROOM },
+  { id: 'cabin-room', tags: ['indoor'], kind: 'land', about: 'A log cabin living room seen as a dollhouse, its near walls taken away as the view turns, with a big window onto a yard where the weather falls, and sunbeams through it by day', prop: CABIN_ROOM },
   { id: 'stone-fireplace', tags: ['building', 'lamp'], kind: 'prop', about: 'A stone fireplace up to the ceiling with a wooden mantel, a clock and a log fire that is always going', prop: STONE_FIREPLACE },
   { id: 'rocking-chair', tags: ['thing'], kind: 'prop', about: 'A wooden rocking chair with a spindle back and a red cushion, rocking gently', prop: ROCKING_CHAIR },
   { id: 'sleeping-dog', tags: ['animal'], kind: 'prop', group: 'living', about: 'A golden dog asleep with its head on its paws, breathing, an ear twitching and its tail thumping now and then', prop: SLEEPING_DOG },
@@ -307,10 +313,10 @@ const SHELF_BACK = 0.13
 /** How big the bookshelves stand here: taller than the ruined library's, nearly to the beams. */
 const SHELF = 1.3
 /** The fireplace's foot: against the back wall, left of the window. */
-const HEARTH: Vec3 = [-0.6, 0, ROOM.from[2] + 0.28]
+const HEARTH: Vec3 = [-0.1, 0, ROOM.from[2] + 0.28]
 /** The turn that faces something standing at `from` toward `to`. */
 const facing = (from: Vec3, to: Vec3) => Math.round((Math.atan2(to[0] - from[0], to[2] - from[2]) * 180) / Math.PI)
-const CHAIR: Vec3 = [-1.0, 0, 0.1]
+const CHAIR: Vec3 = [-0.75, 0, 0.25]
 
 /** The cabin living room: the room and the pieces set down in it. */
 export const LIVING_ROOM_PROJECT: SceneProject = {
@@ -320,19 +326,18 @@ export const LIVING_ROOM_PROJECT: SceneProject = {
   loop: LIVING_ROOM_LOOP,
   land: 'cabin-room',
   props: [
-    { prop: 'stone-fireplace', at: HEARTH, turn: 0, size: 1 },
-    { prop: 'braided-rug', at: [-0.45, 0, -0.2], turn: 0, size: 1 },
-    { prop: 'sleeping-dog', at: [-0.42, 0.012, -0.45], turn: 160, size: 1 },
+    { prop: 'stone-fireplace', at: HEARTH, turn: 0, size: 0.92 },
+    { prop: 'braided-rug', at: [-0.1, 0, -0.25], turn: 0, size: 1 },
+    { prop: 'sleeping-dog', at: [0.05, 0.012, -0.5], turn: 160, size: 1 },
     { prop: 'rocking-chair', at: CHAIR, turn: facing(CHAIR, [HEARTH[0], 0, HEARTH[2] + 0.5]), size: 1 },
-    { prop: 'lamp-table', at: [-1.2, 0, -0.55], turn: 30, size: 1 },
-    { prop: 'birdcage', at: [1.25, 0, -1.15], turn: 200, size: 1 },
-    // bookshelves line the left and right walls
-    ...[-1.1, -0.25, 0.6].map((z) => ({ prop: 'tall-bookshelf', at: [ROOM.from[0] + SHELF_BACK * SHELF, 0, z] as Vec3, turn: 90, size: SHELF })),
-    ...[0.15, 1.0].map((z) => ({ prop: 'tall-bookshelf', at: [ROOM.to[0] - SHELF_BACK * SHELF, 0, z] as Vec3, turn: -90, size: SHELF })),
-    { prop: 'low-bookshelf', at: [ROOM.to[0] - SHELF_BACK * SHELF, 0, -0.65], turn: -90, size: SHELF },
+    { prop: 'lamp-table', at: [-1.08, 0, -0.45], turn: 30, size: 1 },
+    { prop: 'birdcage', at: [1.2, 0, -0.95], turn: 200, size: 1 },
+    // bookshelves line the left wall, and a low one stands against the back wall in the corner
+    ...[-0.85, 0, 0.85].map((z) => ({ prop: 'tall-bookshelf', at: [ROOM.from[0] + SHELF_BACK * SHELF, 0, z] as Vec3, turn: 90, size: SHELF })),
+    { prop: 'low-bookshelf', at: [-1.18, 0, ROOM.from[2] + SHELF_BACK * SHELF], turn: 0, size: SHELF },
     // pines outside the window
-    { prop: 'camp-pine', at: [0.15, 0, -2.55], turn: 0, size: 0.8 },
-    { prop: 'camp-pine', at: [1.65, 0, -2.9], turn: 70, size: 1.0 },
-    { prop: 'camp-pine', at: [0.85, 0, -3.5], turn: 140, size: 1.15 },
+    { prop: 'camp-pine', at: [0.4, 0, -2.6], turn: 0, size: 0.8 },
+    { prop: 'camp-pine', at: [1.55, 0, -3.0], turn: 70, size: 1.0 },
+    { prop: 'camp-pine', at: [-1.2, 0, -3.2], turn: 140, size: 1.1 },
   ],
 }

@@ -91,18 +91,14 @@ export interface SceneDoc {
   /**
    * The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of
    * open water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as
-   * a bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene that is all big surfaces seen close
-   * (a room from inside) takes a coarser one, or its finest detail passes what a phone holds.
+   * a bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene of big surfaces seen from both
+   * sides (a room seen as a dollhouse) takes a coarser one, or its finest detail passes what a phone holds.
    */
   grid?: number
   /**
-   * Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop. `inside` makes
-   * it a view from inside a room (Matt, 2026-11-29): the box `from` to `to` is where the eye may stand (the room's open
-   * floor, clear of what lines its walls), and the view is held within it as it turns (splat-core/orbit.ts
-   * `keepInside`), so turning about the target turns within the room. What faces away from it outside it is never
-   * seen, and is not cut (voxel.ts `inside`).
+   * Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop.
    */
-  camera: Orbit & { swing?: number; inside?: { from: Vec3; to: Vec3 } }
+  camera: Orbit & { swing?: number }
   /**
    * For a scene inside a room with a window: the stretch of the outdoors seen through it, a square `at` [x, z] with
    * `half` its half side, open to the sky up to `top`. The shared weather falls and lies only there, so it rains
@@ -407,6 +403,12 @@ export interface BoneDoc {
    * for search, and qualities the shared recipes act on (leafy, evergreen, floats).
    */
   tags?: Tag[]
+  /**
+   * A wall of a room seen from outside, as a dollhouse's (Matt, 2026-11-29): it is taken away (size 0) whenever the
+   * view looks at the room from its side, so the room is open toward the eye however the view turns. Its outside is
+   * the way from the view's target to the bone's place, on the level, so put the bone at the wall's middle.
+   */
+  cutaway?: boolean
 }
 
 /** An axis a bone turns about: 'x', 'y' or 'z', or any way as [x, y, z] (a prop set down turned writes one). */
@@ -961,15 +963,6 @@ export function checkScene(doc: unknown): string[] {
     num(doc.camera.azimuth, 'camera.azimuth', -360, 360)
     num(doc.camera.elevation, 'camera.elevation', -10, 89)
     opt(doc.camera.swing, 'camera.swing', 0, 60)
-    if (doc.camera.inside !== undefined) {
-      const room = doc.camera.inside
-      if (!obj(room)) bad('camera.inside', 'must be an object')
-      else if (vec(room.from, 'camera.inside.from') && vec(room.to, 'camera.inside.to')) {
-        const [a, b] = [room.from as Vec3, room.to as Vec3]
-        if (a.some((v, k) => b[k] - v < 0.5)) bad('camera.inside', 'must run from its least corner to its greatest, at least 0.5 each way')
-        else if (Array.isArray(doc.camera.target) && (doc.camera.target as Vec3).some((v, k) => v <= a[k] || v >= b[k])) bad('camera.target', 'must be inside camera.inside')
-      }
-    }
   }
   if (doc.outdoors !== undefined) {
     if (!obj(doc.outdoors)) bad('outdoors', 'must be an object')
@@ -998,6 +991,7 @@ export function checkScene(doc: unknown): string[] {
         else propNames.add(b.prop)
         if (typeof b.parent === 'string' && marked.has(b.parent)) bad(`${at}.prop`, `rides on '${b.parent}', which is a prop already: mark one or the other`)
       }
+      if (b.cutaway !== undefined && typeof b.cutaway !== 'boolean') bad(`${at}.cutaway`, 'must be true or false')
       if (b.tags !== undefined) {
         if (b.prop === undefined) bad(`${at}.tags`, 'only a bone marked as a prop takes tags')
         checkTags(b.tags, `${at}.tags`, bad)
@@ -1811,6 +1805,12 @@ export interface CompiledScene {
    * (`SkyState.wind`); left out, it is told from how far the wind carries.
    */
   blow(sk: Skeleton, t: number, wind: readonly [number, number], wrap?: { at: readonly [number, number]; half: number }, level?: number): void
+  /**
+   * Takes away (size 0) each wall marked `cutaway` that stands between the view and the room: the bone's place lies
+   * the way the eye is from `target` (on the level), so a room seen from outside is open toward the eye as a
+   * dollhouse's is. Call it after posing and before `sk.update()`.
+   */
+  cutAway(sk: Skeleton, eye: readonly [number, number, number], target: readonly [number, number, number]): void
   /** The scene's live lights at a time, in seconds. */
   lights(t: number): PointLight[]
   /** Distance haze, if the scene asks for it: the color (linear) and where it starts and would be total, in units past the view's target. */
@@ -2346,6 +2346,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   const bankBone = (mi: number, k: number) => bones.findIndex((b) => b.name === `~mist${mi}-${k}`)
   const bankBones = banks.map((_, mi) => Array.from({ length: BANK_BONES }, (_, k) => bankBone(mi, k)))
   const haze = doc.air?.haze
+  const cutaways = (doc.bones ?? []).flatMap((b, i) => (b.cutaway ? [i + 1] : []))
 
   return {
     name: doc.name,
@@ -2403,12 +2404,19 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const ra = (az * Math.PI) / 180, re = (el * Math.PI) / 180
       const eye: Vec3 = [tg[0] + dist * Math.sin(ra) * Math.cos(re), tg[1] + dist * Math.sin(re), tg[2] + dist * Math.cos(ra) * Math.cos(re)]
       const sky: [Vec3, Vec3] | undefined = doc.sky ? [unit(doc.sky[0]), unit(doc.sky[1])] : doc.air?.haze ? [unit(doc.air.haze.color), unit(doc.air.haze.color)] : undefined
-      return { bones, parts, spacing, light, loose: looseAir(doc.air), beams, lamps, cover, eye, sky, focus: doc.focus, disc: doc.disc, trueShell: doc.trueShell, inside: doc.camera.inside }
+      return { bones, parts, spacing, light, loose: looseAir(doc.air), beams, lamps, cover, eye, sky, focus: doc.focus, disc: doc.disc, trueShell: doc.trueShell }
     },
     empty(built) {
       const seen = new Set<number>()
       for (let i = 0; i < built.partOf.length; i++) seen.add(built.partOf[i])
       return doc.parts.map((_, i) => i).filter((i) => !seen.has(i))
+    },
+    cutAway(sk, eye, target) {
+      for (const k of cutaways) {
+        const at = bones[k].head
+        const ox = at[0] - target[0], oz = at[2] - target[2]
+        if (ox * (eye[0] - at[0]) + oz * (eye[2] - at[2]) > 0) sk.size[k] = 0
+      }
     },
     blow(sk, t, wind, wrap, given) {
       const u = t / doc.loop, carry = Math.hypot(wind[0], wind[1])

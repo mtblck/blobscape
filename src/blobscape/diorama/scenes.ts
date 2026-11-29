@@ -1,5 +1,4 @@
 import type { Orbit } from '../../splat-core/view.ts'
-import type { RoomBox } from '../../splat-core/orbit.ts'
 import type { PixelLook, Rgb } from '../../splat-core/pixel.ts'
 import type { Built } from '../../splat-engine/body.ts'
 import type { PointLight } from '../../splat-engine/engine.ts'
@@ -74,10 +73,10 @@ export interface Diorama {
   /** True for a scene inside a room (its land tagged `indoor`), so the page can say why there is no weather. */
   indoor?: boolean
   /**
-   * For a scene seen from inside a room (`SceneDoc.camera.inside`): the room's inside, which the view is held within
-   * as it turns (splat-core/orbit.ts `keepInside`).
+   * Takes away the walls marked `cutaway` that stand between the eye and the room (`CompiledScene.cutAway`), so a room
+   * is seen into as a dollhouse is: the poser calls it after the pose, before the skeleton is updated.
    */
-  inside?: RoomBox
+  cutAway?: (sk: Skeleton, eye: readonly [number, number, number]) => void
   /**
    * For a room with a window (`SceneDoc.outdoors`): the square of outdoors seen through it, where the weather falls
    * and lies. Such a room keeps its time of day and weather.
@@ -129,8 +128,6 @@ export interface Diorama {
   bytes?: number
   /** Which way its baked sun lies (a direction toward it, in the world), for the rim of light pixel art picks out: none for a scene with no sun. */
   sun?: readonly [number, number, number]
-  /** How much coarser than the detail's own grid it is cut (`SceneDoc.grid` over 1, a room of big walls): blocks are that much bigger, or rows of gaps open between them. */
-  coarser?: number
   /** How much light its baked shade keeps (the description's ambient share): pixel art shaded a pixel at a time shades by as much. */
   shade?: number
   /** Its description, for a scene that is one: what Scene Creator splits by the props it marks. */
@@ -220,7 +217,6 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     ...more,
     space,
     indoor,
-    inside: doc.camera.inside,
     outdoors: doc.outdoors,
     id,
     label: c.name,
@@ -242,7 +238,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     ],
     swing: c.swing,
     sun: doc.light?.from ?? DEFAULT_LIGHT.dir,
-    ...((doc.grid ?? 1) > 1 ? { coarser: doc.grid } : {}),
+    ...((doc.bones ?? []).some((b) => b.cutaway) ? { cutAway: (sk: Skeleton, eye: readonly [number, number, number]) => c.cutAway(sk, eye, c.orbit.target) } : {}),
     shade: doc.light?.ambient ?? DEFAULT_LIGHT.ambient,
     make: (spacing, steps) => {
       const built = buildVoxels(c.spec(spacing, steps))

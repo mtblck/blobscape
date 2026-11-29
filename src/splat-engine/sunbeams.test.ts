@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { BEAMS_GO, SceneBeams, beamBlobs, beamsUnder, sunThrough } from './sunbeams.ts'
+import { Skeleton } from './rig.ts'
 import { checkScene, compileScene, litFor, type SceneDoc } from './sceneDoc.ts'
 
 const WINDOW = { at: [0.5, 1.2, -1.6] as [number, number, number], half: [0.5, 0.45] as [number, number], facing: 'z' as const }
@@ -23,7 +24,7 @@ test('beams start on the window and run away from the sun down to the floor', ()
 
 const ROOM: SceneDoc = {
   name: 'Beam test', loop: 8, palette: ['#202020', '#c0a080', '#ffe0a0'],
-  camera: { target: [0, 0.8, 0], distance: 1.2, azimuth: 0, elevation: 8, inside: { from: [-1.6, 0, -1.6], to: [1.6, 2.2, 1.6] } },
+  camera: { target: [0, 0.8, 0], distance: 1.2, azimuth: 0, elevation: 8 },
   outdoors: { at: [0.5, -2.4], half: 0.8, top: 2.6 },
   parts: [{ shape: { kind: 'box', at: [0, -0.05, 0], half: [1.6, 0.05, 1.6] }, paint: '#c0a080' }],
   air: { shafts: sunThrough(WINDOW, [0.3, 0.8, -1], { color: '#ffe0a0', seen: 0.6 }) },
@@ -68,7 +69,24 @@ test('a beam in the air is faint blobs along it, turned to lie along it, fading 
   }
 })
 
-test('a room view that does not hold its target, or a box turned inside out, is refused', () => {
-  assert.ok(checkScene({ ...ROOM, camera: { ...ROOM.camera, target: [0, 3, 0] } }).some((e) => e.startsWith('camera.target')))
-  assert.ok(checkScene({ ...ROOM, camera: { ...ROOM.camera, inside: { from: [1, 0, 0], to: [0, 2, 2] } } }).some((e) => e.startsWith('camera.inside')))
+test('cutaway walls go when the view is on their side of the room, and only then', () => {
+  const walls: SceneDoc = {
+    ...ROOM,
+    camera: { target: [0, 0.8, 0], distance: 6, azimuth: 30, elevation: 30 },
+    bones: [{ name: 'back', at: [0, 0, -1.6], cutaway: true }, { name: 'left', at: [-1.6, 0, 0], cutaway: true }, { name: 'right', at: [1.6, 0, 0], cutaway: true }, { name: 'front', at: [0, 0, 1.6], cutaway: true }, { name: 'post', at: [1, 0, 1] }],
+    parts: [...ROOM.parts, ...['back', 'left', 'right', 'front', 'post'].map((bone) => ({ shape: { kind: 'box' as const, at: [0, 1, 0] as [number, number, number], half: [0.1, 0.1, 0.1] as [number, number, number] }, paint: '#202020', bone }))],
+  }
+  assert.deepEqual(checkScene(walls), [])
+  assert.ok(checkScene({ ...walls, bones: [{ name: 'back', at: [0, 0, 0], cutaway: 'yes' as unknown as boolean }] }).some((e) => e.endsWith('.cutaway: must be true or false')))
+  const c = compileScene(walls)
+  const gone = (eye: [number, number, number]) => {
+    const sk = new Skeleton(c.bones)
+    c.cutAway(sk, eye, [0, 0.8, 0])
+    return ['back', 'left', 'right', 'front', 'post'].filter((n) => sk.size[c.bones.findIndex((b) => b.name === n)] === 0)
+  }
+  // from the front and to the right the front and right walls go; from behind and to the left, the back and left
+  assert.deepEqual(gone([3, 3, 5]), ['right', 'front'])
+  assert.deepEqual(gone([-3, 3, -5]), ['back', 'left'])
+  // straight in front, only the front wall; a bone not marked never goes
+  assert.deepEqual(gone([0, 3, 6]), ['front'])
 })
