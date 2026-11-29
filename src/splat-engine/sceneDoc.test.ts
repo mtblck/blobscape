@@ -508,3 +508,26 @@ test('floorboards paint checks, and a bad axis is caught', () => {
   for (let i = 0; i < built.blobs.count; i++) if (built.blobs.center[i * 3 + 1] > -0.01) tops.add([0, 1, 2].map((k) => Math.round(built.blobs.color[i * 3 + k] * 8)).join())
   assert.ok(tops.size >= 3)
 })
+
+test('a light a bone carries goes round with it, and a light on a bone the scene lacks or with baked shadows is refused', () => {
+  const doc = sound()
+  doc.bones!.push({ name: 'carrier', at: [0, 0, 0] })
+  doc.parts.push({ shape: { kind: 'sphere', at: [1, 0.5, 0], r: 0.05 }, paint: '#ffd166', bone: 'carrier' })
+  doc.moves!.push({ kind: 'spin', bone: 'carrier', axis: 'y', times: 1 })
+  doc.lights = [{ at: [1, 0.5, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always', bone: 'carrier' }, { at: [0, 1, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always' }]
+  assert.deepEqual(checkScene(doc), [])
+  const c = compileScene(doc), sk = new Skeleton(c.bones), b = sk.index('carrier')
+  for (const t of [0, 1, 2.5, 5, 7.9]) {
+    const [l, still] = c.lights(t)
+    c.pose(sk, t)
+    const m = sk.matrix, o = b * 16
+    // where the bone has taken the sphere's middle, a quarter turn every 2 s
+    const want = [m[o] + 0.5 * m[o + 4] + m[o + 12], m[o + 1] + 0.5 * m[o + 5] + m[o + 13], m[o + 2] + 0.5 * m[o + 6] + m[o + 14]]
+    l.position.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-5, `carried at ${t} s`))
+    assert.ok(Math.abs(l.position[1] - 0.5) < 1e-5 && Math.abs(Math.hypot(l.position[0], l.position[2]) - 1) < 1e-5)
+    assert.deepEqual(still.position, [0, 1, 0])
+  }
+  assert.ok(Math.abs(c.lights(2)[0].position[2] + 1) < 1e-4 || Math.abs(c.lights(2)[0].position[2] - 1) < 1e-4, 'a quarter of the way round at a quarter of the loop')
+  assert.ok(checkScene({ ...doc, lights: [{ ...doc.lights[0], bone: 'nobody' }] }).some((e) => e.startsWith('lights[0].bone')))
+  assert.ok(checkScene({ ...doc, lights: [{ ...doc.lights[0], shadows: true }] }).some((e) => e.startsWith('lights[0].shadows')))
+})
