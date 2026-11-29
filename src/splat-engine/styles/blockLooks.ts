@@ -76,13 +76,15 @@ export const BLOCK_SIZES = { min: 1, max: 8 }
 export const BLOCK_SPAN = 96
 
 /**
- * The side of one cell for a subject: the grid the page says it was cut on, else the grid the cut records (`Built.grid`,
- * from voxel.ts), else a share of its longest side. A guessed cell that is not the cut's own grid falls between the
- * blobs' rows and leaves rows of empty cells, so blocks drawn from a cut always snap to its grid.
+ * The side of one cell for a subject: the grid the cut records (`Built.grid`, from voxel.ts), else the grid the page
+ * says it was cut on, else a share of its longest side. The cut's own grid comes first because it is the one the blobs
+ * stand on: a scene may be cut finer or coarser than its detail level (`SceneDoc.grid`, a room of big walls on 1.3), and
+ * blocks a cell smaller than the blobs' rows leave a row of empty cells between every two (Matt saw gaps between every
+ * block at size 1, 2026-11-29). A guessed cell falls between the rows the same way, so it is the last resort.
  */
 export function gridOf(spacing: number | undefined, centers: ArrayLike<number>, count: number, own?: number): number {
-  if (spacing && spacing > 0) return spacing
   if (own && own > 0) return own
+  if (spacing && spacing > 0) return spacing
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
   for (let i = 0; i < count * 3; i++) { lo[i % 3] = Math.min(lo[i % 3], centers[i]); hi[i % 3] = Math.max(hi[i % 3], centers[i]) }
   const longest = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
