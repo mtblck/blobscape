@@ -27,12 +27,18 @@ export interface TimeOfDay {
   dark: boolean
   /** The hour a live sun stands at for it (Scene Creator's Light mode sets its clock to this). */
   hour: number
+  /**
+   * The way toward the sun, in a scene's own frame, for what is worked out from where it stands (sunbeams through a
+   * window, sunbeams.ts): behind the scene and a little to its right as it is first seen, low in the morning and high in
+   * the afternoon. None by night.
+   */
+  sunWay?: readonly [number, number, number]
 }
 
 /** The times of day a scene can be set in. */
 export const TIMES: TimeOfDay[] = [
-  { id: 'morning', label: 'Morning', sky: ['#9cc4e4', '#f9c58d'], light: [1, 0.86, 0.68], height: 20, dark: false, hour: 8 },
-  { id: 'afternoon', label: 'Afternoon', sky: ['#6fb1e6', '#cfe6f4'], light: [1, 1, 1], height: 55, dark: false, hour: 15 },
+  { id: 'morning', label: 'Morning', sky: ['#9cc4e4', '#f9c58d'], light: [1, 0.86, 0.68], height: 20, dark: false, hour: 8, sunWay: [0.43, 0.45, -0.9] },
+  { id: 'afternoon', label: 'Afternoon', sky: ['#6fb1e6', '#cfe6f4'], light: [1, 1, 1], height: 55, dark: false, hour: 15, sunWay: [0.69, 0.78, -0.73] },
   { id: 'night', label: 'Night', sky: ['#0d1228', '#27325a'], light: MOONLIGHT, height: 40, dark: true, hour: 22 },
 ]
 

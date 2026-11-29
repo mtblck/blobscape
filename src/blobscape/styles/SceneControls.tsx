@@ -49,6 +49,8 @@ interface WeatherProps {
   prefix: string
   /** Each under a heading of its own, full width, where the page's fields lay a label beside its control (Scene Creator's panel). */
   headed?: boolean
+  /** A room seen from inside with a window (`SceneDoc.outdoors`): the weather is outside it, with no clouds over the room. */
+  window?: boolean
 }
 
 /** A control under its name: a field, or a heading over it. */
@@ -57,7 +59,7 @@ function Named({ label, headed, children }: { label: string; headed?: boolean; c
 }
 
 /** Weather (cloud covers and weathers as one choice), wind, and whether the clouds float over the scene. */
-export function WeatherControls({ weather, clouds, wind, overhead, onPick, onOverhead, calm, prefix, headed }: WeatherProps) {
+export function WeatherControls({ weather, clouds, wind, overhead, onPick, onOverhead, calm, prefix, headed, window: room }: WeatherProps) {
   return (
     <>
       <Named label="Weather" headed={headed}>
@@ -74,10 +76,10 @@ export function WeatherControls({ weather, clouds, wind, overhead, onPick, onOve
         </div>
         <p className="mt-1.5 text-xs text-ink-faint">Wind blows rain, snow and falling leaves at a slant, in gusts, sways trees and stalks, and raises waves on a scene's water. Picking a weather brings its own wind back.</p>
       </Named>
-      <div className="grid gap-1.5">
+      {room ? <p className="text-xs text-ink-faint">Seen from inside the room: the weather is outside the window, where the sky grays and darkens with it and rain and snow fall and lie.</p> : <div className="grid gap-1.5">
         <Toggle label="Clouds over the scene" checked={overhead} onChange={onOverhead} />
         <p className="text-xs text-ink-faint">{overhead ? 'The clouds float over the scene and rain and snow fall from under them.' : 'The clouds are left out: the sky still grays and darkens, and rain and snow fall in from over the top of the picture.'}</p>
-      </div>
+      </div>}
     </>
   )
 }
