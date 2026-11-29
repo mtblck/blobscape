@@ -77,12 +77,12 @@ export const CABIN_ROOM: PropDoc = {
     sky: SKY,
     // walls seen at a slant from either side: fuller discs, so neither side shows through
     disc: 0.75, trueShell: true,
-    // a room is all big walls seen from both sides: cut on a grid a third coarser, or Finest passes what a phone holds
-    grid: 1.3,
+    // a room is all big walls seen from both sides: cut on a grid half again as coarse, or Finest passes what a phone holds
+    grid: 1.5,
     skyReach: 0.9,
     look: LOOK,
     camera: { target: [0, 0.75, -0.15], distance: 6.4, azimuth: 32, elevation: 30, swing: 6 },
-    outdoors: { at: [0.6, -2.75], half: 1.0, top: 3.2 },
+    outdoors: { at: [0.6, -2.5], half: 0.8, top: 3.2 },
     heavens: {
       moon: { at: [1.9, 3.4, -4.2], r: 0.16 },
       stars: { count: 30, from: [-2.4, 2.8, -4.4], to: [2.6, 4.4, -4.2], size: 0.016 },
@@ -114,8 +114,8 @@ export const CABIN_ROOM: PropDoc = {
       { shape: { kind: 'box', at: [1.585, 0.98, 0.85], half: [0.03, 0.98, 0.4] }, paint: { kind: 'bands', axis: 'z', size: 0.13, colors: ['#6b4024', '#45281a'] }, bone: 'right wall' },
       { shape: { kind: 'sphere', at: [1.55, 0.98, 0.55], r: 0.03 }, paint: '#b8902c', noShadow: true, bone: 'right wall' },
       // the yard behind the cabin, with a few stones
-      { shape: { kind: 'box', at: [0, -0.08, -2.7], half: [1.9, 0.1, 0.98] }, paint: { kind: 'clumps', size: 0.22, base: '#3e6a3c', colors: ['#24402a', '#6e9a52'] } },
-      ...[[0.3, -2.1, 0.08], [1.6, -2.0, 0.06], [-1.4, -2.4, 0.1], [-0.5, -3.4, 0.09]].map(([x, z, r]): PartDoc => ({ shape: { kind: 'ball', at: [x, 0.02, z], r: [r * 1.3, r * 0.7, r] }, paint: '#7a726a' })),
+      { shape: { kind: 'box', at: [0.2, -0.08, -2.5], half: [1.5, 0.1, 0.78] }, paint: { kind: 'clumps', size: 0.22, base: '#3e6a3c', colors: ['#24402a', '#6e9a52'] } },
+      ...[[0.3, -2.0, 0.08], [1.5, -2.0, 0.06], [-1.0, -2.3, 0.1], [-0.4, -3.1, 0.09]].map(([x, z, r]): PartDoc => ({ shape: { kind: 'ball', at: [x, 0.02, z], r: [r * 1.3, r * 0.7, r] }, paint: '#7a726a' })),
     ],
   },
 }
@@ -336,8 +336,8 @@ export const LIVING_ROOM_PROJECT: SceneProject = {
     ...[-0.85, 0, 0.85].map((z) => ({ prop: 'tall-bookshelf', at: [ROOM.from[0] + SHELF_BACK * SHELF, 0, z] as Vec3, turn: 90, size: SHELF })),
     { prop: 'low-bookshelf', at: [-1.18, 0, ROOM.from[2] + SHELF_BACK * SHELF], turn: 0, size: SHELF },
     // pines outside the window
-    { prop: 'camp-pine', at: [0.4, 0, -2.6], turn: 0, size: 0.8 },
-    { prop: 'camp-pine', at: [1.55, 0, -3.0], turn: 70, size: 1.0 },
-    { prop: 'camp-pine', at: [-1.2, 0, -3.2], turn: 140, size: 1.1 },
+    { prop: 'camp-pine', at: [0.4, 0, -2.4], turn: 0, size: 0.8 },
+    { prop: 'camp-pine', at: [1.4, 0, -2.85], turn: 70, size: 1.0 },
+    { prop: 'camp-pine', at: [-0.9, 0, -2.9], turn: 140, size: 1.1 },
   ],
 }
