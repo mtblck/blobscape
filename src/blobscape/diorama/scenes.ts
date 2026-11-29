@@ -260,7 +260,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     heavens: doc.heavens,
     water: c.water ? () => (pond ??= new SceneWater(c)) : undefined,
     fire: c.fires.length ? () => (flames ??= new SceneFire(c)) : undefined,
-    beams: c.beams.length || c.windows.length ? () => (rays ??= new SceneBeams(c.beams, { windows: c.windows, sun: sun === null ? undefined : [...(sun ?? doc.light?.from ?? DEFAULT_LIGHT.dir)] as [number, number, number], loop: c.loop })) : undefined,
+    beams: c.beams.length || c.windows.length ? () => (rays ??= new SceneBeams(c.beams, { windows: c.windows, sun: sun === null ? undefined : [...(sun ?? doc.light?.from ?? DEFAULT_LIGHT.dir)] as [number, number, number], loop: c.loop, ground: c.ground })) : undefined,
     // `lamps` 'always' is a day too gloomy for lamps to stay out (a storm, skyRecipes.ts `gloomy`): what waits for the dark is lit
     timed: (when, lamps) => {
       const key = `${when}|${lamps ?? ''}`

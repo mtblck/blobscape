@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BEAMS_GO, SceneBeams, beamBlobs, beamsUnder, sunThrough } from './sunbeams.ts'
+import { BEAMS_GO, POOL_MOST, SceneBeams, beamBlobs, beamsUnder, sunThrough } from './sunbeams.ts'
 import { Skeleton } from './rig.ts'
 import { checkScene, compileScene, litFor, type SceneDoc } from './sceneDoc.ts'
 
@@ -105,11 +105,19 @@ test('a window\'s beams are worked out for the sun of the moment, carry drifting
   const reach = (r: SceneBeams) => Math.max(...[...r.actor.blobs.center].filter((_, i) => i % 3 === 2))
   assert.ok(reach(low) > reach(high) + 0.3)
   assert.equal(new SceneBeams(c.beams, { windows: c.windows, loop: 8 }).actor.blobs.count, 0, 'no sun, no beams')
-  // two beams and ten motes each; motes move with the time and stay inside their beam, and the loop joins
+  // one bone for the window (two beams across the air, one pool on the floor) and ten motes a beam; motes move with the
+  // time and stay inside their beam, and the loop joins
   const sk = low.actor.skeleton
-  assert.equal(sk.count, 2 + 20)
+  assert.equal(sk.count, 1 + 20)
+  // the pool is one patch under the window's middle, every blob of it too faint for the map of parts
+  const flat = [...Array(low.actor.blobs.count).keys()].filter((i) => low.actor.blobs.scale[i * 3 + 1] < 0.005)
+  assert.ok(flat.length > 20)
+  assert.ok(flat.every((i) => low.actor.blobs.opacity[i] <= POOL_MOST))
+  const xs = flat.map((i) => low.actor.blobs.center[i * 3])
+  const gaps = xs.sort((p, q) => p - q).slice(1).map((x, i) => x - xs[i])
+  assert.ok(Math.max(...gaps) < 0.1, 'no gap between the beams on the floor')
   const beams = sunThrough(WINDOW, [0.4, 0.5, -1], { color: '#ffe0a0', across: 2 })
-  const at = (t: number) => { low.show(0, t); return Array.from({ length: 20 }, (_, j) => [0, 1, 2].map((k) => sk.posedHead[(2 + j) * 3 + k])) }
+  const at = (t: number) => { low.show(0, t); return Array.from({ length: 20 }, (_, j) => [0, 1, 2].map((k) => sk.posedHead[(1 + j) * 3 + k])) }
   const a = at(0), b = at(2), c8 = at(8)
   assert.ok(a.some((p, j) => Math.hypot(...p.map((v, k) => v - b[j][k])) > 0.005), 'they drift')
   a.forEach((p, j) => assert.ok(Math.hypot(...p.map((v, k) => v - c8[j][k])) < 1e-4, 'the loop joins'))

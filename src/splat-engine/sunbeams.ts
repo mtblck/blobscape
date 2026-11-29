@@ -87,7 +87,7 @@ export interface BeamBlob {
  * overlapping by half so it reads as one shaft of light through dust, thinning toward where it lands; then a pool of
  * flat blobs on the floor where it lands, as wide as the beam across and drawn out along the way it goes.
  */
-export function beamBlobs(m: ShaftDoc): BeamBlob[] {
+export function beamBlobs(m: ShaftDoc, pool = true): BeamBlob[] {
   const way = m.to.map((v, k) => v - m.from[k]) as Vec3, long = Math.hypot(...way)
   if (long < 1e-6) return []
   const dir = way.map((v) => v / long) as Vec3, color = unit(m.color), seen = m.seen ?? 0
@@ -105,24 +105,79 @@ export function beamBlobs(m: ShaftDoc): BeamBlob[] {
   })
   // the pool: the beam cut by the floor, an ellipse drawn out along the way it goes by how low it comes in
   const flat = Math.hypot(dir[0], dir[2])
-  if (flat < 1e-3 || dir[1] > -0.05) return air
-  const along = m.r / Math.min(1, -dir[1]), spin = Math.atan2(dir[0], dir[2])
-  const quat: Quat = [0, Math.sin(spin / 2), 0, Math.cos(spin / 2)]
-  const hx = dir[0] / flat, hz = dir[2] / flat, pool: BeamBlob[] = []
-  const lit = color.map((c) => Math.min(1, c * 0.5 + 0.5)) as Vec3
-  for (let a = -2; a <= 2; a++) for (let b = -1; b <= 1; b++) {
-    const u = a / 2.5, v = b / 1.5, edge = Math.hypot(u, v)
+  if (!pool || flat < 1e-3 || dir[1] > -0.05) return air
+  const along = m.r / Math.min(1, -dir[1]), hx = dir[0] / flat, hz = dir[2] / flat
+  return [...air, ...poolBlobs(m.to, [hx * along, 0, hz * along], [-hz * m.r, 0, hx * m.r], m.color, m.strength ?? 0.6, true)]
+}
+
+/**
+ * The most a blob of a pool of light covers on its own: under the share the map of parts takes a blob at (engine.ts
+ * `PART_CUT`), like a scene's mist, so pixel art draws no line round the pool (Matt saw the pools outlined where the
+ * fire's light is not, 2026-11-29). The pool is as bright as it is by its blobs overlapping.
+ */
+export const POOL_MOST = 0.12
+
+/**
+ * A pool of light lying on the floor at `at`: the parallelogram (or with `round` the ellipse) with half sides `a` and
+ * `b`, filled with faint flat blobs on a grid that overlap several deep, each at most `POOL_MOST`, softening over its
+ * edge.
+ */
+export function poolBlobs(at: Vec3, a: Vec3, b: Vec3, hex: string, strength: number, round = false): BeamBlob[] {
+  const la = Math.hypot(...a), lb = Math.hypot(...b)
+  if (!(la > 1e-6 && lb > 1e-6)) return []
+  const step = Math.max(0.025, Math.min(la, lb) / 4)
+  const na = Math.max(1, Math.ceil(la / step)), nb = Math.max(1, Math.ceil(lb / step))
+  const lit = unit(hex).map((c) => Math.min(1, c * 0.5 + 0.5)) as Vec3
+  const most = POOL_MOST * Math.min(1, 0.35 + 0.75 * strength), out: BeamBlob[] = []
+  for (let i = -na; i <= na; i++) for (let j = -nb; j <= nb; j++) {
+    const u = i / na, v = j / nb
+    // how far toward the edge: 1 on it; the last stretch fades, the sun being a disc and not a point
+    const edge = round ? Math.hypot(u, v) : Math.max(Math.abs(u), Math.abs(v))
     if (edge > 1) continue
-    pool.push({
-      center: [m.to[0] + hx * u * along - hz * v * m.r, m.to[1] + 0.006, m.to[2] + hz * u * along + hx * v * m.r],
-      scale: [m.r * 0.5, 0.004, along * 0.42],
-      quat,
+    const fade = Math.min(1, (1 - edge) / 0.3 + 0.25)
+    out.push({
+      center: [at[0] + a[0] * u + b[0] * v, at[1] + 0.006, at[2] + a[2] * u + b[2] * v],
+      scale: [step * 0.9, 0.004, step * 0.9],
+      quat: [0, 0, 0, 1],
       color: lit,
-      opacity: (0.15 + 0.45 * (m.strength ?? 0.6)) * (1 - 0.5 * edge),
+      opacity: most * fade,
     })
   }
-  return [...air, ...pool]
+  return out
 }
+
+/**
+ * The pool of light the sun leaves on the floor through a whole opening: the opening's own shape cast along the sun's
+ * way onto the floor, one shape however many beams cross the air (Matt, 2026-11-29: from that far from the window the
+ * light lands as one patch, not one a beam). Nothing when the sun is down.
+ */
+export function openingPool(opening: Opening, sun: Vec3, look: BeamLook, ground?: GroundAt): BeamBlob[] {
+  const len = Math.hypot(...sun)
+  if (!(len > 0) || sun[1] / len < 0.05) return []
+  const way = sun.map((v) => v / len) as Vec3, floor = look.floor ?? 0
+  const [w, h] = opening.half
+  // down the sun's way to the floor from the opening's middle; across it stays as it is, and its height lies along the floor
+  const t = (opening.at[1] - floor) / way[1]
+  const at = opening.at.map((v, k) => v - way[k] * t) as Vec3
+  const a: Vec3 = opening.facing === 'z' ? [w, 0, 0] : [0, 0, w]
+  const b: Vec3 = [-way[0] / way[1] * h, 0, -way[2] / way[1] * h]
+  at[1] = floor
+  const pool = poolBlobs(at, a, b, look.color, look.strength ?? 0.6)
+  // light that passes the floor's edge lands on nothing: keep what has the floor under it (asked from just over it, so a
+  // table above it does not count)
+  if (!ground) return pool
+  return pool.flatMap((p) => {
+    // a rug or a hearth stone lifts it onto its top
+    const y = ground(p.center[0], p.center[2], floor + POOL_OVER, floor - 1)
+    return Math.abs(y - floor) < POOL_OVER ? [{ ...p, center: [p.center[0], Math.max(floor, y) + 0.006, p.center[2]] as Vec3 }] : []
+  })
+}
+
+/** A scene's ground (`CompiledScene.ground`): the height of the first surface under (x, z) from `top`, else `bottom`. */
+export type GroundAt = (x: number, z: number, top: number, bottom: number) => number
+
+/** How far over the floor a pool's ground is looked for from, and how far off it still counts as the floor. */
+const POOL_OVER = 0.06
 
 /** How many motes of dust drift in a window's beam when the window leaves it out. */
 export const MOTES = 24
@@ -150,23 +205,23 @@ interface Mote {
  * it stays light in the air among blocks, and every style draws it. Written beams (`CompiledScene.beams`) stand where
  * the description put them; a window's (`CompiledScene.windows`) are worked out here for `sun`, the way toward the sun
  * of the moment (none: the sun is down or it is night, and the window lets no beam in), and carry motes of dust on bones
- * of their own that drift and twinkle in the light, a function of the scene's time alone so the loop still joins.
+ * of their own that drift and twinkle in the light, a function of the scene's time alone so the loop still joins. With the
+ * scene's `ground`, a window's pool keeps only what lands on its floor.
  * `show` puts it all out as cloud comes over.
  */
 export class SceneBeams {
   /** The actor to hand the stage beside the scene's (`Stage.setActor`'s extras). */
   readonly actor: Actor
-  /** How many bones are beams (the rest are motes). */
+  /** How many bones are beams, a written beam or a window each (the rest are motes). */
   private readonly beams: number
   private readonly motes: Mote[] = []
   private readonly loop: number
   private shown = -1
 
-  constructor(written: readonly ShaftDoc[], opts: { windows?: readonly WindowDoc[]; sun?: Vec3; loop?: number } = {}) {
+  constructor(written: readonly ShaftDoc[], opts: { windows?: readonly WindowDoc[]; sun?: Vec3; loop?: number; ground?: GroundAt } = {}) {
     this.loop = opts.loop ?? 12
     const lit = opts.sun ? (opts.windows ?? []).map((w) => ({ w, shafts: sunThrough(w, opts.sun!, w) })) : []
     const beams: ShaftDoc[] = [...written, ...lit.flatMap((l) => l.shafts)]
-    this.beams = beams.length
     // the motes: a seeded spread through each window beam, from where it comes in to just above where it lands
     let seed = 7
     const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646
@@ -185,11 +240,16 @@ export class SceneBeams {
       }
       b++
     }
-    const all = beams.map((m) => beamBlobs(m))
-    const count = all.reduce((n, l) => n + l.length, 0) + this.motes.length
+    // a window's beams cross the air side by side but leave one pool on the floor between them
+    const all = [
+      ...written.map((m) => ({ from: m.from, list: beamBlobs(m) })),
+      ...lit.filter((l) => l.shafts.length).map(({ w, shafts }) => ({ from: w.at, list: [...shafts.flatMap((m) => beamBlobs(m, false)), ...openingPool(w, opts.sun!, w, opts.ground)] })),
+    ]
+    this.beams = all.length
+    const count = all.reduce((n, l) => n + l.list.length, 0) + this.motes.length
     const blobs = new Blobs(count), skin = emptySkin(count)
-    const heads: { name: string; parent: number; head: Vec3 }[] = beams.map((m, i) => ({ name: `~beam${i}`, parent: -1, head: [m.from[0], m.from[1], m.from[2]] as Vec3 }))
-    all.forEach((list, i) => {
+    const heads: { name: string; parent: number; head: Vec3 }[] = all.map((g, i) => ({ name: `~beam${i}`, parent: -1, head: [g.from[0], g.from[1], g.from[2]] as Vec3 }))
+    all.forEach(({ list }, i) => {
       for (const one of list) {
         setWeights(skin, blobs.count, [[i, 1]])
         blobs.push(one)
@@ -205,7 +265,8 @@ export class SceneBeams {
     })
     const skeleton = new Skeleton(heads)
     skeleton.update()
-    this.actor = { blobs, skin, skeleton, soft: true }
+    // lies, so among blocks a pool is raised onto the cubes' tops as snow lying is
+    this.actor = { blobs, skin, skeleton, soft: true, lies: true }
   }
 
   /**

@@ -7844,9 +7844,41 @@
      "doc": "A beam seen in the air (`ShaftDoc.seen`): faint blobs drawn out along it from where it comes in to where it lands,\noverlapping by half so it reads as one shaft of light through dust, thinning toward where it lands; then a pool of\nflat blobs on the floor where it lands, as wide as the beam across and drawn out along the way it goes.",
      "signatures": [
       {
-       "code": "beamBlobs(m: ShaftDoc): BeamBlob[]"
+       "code": "beamBlobs(m: ShaftDoc, pool?: boolean): BeamBlob[]"
       }
      ]
+    },
+    {
+     "name": "POOL_MOST",
+     "kind": "const",
+     "doc": "The most a blob of a pool of light covers on its own: under the share the map of parts takes a blob at (engine.ts\n`PART_CUT`), like a scene's mist, so pixel art draws no line round the pool (Matt saw the pools outlined where the\nfire's light is not, 2026-11-29). The pool is as bright as it is by its blobs overlapping.",
+     "type": "0.12"
+    },
+    {
+     "name": "poolBlobs",
+     "kind": "function",
+     "doc": "A pool of light lying on the floor at `at`: the parallelogram (or with `round` the ellipse) with half sides `a` and\n`b`, filled with faint flat blobs on a grid that overlap several deep, each at most `POOL_MOST`, softening over its\nedge.",
+     "signatures": [
+      {
+       "code": "poolBlobs(at: Vec3, a: Vec3, b: Vec3, hex: string, strength: number, round?: boolean): BeamBlob[]"
+      }
+     ]
+    },
+    {
+     "name": "openingPool",
+     "kind": "function",
+     "doc": "The pool of light the sun leaves on the floor through a whole opening: the opening's own shape cast along the sun's\nway onto the floor, one shape however many beams cross the air (Matt, 2026-11-29: from that far from the window the\nlight lands as one patch, not one a beam). Nothing when the sun is down.",
+     "signatures": [
+      {
+       "code": "openingPool(opening: Opening, sun: Vec3, look: BeamLook, ground?: GroundAt): BeamBlob[]"
+      }
+     ]
+    },
+    {
+     "name": "GroundAt",
+     "kind": "type",
+     "doc": "A scene's ground (`CompiledScene.ground`): the height of the first surface under (x, z) from `top`, else `bottom`.",
+     "type": "(x: number, z: number, top: number, bottom: number) => number"
     },
     {
      "name": "MOTES",
@@ -7857,10 +7889,10 @@
     {
      "name": "SceneBeams",
      "kind": "class",
-     "doc": "The beams a scene has seen in the air, drawn as one soft actor beside the scene's own, with a bone a beam: soft, so\nit stays light in the air among blocks, and every style draws it. Written beams (`CompiledScene.beams`) stand where\nthe description put them; a window's (`CompiledScene.windows`) are worked out here for `sun`, the way toward the sun\nof the moment (none: the sun is down or it is night, and the window lets no beam in), and carry motes of dust on bones\nof their own that drift and twinkle in the light, a function of the scene's time alone so the loop still joins.\n`show` puts it all out as cloud comes over.",
+     "doc": "The beams a scene has seen in the air, drawn as one soft actor beside the scene's own, with a bone a beam: soft, so\nit stays light in the air among blocks, and every style draws it. Written beams (`CompiledScene.beams`) stand where\nthe description put them; a window's (`CompiledScene.windows`) are worked out here for `sun`, the way toward the sun\nof the moment (none: the sun is down or it is night, and the window lets no beam in), and carry motes of dust on bones\nof their own that drift and twinkle in the light, a function of the scene's time alone so the loop still joins. With the\nscene's `ground`, a window's pool keeps only what lands on its floor.\n`show` puts it all out as cloud comes over.",
      "ctor": [
       {
-       "code": "new SceneBeams(written: readonly ShaftDoc[], opts?: { windows?: readonly WindowDoc[]; sun?: Vec3; loop?: number })"
+       "code": "new SceneBeams(written: readonly ShaftDoc[], opts?: { windows?: readonly WindowDoc[]; sun?: Vec3; loop?: number; ground?: GroundAt })"
       }
      ],
      "props": [

@@ -38,7 +38,7 @@ export interface TimeOfDay {
 /** The times of day a scene can be set in. */
 export const TIMES: TimeOfDay[] = [
   { id: 'morning', label: 'Morning', sky: ['#9cc4e4', '#f9c58d'], light: [1, 0.86, 0.68], height: 20, dark: false, hour: 8, sunWay: [0.43, 0.45, -0.9] },
-  { id: 'afternoon', label: 'Afternoon', sky: ['#6fb1e6', '#cfe6f4'], light: [1, 1, 1], height: 55, dark: false, hour: 15, sunWay: [0.33, 1, -0.9] },
+  { id: 'afternoon', label: 'Afternoon', sky: ['#6fb1e6', '#cfe6f4'], light: [1, 1, 1], height: 55, dark: false, hour: 15, sunWay: [0.69, 0.78, -0.73] },
   { id: 'night', label: 'Night', sky: ['#0d1228', '#27325a'], light: MOONLIGHT, height: 40, dark: true, hour: 22 },
 ]
 
