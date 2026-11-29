@@ -88,6 +88,12 @@ export interface BlockSource {
   /** The side of this source's blocks, where it was cut on a grid of its own (a finer cut of the place underfoot); left out, the look's `cell`. */
   blockCell?: number
   /**
+   * The side of the grid its blobs stand on (voxel.ts `Built.grid`, times the size it was set down at). Where it is wider
+   * than a block, each blob also fills the cells of its own square along its plane (`rowFill`), so blocks finer than the
+   * cut never show the rows between its blobs as gaps.
+   */
+  grid?: number
+  /**
    * Cubes whose middles stand in this square (x and z, in the source's rest units) are not drawn: where a finer cut of
    * the same ground is laid in their place (a patch round the place looked at). The cubes are still made, and nothing
    * else changes, so moving the square only picks other faces to draw (`holed`).
@@ -264,6 +270,22 @@ const SPREAD_MOST = 3
  */
 const BODY_FROM = 1.5
 
+/**
+ * Where a blob of a cut on `grid` fills cells of side `cell` besides its own, as offsets along each of its two widest
+ * axes: none while the blocks are as big as the grid's rows or bigger, else steps no more than half a block apart
+ * across the square the blob stands for, so the squares of neighboring blobs leave no cell between them empty (Matt
+ * saw a gap round every block at size 1 where a scene was cut on a grid coarser than its blocks, 2026-11-29).
+ */
+export function rowFill(grid: number | undefined, cell: number): number[] | undefined {
+  if (!grid || !(grid > cell * ROW_SLACK)) return undefined
+  const m = Math.ceil(grid / (cell * 0.5)), half = grid * 0.5 * ROW_INSET
+  return Array.from({ length: m + 1 }, (_, k) => (k / m) * 2 * half - half)
+}
+/** A cut's rows count as wider than its blocks past this share, so blocks cut on their own grid fill as they always did. */
+const ROW_SLACK = 1.02
+/** How much of its square a blob fills: a little short of the edge, so two neighbors' squares meet without spilling over. */
+const ROW_INSET = 0.98
+
 /** A blob's two widest axes (its first and second), from its facing. */
 function discAxes(q: Float32Array, i: number): [[number, number, number], [number, number, number]] {
   const x = q[i * 4], y = q[i * 4 + 1], z = q[i * 4 + 2], w = q[i * 4 + 3]
@@ -296,6 +318,7 @@ export function buildBlocks(sources: readonly BlockSource[], look: BlockLook): {
     // twice: the grid's own blocks, then the loose specks on their finer grid
     for (const specks of [false, true]) {
       const own = sources[a].blockCell ?? look.cell, cell = specks ? own * SPECK_SIZE : own
+      const rows = specks ? undefined : rowFill(sources[a].grid, cell)
       const at = new Map<number, number>()
       const first = where.length / 3
       // a blob in each cell it fills: the cell of its middle, and where its disc reaches a cell or more across (a part
@@ -334,6 +357,10 @@ export function buildBlocks(sources: readonly BlockSource[], look: BlockLook): {
         boneAt[i] = bone
         const cx = blobs.center[i * 3], cy = blobs.center[i * 3 + 1], cz = blobs.center[i * 3 + 2]
         put(i, bone, cx, cy, cz)
+        if (rows) {
+          const [u, v] = discAxes(blobs.quat, i)
+          for (const da of rows) for (const db of rows) if (da || db) put(i, bone, cx + u[0] * da + v[0] * db, cy + u[1] * da + v[1] * db, cz + u[2] * da + v[2] * db)
+        }
         const ra = blobs.scale[i * 3] * DISC_REACH, rb = blobs.scale[i * 3 + 1] * DISC_REACH
         const whole = specks && body.has(bone)
         if (specks ? !whole : Math.max(ra, rb) < cell * SPREAD_FROM) continue
@@ -498,7 +525,7 @@ const kept = new WeakMap<Blobs, { source: BlockSource; key: string; built: Built
  */
 export function keptBlocks(source: BlockSource, look: BlockLook): Built {
   if (!source.keepCubes) return buildBlocks([source], look)
-  const key = JSON.stringify({ ...look, ambient: undefined, cell: source.blockCell ?? look.cell, walls: source.walls })
+  const key = JSON.stringify({ ...look, ambient: undefined, cell: source.blockCell ?? look.cell, walls: source.walls, grid: source.grid })
   const list = kept.get(source.blobs) ?? []
   const same = (s: BlockSource) => s.skin === source.skin && s.glow === source.glow && s.laid === source.laid && s.seen === source.seen && s.skeleton.bones === source.skeleton.bones
   const hit = list.find((e) => e.key === key && same(e.source))

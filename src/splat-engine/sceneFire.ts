@@ -179,8 +179,10 @@ export class SceneFire {
     const once = this.fresh || !Number.isFinite(seconds)
     this.fresh = false
     const until = once ? Infinity : performance.now() + PLAY_BUDGET
-    const wanted = fuelUnder(sky), level = Math.min(FIRE_WIND.length - 1, Math.max(0, Math.round(sky.wind)))
+    const fuelWanted = fuelUnder(sky), windLevel = Math.min(FIRE_WIND.length - 1, Math.max(0, Math.round(sky.wind)))
     this.plans.forEach((plan, fi) => {
+      // a fire under a roof burns in still air whatever falls outside
+      const wanted = plan.sheltered ? 1 : fuelWanted, level = plan.sheltered ? 0 : windLevel
       const was = this.fuel[fi], base = fireShape(plan), calm = JSON.stringify(base)
       const ways = (fuel: number): Burning[] | undefined => {
         const out: Burning[] = []

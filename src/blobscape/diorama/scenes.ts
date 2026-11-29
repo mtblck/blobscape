@@ -8,6 +8,7 @@ import type { HeavensDoc } from '../../splat-engine/heavens.ts'
 import { paletteAt, timeOf, type TimeId } from '../timeOfDay.ts'
 import { SceneWater } from '../../splat-engine/sceneWater.ts'
 import { SceneFire } from '../../splat-engine/sceneFire.ts'
+import { SceneBeams } from '../../splat-engine/sunbeams.ts'
 import { DEFAULT_LIGHT, buildVoxels } from '../../splat-engine/voxel.ts'
 import * as meadow from '../fourways/meadow/build.ts'
 import { CAMPFIRE, CAMPFIRE_PROJECT } from './scenes/campfire.ts'
@@ -22,6 +23,7 @@ import { CROC, CROC_PROJECT } from './scenes/croc.ts'
 import { GROVE, GROVE_PROJECT } from './scenes/grove.ts'
 import { HARVEST, HARVEST_PROJECT } from './scenes/harvest.ts'
 import { CORNUCOPIA_PROJECT } from '../props/cornucopia.ts'
+import { LIVING_ROOM_PROJECT } from '../props/livingroom.ts'
 import { LAB, LAB_PROJECT } from './scenes/lab.ts'
 import { HUT, HUT_PROJECT } from './scenes/hut.ts'
 import { SNAIL, SNAIL_PROJECT } from './scenes/snail.ts'
@@ -76,6 +78,16 @@ export interface Diorama {
   space?: boolean
   /** True for a scene inside a room (its land tagged `indoor`), so the page can say why there is no weather. */
   indoor?: boolean
+  /**
+   * Takes away the walls marked `cutaway` that stand between the eye and the room (`CompiledScene.cutAway`), so a room
+   * is seen into as a dollhouse is: the poser calls it after the pose, before the skeleton is updated.
+   */
+  cutAway?: (sk: Skeleton, eye: readonly [number, number, number]) => void
+  /**
+   * For a room with a window (`SceneDoc.outdoors`): the square of outdoors seen through it, where the weather falls
+   * and lies. Such a room keeps its time of day and weather.
+   */
+  outdoors?: SceneDoc['outdoors']
   /** For the view's label: what is in the picture. */
   about: string
   /** Seconds before it repeats. */
@@ -140,6 +152,8 @@ export interface Diorama {
    * kept. The page draws its `actor` with the scene, shows it for each moment and has it `shine` on the scene's lights.
    */
   fire?: () => SceneFire
+  /** Its beams of light seen in the air (sunlight through a window), for a scene that has some shining: made the first time asked for. */
+  beams?: () => SceneBeams
   /**
    * The scene at a time of day, where a page sets one (timeOfDay.ts): under that time's sky and light, in a palette
    * that has its colors as that light leaves them, with its lamps, lit windows and fires lit only in the dark (those
@@ -194,19 +208,26 @@ const night = (palette: Rgb[]): [Rgb, Rgb] => {
 /** A scene written as a description (splat-engine/sceneDoc.ts), made ready for the page. */
 /** What the page calls the palette a scene was made with. */
 
-export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect'> = {}): Diorama {
+/**
+ * A described scene made ready for the page. `sun` is the way toward the sun its windows' beams are worked out for
+ * (sunbeams.ts): the description's own light when left out, none for `null` (a time of day with no sun up).
+ */
+export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect'> = {}, sun?: readonly number[] | null): Diorama {
   // a scene written as a day keeps its lamps as written but has no moon or stars out ('always' never lights the night's)
   const c = compileScene(more.byDay ? litFor(doc, false, 'always') : doc)
   let pond: SceneWater | undefined
   let flames: SceneFire | undefined
+  let rays: SceneBeams | undefined
   const times = new Map<string, Diorama>()
   const landTags = more.project ? (typeof more.project.land === 'string' ? madeTags(more.project.land) : more.project.land.doc.tags) : doc.tags
   const indoor = !!landTags?.includes('indoor')
-  const space = indoor || !!landTags?.includes('space')
+  // a room with a window onto the outdoors keeps its time of day and weather: they are seen through the window
+  const space = (indoor && !doc.outdoors) || !!landTags?.includes('space')
   const self: Diorama = {
     ...more,
     space,
     indoor,
+    outdoors: doc.outdoors,
     id,
     label: c.name,
     about,
@@ -227,6 +248,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     ],
     swing: c.swing,
     sun: doc.light?.from ?? DEFAULT_LIGHT.dir,
+    ...((doc.bones ?? []).some((b) => b.cutaway) ? { cutAway: (sk: Skeleton, eye: readonly [number, number, number]) => c.cutAway(sk, eye, c.orbit.target) } : {}),
     shade: doc.light?.ambient ?? DEFAULT_LIGHT.ambient,
     make: (spacing, steps) => {
       const built = buildVoxels(c.spec(spacing, steps))
@@ -244,6 +266,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     heavens: doc.heavens,
     water: c.water ? () => (pond ??= new SceneWater(c)) : undefined,
     fire: c.fires.length ? () => (flames ??= new SceneFire(c)) : undefined,
+    beams: c.beams.length || c.windows.length ? () => (rays ??= new SceneBeams(c.beams, { windows: c.windows, sun: sun === null ? undefined : [...(sun ?? doc.light?.from ?? DEFAULT_LIGHT.dir)] as [number, number, number], loop: c.loop, ground: c.ground })) : undefined,
     // `lamps` 'always' is a day too gloomy for lamps to stay out (a storm, skyRecipes.ts `gloomy`): what waits for the dark is lit
     timed: (when, lamps) => {
       const key = `${when}|${lamps ?? ''}`
@@ -255,7 +278,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
         // at night what glows only to keep its own color (a cloud, a flower, a gull: no `lit`) takes the night's light like the rest
         const parts = time.dark ? lit.parts.map((p) => (p.glow && !p.lit ? { ...p, glow: undefined, laid: true } : p)) : lit.parts
         const at: SceneDoc = { ...lit, parts, sky: time.sky, skyReach: undefined }
-        const t = described(id, at, about, { ...more, byDay: undefined })
+        const t = described(id, at, about, { ...more, byDay: undefined }, time.sunWay ?? null)
         // its clouds keep their own color by night only as the scene was written; set at night they take the night's light
         const clouds = doc.heavens?.clouds
         const heavens = doc.heavens && { ...doc.heavens, clouds: clouds && { ...clouds, glow: clouds.glow && !time.dark } }
@@ -321,6 +344,7 @@ export const DIORAMAS: Diorama[] = [
   described('isles', ISLES, 'Snowy islands of rock adrift in a night sky, joined by rope bridges: a cabin with lit windows and a smoking chimney among pines, a frozen waterfall, a crown of glowing ice crystals, a beacon, and falling snow', { project: ISLES_PROJECT, weather: 'snow', overhead: false }),
   described('harvest', HARVEST, 'A pumpkin patch under a huge moon, kept by a scarecrow with a carved pumpkin head and a lantern, with crows on its arm, a wind pump turning behind, corn and drifting leaves.', { project: HARVEST_PROJECT }),
   described('cornucopia', composeScene(CORNUCOPIA_PROJECT, madeProp), 'A giant woven cornucopia on an autumn green on a golden afternoon, spilling pumpkins, squash, gourds, apples, pears and grapes, with wheat and corn standing out of its mouth; a squirrel scurries in to nibble an acorn, a cardinal flutters down to peck the grapes, and a fox trots out to sniff the gourds and nudge one, each looking it over before it goes', { project: CORNUCOPIA_PROJECT, byDay: true }),
+  described('living-room', composeScene(LIVING_ROOM_PROJECT, madeProp), 'A cozy log cabin living room seen as a dollhouse, its near walls taken away as the view turns: two bookshelves crowded with books, a stone fireplace with a fire going and candles on its mantel, a rocking chair rocking on its runners, a golden dog asleep on the braided rug, a red sofa and a coffee table set for tea, a blue bird in a brass cage on a stand, framed pictures, and a big curtained window onto pines outside, where the weather falls, with sunbeams through it onto the floor by day', { project: LIVING_ROOM_PROJECT, byDay: true }),
   described('lab', LAB, 'A laboratory at night where sprouts grow in three tall jars of glowing liquid, with rising bubbles, a steaming flask, blinking dials, a swaying lamp and a cat keeping watch.', { project: LAB_PROJECT }),
   described('croc', CROC, 'A crocodile basking on a sandbar in a sunny pond, yawning, with flowers growing along its back, a small bird riding on it and butterflies overhead.', { project: CROC_PROJECT }),
   described('grove', GROVE, 'A grove of birches in the snow at night, their faces lit from inside like lanterns, with paper lamps on the branches, a fox asleep below and ribbons of light in the sky.', { project: GROVE_PROJECT, weather: 'snow', overhead: false, skyEffect: 'aurora' }),

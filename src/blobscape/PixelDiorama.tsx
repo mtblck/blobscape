@@ -348,6 +348,8 @@ export function PixelDiorama() {
     const pond = scene.of.water?.()
     // a scene's fires are blobs of their own too: hot gas carried up off each bed, kept as one loop
     const flames = scene.of.fire?.()
+    // sunbeams seen in the air, and the pool of light each leaves on the floor: an actor of their own too, so every style shows them
+    const rays = scene.of.beams?.()
     // rain, snow and clouds are actors of their own beside the scene's, made once a scene and shown by the sky's numbers
     // (a scene with clouds of its own has them drawn this way too, whatever the weather)
     let fall: SceneWeather | undefined
@@ -369,7 +371,7 @@ export function PixelDiorama() {
     // the shared moon, sun and stars, which cloud cover puts out
     const heavens = heavenBones(scene.built.skeleton.bones.map((b) => b.name))
     const own = ownClouds(scene.of)
-    stage.setActor(scene.built, undefined, [...(pond ? [pond.surface] : []), ...(pond?.spray ? [pond.spray] : []), ...(flames ? [flames.actor] : []), ...(fall?.actors ?? []), ...(effect ? [effect.actor] : [])])
+    stage.setActor(scene.built, undefined, [...(pond ? [pond.surface] : []), ...(pond?.spray ? [pond.spray] : []), ...(flames ? [flames.actor] : []), ...(rays ? [rays.actor] : []), ...(fall?.actors ?? []), ...(effect ? [effect.actor] : [])])
     // a new cut is not on screen until a frame holding it is through the GPU: the waiting mark stays up until then
     if (given.current !== scene.built) {
       const mine = given.current = scene.built
@@ -419,6 +421,9 @@ export function PixelDiorama() {
       // the sky effect is out at night under a clear enough sky, and goes with the stars as cloud comes over
       const out = effect ? effectOut(nightOf(d.skyAt?.(t) ?? [d.sky[0], d.sky[1]]), Math.max(now.clouds, own)) : 0
       effect?.pose(t, out)
+      rays?.show(Math.max(now.clouds, own), t)
+      // a room's walls on the side the view looks in from are taken away, as a dollhouse's are
+      d.cutAway?.(sk, eyeOf(stage.orbit))
       // the wind's turns and the sky's sizes come after the scene's pose worked the bones out
       sk.update()
       // what floats rides the water as it stands at this moment: a boat or a buoy rocks on the waves that pass
@@ -656,7 +661,7 @@ export function PixelDiorama() {
       try {
         const { built, of } = scene
         const spacing = DETAIL.find((d) => d.id === scene.detail)!.spacing
-        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: spacing * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
+        const mesh = modelShape === 'blocks' ? blocksToMesh(built.blobs, built.skin, { cell: (built.grid ?? spacing) * blockSize }) : blobsToMesh(built.blobs, built.skin, { cells: 140, level: 1 })
         const sk = new Bones(built.skeleton.bones)
         const clip = recordClip('loop', sk, (k, t) => of.pose(k, t), of.loop, 24)
         const bytes = writeRiggedMeshGlb({ name: of.label, mesh, skeleton: sk, clips: [clip] })
@@ -973,7 +978,7 @@ export function PixelDiorama() {
                 </div>
                 {picked0.space ? <p className="text-sm text-ink-muted" data-testid="diorama-space">{picked0.indoor ? 'Inside a room there is no time of day, weather or sky effect: the scene keeps its own light.' : 'Out in space there is no time of day, weather or sky effect: the scene keeps its own sky, stars and far sun.'}</p> : <>
                 <TimeControls time={time} onPick={setTimeOfDay} timed={!!picked0.timed} prefix="diorama" />
-                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" />
+                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" window={!!picked0.outdoors} />
                 <Field label="Sky effect">
                   <div className="flex flex-wrap gap-1.5" data-testid="diorama-sky-effect">
                     <Chip active={!skyEffect} onClick={() => pickEffect(undefined)}>None</Chip>

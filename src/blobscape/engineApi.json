@@ -128,6 +128,12 @@
        "doc": "The side of its cubes while the stage draws blocks (`setBlocks`), where it was cut on a grid of its own; left out, the look's `cell`."
       },
       {
+       "name": "grid",
+       "optional": true,
+       "type": "number",
+       "doc": "The side of the grid its blobs stand on (voxel.ts `Built.grid`): blocks finer than that fill each blob's square, so its rows never show as gaps (blocks.ts `BlockSource.grid`)."
+      },
+      {
        "name": "hole",
        "optional": true,
        "type": "BlockHole",
@@ -3930,12 +3936,18 @@
        "name": "grid",
        "optional": true,
        "type": "number",
-       "doc": "The grid it is cut on, as a share of the detail's own: 0.5 to 1, 1 when left out. A small subject in a scene of\nopen water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as\na bigger subject's would. It costs blobs: 0.72 is about twice as many."
+       "doc": "The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of\nopen water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as\na bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene of big surfaces seen from both\nsides (a room seen as a dollhouse) takes a coarser one, or its finest detail passes what a phone holds."
       },
       {
        "name": "camera",
        "type": "Orbit & { swing?: number }",
        "doc": "Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop."
+      },
+      {
+       "name": "outdoors",
+       "optional": true,
+       "type": "{ at: [number, number]; half: number; top: number }",
+       "doc": "For a scene inside a room with a window: the stretch of the outdoors seen through it, a square `at` [x, z] with\n`half` its half side, open to the sky up to `top`. The shared weather falls and lies only there, so it rains\noutside the window and never in the room, and the scene keeps its time of day and weather though its land is\n`indoor`."
       },
       {
        "name": "bones",
@@ -4333,6 +4345,12 @@
        "doc": "Beams of light, as from a window or a gap in the leaves, at most six: what they land on is lit by them."
       },
       {
+       "name": "windows",
+       "optional": true,
+       "type": "WindowDoc[]",
+       "doc": "Windows the sun comes in through, at most four: their beams are not written down or baked into what they land on\nbut worked out from where the sun stands at the moment (a time of day moves them, the dark puts them out), and\ndrawn as light in dusty air with a pool where they land and dust drifting in them (sunbeams.ts `SceneBeams`)."
+      },
+      {
        "name": "specks",
        "optional": true,
        "type": "SpeckDoc[]",
@@ -4398,6 +4416,81 @@
        "optional": true,
        "type": "number",
        "doc": "How bright, 0 to 1 (0.6 when left out)."
+      },
+      {
+       "name": "seen",
+       "optional": true,
+       "type": "number",
+       "doc": "How much the beam is seen in the air itself, as light through dust, 0 to 1 (0, only what it lands on, when left\nout): faint blobs along it and a pool of light where it lands, drawn by sunbeams.ts `SceneBeams` beside the scene\n(so every style shows them, blocks too), which cloud over the sky puts out."
+      },
+      {
+       "name": "lit",
+       "optional": true,
+       "type": "LitWhen",
+       "doc": "When it shines (rule 14): a beam of sunlight is `'day'`. Left out, always."
+      }
+     ]
+    },
+    {
+     "name": "WindowDoc",
+     "kind": "interface",
+     "doc": "A window the sun comes in through (`AirDoc.windows`).",
+     "props": [
+      {
+       "name": "at",
+       "type": "Vec3",
+       "doc": "Its middle."
+      },
+      {
+       "name": "half",
+       "type": "[number, number]",
+       "doc": "Half its width along the wall and half its height."
+      },
+      {
+       "name": "facing",
+       "type": "\"z\" | \"x\"",
+       "doc": "The axis the wall runs across: 'z' for a wall facing along z (running along x), 'x' for one facing along x."
+      },
+      {
+       "name": "color",
+       "type": "string",
+       "doc": "The beams' color."
+      },
+      {
+       "name": "strength",
+       "optional": true,
+       "type": "number",
+       "doc": "How bright the pool where they land is, 0 to 1 (0.6 when left out)."
+      },
+      {
+       "name": "seen",
+       "optional": true,
+       "type": "number",
+       "doc": "How much they are seen in the air, 0 to 1 (0.5 when left out)."
+      },
+      {
+       "name": "across",
+       "optional": true,
+       "type": "number",
+       "doc": "How many beams side by side across it, 1 to 4 (2): one a pane, say."
+      },
+      {
+       "name": "floor",
+       "optional": true,
+       "type": "number",
+       "doc": "The height of the floor they land on (0)."
+      },
+      {
+       "name": "motes",
+       "optional": true,
+       "type": "number",
+       "doc": "How many motes of dust drift in each beam, 0 to 60 (24 when left out)."
+      },
+      {
+       "name": "lit",
+       "optional": true,
+       "type": "LitWhen",
+       "doc": "When the sun comes in (rule 14): `'day'` when left out."
       }
      ]
     },
@@ -4519,6 +4612,12 @@
        "optional": true,
        "type": "(\"tree\" | \"crystal\" | \"night\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"space\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
        "doc": "With `prop`, what the prop is and how it behaves, from the fixed list (tags.ts): kinds such as tree, rock or lamp\nfor search, and qualities the shared recipes act on (leafy, evergreen, floats)."
+      },
+      {
+       "name": "cutaway",
+       "optional": true,
+       "type": "boolean",
+       "doc": "A wall of a room seen from outside, as a dollhouse's (Matt, 2026-11-29): it is taken away (size 0) whenever the\nview looks at the room from its side, so the room is open toward the eye however the view turns. Its outside is\nthe way from the view's target to the bone's place, on the level, so put the bone at the wall's middle."
       }
      ]
     },
@@ -4590,6 +4689,12 @@
        "doc": "Laid on other parts (a pane on its frame): its own face is cut whole, and the face under it is what is left out.\n`litFor` sets it on a lamp's part it has put out: a glowing pane and the dark frame it lies in would otherwise\neach lose the face inside the other and leave a hole (Matt saw black windows by day, 2026-11-21)."
       },
       {
+       "name": "noUnderside",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Never seen from below (a dollhouse's floor slab, a tabletop on legs): cells facing down are left out, as a\ncutaway wall's outside is (`AWAY_FACING`). Light and shadows still go by the whole shape."
+      },
+      {
        "name": "grime",
        "optional": true,
        "type": "string",
@@ -4643,7 +4748,7 @@
      "name": "PaintDoc",
      "kind": "type",
      "doc": "A part's paint: one color, or a pattern of several.",
-     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] }"
+     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] }"
     },
     {
      "name": "During",
@@ -4701,6 +4806,12 @@
        "optional": true,
        "type": "number",
        "doc": "Another fire of the same size burns differently with another seed."
+      },
+      {
+       "name": "sheltered",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Under a roof (a hearth, a lantern): rain, snow and wind never reach it, so it burns as it is whatever the weather."
       }
      ]
     },
@@ -4863,6 +4974,16 @@
        "doc": "The scene's fires, with their defaults filled in: what `SceneFire` plays."
       },
       {
+       "name": "beams",
+       "type": "ShaftDoc[]",
+       "doc": "Its beams of light seen in the air (`ShaftDoc.seen`), those shining as it was compiled: what `SceneBeams` draws."
+      },
+      {
+       "name": "windows",
+       "type": "WindowDoc[]",
+       "doc": "Its windows the sun comes in through (`AirDoc.windows`), those shining as it was compiled: `SceneBeams` works their beams out for the sun of the moment."
+      },
+      {
        "name": "landed",
        "type": "WaterDrop[]",
        "doc": "Raindrops of this scene's that come down on water over one loop (where it, or the `water` it was compiled with,\nhas some): where, when, and the share of its swarm before its speck (0 to 1), so a sky that shows only some of a\nswarm (skyRecipes.ts `showWeather`) knows which of them are falling. Another scene's water can take them."
@@ -4902,6 +5023,15 @@
        "signatures": [
         {
          "code": "blow(sk: Skeleton, t: number, wind: readonly [number, number], wrap?: { at: readonly [number, number]; half: number }, level?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "cutAway",
+       "doc": "Takes away (size 0) each wall marked `cutaway` that stands between the view and the room: the bone's place lies\nthe way the eye is from `target` (on the level), so a room seen from outside is open toward the eye as a\ndollhouse's is. Call it after posing and before `sk.update()`.",
+       "signatures": [
+        {
+         "code": "cutAway(sk: Skeleton, eye: readonly [number, number, number], target: readonly [number, number, number]): void"
         }
        ]
       },
@@ -5134,6 +5264,12 @@
        "name": "seed",
        "type": "number",
        "doc": "What tells it from another fire of the same size."
+      },
+      {
+       "name": "sheltered",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Under a roof: the weather never reaches it."
       },
       {
        "name": "lights",
@@ -7063,12 +7199,29 @@
      ]
     },
     {
+     "name": "FallSquare",
+     "kind": "interface",
+     "doc": "A square of ground [x, z] with its half side, which what falls is kept over (`SceneDoc.outdoors`: outside a room's window).",
+     "props": [
+      {
+       "name": "at",
+       "type": "readonly [number, number]",
+       "doc": "Its middle, [x, z]."
+      },
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half its width."
+      }
+     ]
+    },
+    {
      "name": "falling",
      "kind": "function",
-     "doc": "Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one swarm, for any scene.",
+     "doc": "Rain or snow over the middle of a view, falling from the clouds' height (or `top`) onto whatever stands there: one\nswarm, for any scene. Given a `square`, it falls over that alone (the outdoors seen through a room's window).",
      "signatures": [
       {
-       "code": "falling(kind: \"snow\" | \"rain\", camera: Orbit & { swing?: number }, count?: number, top?: number): SpeckDoc"
+       "code": "falling(kind: \"snow\" | \"rain\", camera: Orbit & { swing?: number }, count?: number, top?: number, square?: FallSquare): SpeckDoc"
       }
      ]
     },
@@ -7107,7 +7260,7 @@
      "doc": "The weather for a view, as three descriptions laid over any scene: the clouds, the rain and the snow. Each holds\nthe most there can be; `poseWeather` shows the share a sky asks for. Rain and snow start at `top` (the clouds'\nundersides, or `aboveView` for a sky with its clouds left out). Compile them with the scene's `ground`, so what\nfalls lands on the scene.",
      "signatures": [
       {
-       "code": "weatherDocs(camera: Orbit & { swing?: number }, loop: number, look?: CloudLook, top?: number): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc }"
+       "code": "weatherDocs(camera: Orbit & { swing?: number }, loop: number, look?: CloudLook, top?: number, square?: FallSquare): { clouds: SceneDoc; rain: SceneDoc; snow: SceneDoc }"
       }
      ]
     },
@@ -7217,6 +7370,12 @@
        "optional": true,
        "type": "readonly [number, number, number]",
        "doc": "The way to the scene's sun, which shades snow lying on faces turned from it."
+      },
+      {
+       "name": "outdoors",
+       "optional": true,
+       "type": "{ at: readonly [number, number]; half: number; top: number }",
+       "doc": "For a room with a window (`SceneDoc.outdoors`): the square outside it, open to the sky up to `top`. Rain and snow\nfall over it alone, from that height, and snow lies only there, so nothing falls or lies in the room."
       },
       {
        "name": "lights",
@@ -7363,6 +7522,12 @@
        "name": "hour",
        "type": "number",
        "doc": "The hour a live sun stands at for it (Scene Creator's Light mode sets its clock to this)."
+      },
+      {
+       "name": "sunWay",
+       "optional": true,
+       "type": "readonly [number, number, number]",
+       "doc": "The way toward the sun, in a scene's own frame, for what is worked out from where it stands (sunbeams through a\nwindow, sunbeams.ts): behind the scene and a little to its right as it is first seen, low in the morning and high in\nthe afternoon. None by night."
       }
      ]
     },
@@ -7546,6 +7711,215 @@
        "code": "showHeavens(size: Float32Array, bones: HeavenBones, cover: number): void"
       }
      ]
+    }
+   ]
+  },
+  {
+   "id": "sunbeams",
+   "title": "Sunbeams through a window",
+   "group": "scenes",
+   "doc": "Sunlight through a window as a recipe (Matt, 2026-11-29: the cabin room's sunbeams through its window and onto the\nfloor): the beams a window lets in for the scene's own sun, worked out from where the window is and where the sun\nstands, so moving either moves the beams. A scene's `air.windows` are worked out live for the sun of the moment\n(Matt, 2026-11-29: simulated, not baked; a time of day moves them, `TimeOfDay.sunWay`, and none come in by night):\nlight through dust with a pool where they land and motes drifting in them (`SceneBeams`, drawn beside the scene so\nevery style shows it), going as cloud comes over. `sunThrough` also writes beams down as `ShaftDoc`s, which light\nwhat they land on as the scene is cut.",
+   "entries": [
+    {
+     "name": "Opening",
+     "kind": "interface",
+     "doc": "A window or other opening the sun comes in through.",
+     "props": [
+      {
+       "name": "at",
+       "type": "Vec3",
+       "doc": "Its middle."
+      },
+      {
+       "name": "half",
+       "type": "[number, number]",
+       "doc": "Half its width along the wall and half its height."
+      },
+      {
+       "name": "facing",
+       "type": "\"z\" | \"x\"",
+       "doc": "The axis the wall runs across: 'z' for a wall facing along z (running along x), 'x' for one facing along x."
+      }
+     ]
+    },
+    {
+     "name": "BeamLook",
+     "kind": "interface",
+     "doc": "How the beams look: their color, how bright where they land, how much they are seen in the air, and how many across.",
+     "props": [
+      {
+       "name": "color",
+       "type": "string",
+       "doc": "Their color, a palette color."
+      },
+      {
+       "name": "strength",
+       "optional": true,
+       "type": "number",
+       "doc": "How bright what they land on is lit, 0 to 1 (0.6)."
+      },
+      {
+       "name": "seen",
+       "optional": true,
+       "type": "number",
+       "doc": "How much they are seen in the air, 0 to 1 (0.5)."
+      },
+      {
+       "name": "across",
+       "optional": true,
+       "type": "number",
+       "doc": "How many beams side by side across the opening (2): one a pane, say."
+      },
+      {
+       "name": "floor",
+       "optional": true,
+       "type": "number",
+       "doc": "The height of the floor they land on (0)."
+      },
+      {
+       "name": "lit",
+       "optional": true,
+       "type": "LitWhen",
+       "doc": "When they shine ('day')."
+      }
+     ]
+    },
+    {
+     "name": "sunThrough",
+     "kind": "function",
+     "doc": "The beams the sun lets in through `opening`: `sun` is the way toward the sun (a scene's `light.from`), which must\nstand above the horizon. Each starts on the opening, side by side across it, and runs away from the sun until it\nmeets the floor. Nothing when the sun is below the horizon.",
+     "signatures": [
+      {
+       "code": "sunThrough(opening: Opening, sun: Vec3, look: BeamLook): ShaftDoc[]"
+      }
+     ]
+    },
+    {
+     "name": "BEAMS_GO",
+     "kind": "const",
+     "doc": "The cover at which beams seen in the air start to fade, and at which they are gone.",
+     "type": "[number, number]"
+    },
+    {
+     "name": "beamsUnder",
+     "kind": "const",
+     "doc": "How much of a beam is seen under a sky with `cover` of cloud, 0 to 1.",
+     "type": "(cover: number) => number"
+    },
+    {
+     "name": "BeamBlob",
+     "kind": "interface",
+     "doc": "One blob of a beam seen in the air, or of the pool of light it leaves where it lands.",
+     "props": [
+      {
+       "name": "center",
+       "type": "Vec3",
+       "doc": "Its middle."
+      },
+      {
+       "name": "scale",
+       "type": "Vec3",
+       "doc": "Its size along its own three axes."
+      },
+      {
+       "name": "quat",
+       "type": "Quat",
+       "doc": "How it is turned."
+      },
+      {
+       "name": "color",
+       "type": "Vec3",
+       "doc": "Its color, 0 to 1 (sRGB)."
+      },
+      {
+       "name": "opacity",
+       "type": "number",
+       "doc": "How much it covers, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "beamBlobs",
+     "kind": "function",
+     "doc": "A beam seen in the air (`ShaftDoc.seen`): faint blobs drawn out along it from where it comes in to where it lands,\noverlapping by half so it reads as one shaft of light through dust, thinning toward where it lands; then a pool of\nflat blobs on the floor where it lands, as wide as the beam across and drawn out along the way it goes.",
+     "signatures": [
+      {
+       "code": "beamBlobs(m: ShaftDoc, pool?: boolean): BeamBlob[]"
+      }
+     ]
+    },
+    {
+     "name": "POOL_MOST",
+     "kind": "const",
+     "doc": "The most a blob of a pool of light covers on its own: under the share the map of parts takes a blob at (engine.ts\n`PART_CUT`), like a scene's mist, so pixel art draws no line round the pool (Matt saw the pools outlined where the\nfire's light is not, 2026-11-29). The pool is as bright as it is by its blobs overlapping.",
+     "type": "0.12"
+    },
+    {
+     "name": "poolBlobs",
+     "kind": "function",
+     "doc": "A pool of light lying on the floor at `at`: the parallelogram (or with `round` the ellipse) with half sides `a` and\n`b`, filled with faint flat blobs on a grid that overlap several deep, each at most `POOL_MOST`, softening over its\nedge.",
+     "signatures": [
+      {
+       "code": "poolBlobs(at: Vec3, a: Vec3, b: Vec3, hex: string, strength: number, round?: boolean): BeamBlob[]"
+      }
+     ]
+    },
+    {
+     "name": "openingPool",
+     "kind": "function",
+     "doc": "The pool of light the sun leaves on the floor through a whole opening: the opening's own shape cast along the sun's\nway onto the floor, one shape however many beams cross the air (Matt, 2026-11-29: from that far from the window the\nlight lands as one patch, not one a beam). Nothing when the sun is down.",
+     "signatures": [
+      {
+       "code": "openingPool(opening: Opening, sun: Vec3, look: BeamLook, ground?: GroundAt): BeamBlob[]"
+      }
+     ]
+    },
+    {
+     "name": "GroundAt",
+     "kind": "type",
+     "doc": "A scene's ground (`CompiledScene.ground`): the height of the first surface under (x, z) from `top`, else `bottom`.",
+     "type": "(x: number, z: number, top: number, bottom: number) => number"
+    },
+    {
+     "name": "MOTES",
+     "kind": "const",
+     "doc": "How many motes of dust drift in a window's beam when the window leaves it out.",
+     "type": "24"
+    },
+    {
+     "name": "SceneBeams",
+     "kind": "class",
+     "doc": "The beams a scene has seen in the air, drawn as one soft actor beside the scene's own, with a bone a beam: soft, so\nit stays light in the air among blocks, and every style draws it. Written beams (`CompiledScene.beams`) stand where\nthe description put them; a window's (`CompiledScene.windows`) are worked out here for `sun`, the way toward the sun\nof the moment (none: the sun is down or it is night, and the window lets no beam in), and carry motes of dust on bones\nof their own that drift and twinkle in the light, a function of the scene's time alone so the loop still joins. With the\nscene's `ground`, a window's pool keeps only what lands on its floor.\n`show` puts it all out as cloud comes over.",
+     "ctor": [
+      {
+       "code": "new SceneBeams(written: readonly ShaftDoc[], opts?: { windows?: readonly WindowDoc[]; sun?: Vec3; loop?: number; ground?: GroundAt })"
+      }
+     ],
+     "props": [
+      {
+       "name": "actor",
+       "readonly": true,
+       "type": "Actor",
+       "doc": "The actor to hand the stage beside the scene's (`Stage.setActor`'s extras)."
+      }
+     ],
+     "methods": [
+      {
+       "name": "show",
+       "doc": "Shows the beams under `cover` of cloud (0 clear to 1 overcast) at the scene's time `t`: the motes drift on. Call it\neach pose; with no motes it does nothing when nothing changed.",
+       "signatures": [
+        {
+         "code": "show(cover: number, t?: number): void"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "MOTE_SIZE",
+     "kind": "const",
+     "doc": "The size of a mote of dust.",
+     "type": "0.006"
     }
    ]
   },
@@ -7752,6 +8126,12 @@
      ]
     },
     {
+     "name": "AWAY_FACING",
+     "kind": "const",
+     "doc": "How squarely a cell must face a part's `away` way to be left out: the cosine of 45 degrees.",
+     "type": "number"
+    },
+    {
      "name": "VoxelPart",
      "kind": "interface",
      "doc": "One part of a voxel scene: a shape, its paint and the bone that carries it.",
@@ -7794,6 +8174,12 @@
        "optional": true,
        "type": "boolean",
        "doc": "Casts no shadow on other parts (thin things far from the ground, like birds)."
+      },
+      {
+       "name": "away",
+       "optional": true,
+       "type": "Vec3",
+       "doc": "A way it is never seen from (the outside of a dollhouse wall, which is taken away whenever the view is out there):\ncells facing that way, by more than `AWAY_FACING`, are left out. Light and shadows still go by the whole shape."
       },
       {
        "name": "grime",
@@ -12695,6 +13081,12 @@
        "doc": "The side of this source's blocks, where it was cut on a grid of its own (a finer cut of the place underfoot); left out, the look's `cell`."
       },
       {
+       "name": "grid",
+       "optional": true,
+       "type": "number",
+       "doc": "The side of the grid its blobs stand on (voxel.ts `Built.grid`, times the size it was set down at). Where it is wider\nthan a block, each blob also fills the cells of its own square along its plane (`rowFill`), so blocks finer than the\ncut never show the rows between its blobs as gaps."
+      },
+      {
        "name": "hole",
        "optional": true,
        "type": "BlockHole",
@@ -12842,6 +13234,16 @@
      "signatures": [
       {
        "code": "faceLit(solid: (x: number, y: number, z: number) => boolean, x: number, y: number, z: number, face: number, from: readonly [number, number, number], lo: readonly number[], hi: readonly number[]): boolean"
+      }
+     ]
+    },
+    {
+     "name": "rowFill",
+     "kind": "function",
+     "doc": "Where a blob of a cut on `grid` fills cells of side `cell` besides its own, as offsets along each of its two widest\naxes: none while the blocks are as big as the grid's rows or bigger, else steps no more than half a block apart\nacross the square the blob stands for, so the squares of neighboring blobs leave no cell between them empty (Matt\nsaw a gap round every block at size 1 where a scene was cut on a grid coarser than its blocks, 2026-11-29).",
+     "signatures": [
+      {
+       "code": "rowFill(grid: number | undefined, cell: number): number[] | undefined"
       }
      ]
     },
@@ -17082,7 +17484,7 @@
     {
      "name": "gridOf",
      "kind": "function",
-     "doc": "The side of one cell for a subject: the grid the page says it was cut on, else the grid the cut records (`Built.grid`,\nfrom voxel.ts), else a share of its longest side. A guessed cell that is not the cut's own grid falls between the\nblobs' rows and leaves rows of empty cells, so blocks drawn from a cut always snap to its grid.",
+     "doc": "The side of one cell for a subject: the grid the cut records (`Built.grid`, from voxel.ts), else the grid the page\nsays it was cut on, else a share of its longest side. The cut's own grid comes first because it is the one the blobs\nstand on: a scene may be cut finer or coarser than its detail level (`SceneDoc.grid`, a room of big walls on 1.3), and\nblocks a cell smaller than the blobs' rows leave a row of empty cells between every two (Matt saw gaps between every\nblock at size 1, 2026-11-29). A guessed cell falls between the rows the same way, so it is the last resort.",
      "signatures": [
       {
        "code": "gridOf(spacing: number | undefined, centers: ArrayLike<number>, count: number, own?: number): number"
@@ -17866,7 +18268,7 @@
     {
      "name": "CUTOUT_START",
      "kind": "const",
-     "doc": "Where paper cutout's settings start.",
+     "doc": "Where paper cutout's settings start: Matt's defaults (2026-11-28).",
      "type": "CutoutChoice"
     },
     {
