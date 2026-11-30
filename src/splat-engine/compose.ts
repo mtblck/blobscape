@@ -71,6 +71,7 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
       const { fire, ...light } = l
       lights.push({
         ...light, at: t.point(l.at), range: l.range * t.size,
+        ...(l.bone ? { bone: name(l.bone) } : {}),
         ...(fire !== undefined && firesFrom + fire < MAX_FIRES ? { fire: firesFrom + fire } : {}),
         ...(l.clear !== undefined ? { clear: l.clear * t.size } : {}),
         ...(l.circle ? { circle: { ...l.circle, r: l.circle.r * t.size } } : {}),

@@ -4871,6 +4871,12 @@
        "doc": "It is the light of the scene's fire of this number (its place in `fires`): where the fire is played (`SceneFire`),\nthe light's strength follows how hard the fire burns from moment to moment, in place of `flicker`, which is what a\npage that does not play the fire falls back on."
       },
       {
+       "name": "bone",
+       "optional": true,
+       "type": "string",
+       "doc": "The bone that carries it: the light moves, turns and grows with that bone as the scene plays (a lantern in a hand,\na sun on an orrery's arm), `at` being where it is in the rest pose. Not with `shadows`."
+      },
+      {
        "name": "circle",
        "optional": true,
        "type": "{ r: number; times: number; phase?: number }",
@@ -5373,6 +5379,16 @@
      "signatures": [
       {
        "code": "compileScene(given: SceneDoc, options?: { puffs?: boolean; ground?: (x: number, z: number, top: number, bottom: number) => number; water?: number }): CompiledScene"
+      }
+     ]
+    },
+    {
+     "name": "carried",
+     "kind": "function",
+     "doc": "A point in the rest pose where bone `b`'s skin matrix (column-major, `Skeleton.matrix`) puts it.",
+     "signatures": [
+      {
+       "code": "carried(m: ArrayLike<number>, b: number, options: readonly number[]): Vec3"
       }
      ]
     },

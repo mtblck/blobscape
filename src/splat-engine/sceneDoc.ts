@@ -3,7 +3,7 @@ import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
 import { MAX_PALETTE_SIZE, darkest, heatPace, type PixelLook, type Rgb } from '../splat-core/pixel.ts'
 import type { PointLight } from './engine.ts'
-import { axisAngle, mulQ, type Bone, type Skeleton } from './rig.ts'
+import { axisAngle, mulQ, Skeleton, type Bone } from './rig.ts'
 import { INK_MARKS, LETTERS, MAX_LAMPS, PAINTED, blend, box, many, lathe, letterGrid, pixelText, sweep, cone, cut, cylinder, displace, ellipsoid, roof, sphere, torus, union, type LooseBlob, type Shape, type VoxelPart, type VoxelSpec } from './voxel.ts'
 import { PUFFS } from './poke.ts'
 import { GROW_STYLES, grow, growBounds, type GrowStyle } from './grow.ts'
@@ -777,6 +777,11 @@ export interface LightDoc {
    * page that does not play the fire falls back on.
    */
   fire?: number
+  /**
+   * The bone that carries it: the light moves, turns and grows with that bone as the scene plays (a lantern in a hand,
+   * a sun on an orrery's arm), `at` being where it is in the rest pose. Not with `shadows`.
+   */
+  bone?: string
   /** Goes round a circle of this radius about `at`, `times` per loop, starting `phase` (0 to 1) of the way round. */
   circle?: { r: number; times: number; phase?: number }
   /**
@@ -1392,6 +1397,10 @@ export function checkScene(doc: unknown): string[] {
       during(l.during, `${at}.during`)
       if (l.clear !== undefined) num(l.clear, `${at}.clear`, 0.01, 1)
       if (l.fire !== undefined && (typeof l.fire !== 'number' || !Number.isInteger(l.fire) || l.fire < 0 || !Array.isArray(doc.fires) || l.fire >= doc.fires.length)) bad(`${at}.fire`, 'must be the number of one of the scene\'s fires (0 is the first)')
+      if (l.bone !== undefined) {
+        if (typeof l.bone !== 'string' || !(Array.isArray(doc.bones) && (doc.bones as BoneDoc[]).some((b) => b.name === l.bone))) bad(`${at}.bone`, `${show(l.bone)} is not one of the scene's bones`)
+        else if (l.shadows) bad(`${at}.shadows`, 'a light a bone carries moves, so its shadows cannot be baked')
+      }
       if (l.circle !== undefined) {
         if (!obj(l.circle)) bad(`${at}.circle`, 'must be an object')
         else { num(l.circle.r, `${at}.circle.r`, 0, REACH); whole(l.circle.times, `${at}.circle.times`); opt(l.circle.phase, `${at}.circle.phase`, -1, 1) }
@@ -2418,8 +2427,11 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     const ox = b.at[0] - doc.camera.target[0], oz = b.at[2] - doc.camera.target[2], l = Math.hypot(ox, oz)
     return l > 1e-6 ? [[b.name, [ox / l, 0, oz / l]]] : []
   }))
+  // lights a bone carries (LightDoc.bone): a skeleton of the scene's own, posed from the time alone when they are asked for
+  const carriers = lights.map((l) => (l.bone ? bones.findIndex((b) => b.name === l.bone) : -1))
+  let carrier: Skeleton | undefined
 
-  return {
+  const compiled: CompiledScene = {
     name: doc.name,
     loop: doc.loop,
     orbit: { target: doc.camera.target, distance: doc.camera.distance, azimuth: doc.camera.azimuth, elevation: doc.camera.elevation },
@@ -2598,8 +2610,21 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     lying: lyingAt,
     water,
     landed: water?.drops ?? wetDrops(specks, doc.loop),
-    lights: (t) => lightsAt(lights, t / doc.loop),
+    lights(t) {
+      const out = lightsAt(lights, t / doc.loop)
+      if (!carriers.some((k) => k >= 0)) return out
+      carrier ??= new Skeleton(bones)
+      compiled.pose(carrier, t)
+      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position) }))
+    },
   }
+  return compiled
+}
+
+/** A point in the rest pose where bone `b`'s skin matrix (column-major, `Skeleton.matrix`) puts it. */
+export function carried(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
+  const o = b * 16
+  return [m[o] * x + m[o + 4] * y + m[o + 8] * z + m[o + 12], m[o + 1] * x + m[o + 5] * y + m[o + 9] * z + m[o + 13], m[o + 2] * x + m[o + 6] * y + m[o + 10] * z + m[o + 14]]
 }
 
 /** How bright a flickering light is `u` of the way through the loop, beside its own strength: two flickers out of step, so it doesn't beat like a clock, but still loops. */
