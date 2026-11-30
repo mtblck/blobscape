@@ -2,7 +2,7 @@ import { ArrayBufferTarget, Muxer } from 'mp4-muxer'
 import type { Frame } from '../../splat-core/pixel.ts'
 
 /**
- * A recorded loop as an MP4 for posting (Pixel Diorama's Record the loop): every art pixel becomes a `scale` × `scale`
+ * A recorded loop as an MP4 for posting (Diorama's Export the loop): every art pixel becomes a `scale` × `scale`
  * block (scale is even, so H.264's half-size color lines up with the blocks and edges stay crisp), encoded with the
  * browser's own H.264 (WebCodecs) at a high bitrate and packed with mp4-muxer. Browser only.
  */
@@ -64,8 +64,11 @@ const STALL = 8000
 
 /** An MP4 written a frame at a time, for pictures drawn as they are recorded (the sandbox's camera path). */
 export interface VideoWriter {
-  /** Adds the next frame: anything a 2D canvas can draw, already `width` by `height`. */
-  add(picture: CanvasImageSource): Promise<void>
+  /**
+   * Adds the next frame: anything a 2D canvas can draw, already `width` by `height`. `at` is when it is shown, in
+   * seconds from the start, for frames taken as they happen (the Record button); without it frames are `1 / fps` apart.
+   */
+  add(picture: CanvasImageSource, at?: number): Promise<void>
   /** The finished file. */
   finish(): Promise<Uint8Array>
 }
@@ -83,12 +86,15 @@ export async function startVideo(width: number, height: number, fps: number): Pr
   const encoder = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { failed = e } })
   // soft blobs compress well: about a seventh of a bit a pixel a frame, at most 40 Mb/s
   encoder.configure({ codec: 'avc1.640034', width, height, bitrate: Math.min(40e6, width * height * fps * 0.15), framerate: fps, avc: { format: 'avc' } })
-  let n = 0
+  let n = 0, keyAt = -Infinity
   return {
-    async add(picture) {
+    async add(picture, at = n / fps) {
       if (failed) throw failed
-      const vf = new VideoFrame(picture, { timestamp: Math.round((n * 1e6) / fps), duration: Math.round(1e6 / fps) })
-      encoder.encode(vf, { keyFrame: n % (fps * 2) === 0 })
+      const vf = new VideoFrame(picture, { timestamp: Math.round(at * 1e6), duration: Math.round(1e6 / fps) })
+      // a key frame every two seconds
+      const key = at - keyAt >= 2 - 0.5 / fps
+      if (key) keyAt = at
+      encoder.encode(vf, { keyFrame: key })
       vf.close()
       n++
       // an encoder that stops answering (some browsers claim H.264 and never deliver) must not hang the page

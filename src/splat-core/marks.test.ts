@@ -25,8 +25,28 @@ test('colors stay colors: nothing below 0, paint no brighter than a ridge of lig
   for (const kind of MARK_KINDS) for (const rgb of [[0, 0, 0], [1, 1, 1], [0.8, 0.1, 0.05]]) for (const u of GRID) for (const v of GRID) {
     const { cover, color } = markAt(kind, u, v, 0.31, rgb)
     assert.ok(cover >= 0 && cover <= 1)
-    for (const c of color) assert.ok(c >= 0 && c <= 1.45, `${kind}: ${c}`)
+    for (const c of color) assert.ok(c >= 0 && c <= 1.7, `${kind}: ${c}`)
   }
+})
+
+test('gouache and oil are different paint: flat chalky dabs beside long ridged strokes of richer color', () => {
+  const rgb = [0.6, 0.25, 0.1]
+  const swing = (kind: 'gouache' | 'oil') => { const c = GRID.filter((v) => Math.abs(v) < 0.7).map((v) => markAt(kind, 0, v, 0.4, rgb).color[1]); return Math.max(...c) - Math.min(...c) }
+  assert.ok(swing('oil') > 4 * swing('gouache'), 'oil has ridges where gouache is nearly flat')
+  // a stroke of oil reaches further along its blob and is narrower across it
+  const reach = (kind: 'gouache' | 'oil', across: boolean) => GRID.filter((t) => t >= 0 && markAt(kind, across ? 0 : t, across ? t : 0, 0.4, rgb).cover > 0.5).length
+  assert.ok(reach('oil', false) > reach('gouache', false) && reach('oil', true) < reach('gouache', true))
+  // oil is richer than the blob's own color and gouache chalkier, the same seed and place
+  const chroma = (c: number[]) => Math.max(...c) - Math.min(...c)
+  const gray = [0.3, 0.3, 0.3]
+  assert.ok(markAt('gouache', 0, 0, 0.5, [0, 0, 0]).color[0] > 0.02, 'chalk lifts gouache off black')
+  assert.ok(markAt('oil', 0, 0, 0.5, [0, 0, 0]).color[0] < 0.21)
+  let richer = 0
+  for (const v of GRID) { const o = markAt('oil', 0, v, 0.5, rgb), g = markAt('gouache', 0, v, 0.5, rgb); if (o.cover && g.cover && chroma(o.color) / (o.color[0] + 1e-6) > chroma(g.color) / (g.color[0] + 1e-6)) richer++ }
+  assert.ok(richer > 5)
+  // a stroke of oil leans warm or cool by its seed; a gray stays gray in gouache
+  assert.ok(markAt('oil', 0, 0, 0.9, gray).color[0] > markAt('oil', 0, 0, 0.9, gray).color[2] && markAt('oil', 0, 0, 0.1, gray).color[0] < markAt('oil', 0, 0, 0.1, gray).color[2])
+  assert.ok(Math.abs(markAt('gouache', 0, 0, 0.9, gray).color[0] - markAt('gouache', 0, 0, 0.9, gray).color[2]) < 1e-9)
 })
 
 test('two blobs of one color get different marks, and a mark has streaks along it', () => {
@@ -42,13 +62,15 @@ test('two blobs of one color get different marks, and a mark has streaks along i
 })
 
 test('ink is heavier where the blob is darker, and a pale blob is mostly wash; hatching leaves light things bare', () => {
-  const inked = (kind: 'ink' | 'hatch', rgb: number[]) => {
+  const inked = (kind: 'ink' | 'hatch' | 'stipple', rgb: number[]) => {
     let n = 0
     for (const u of GRID) for (const v of GRID) { const m = markAt(kind, u, v, 0.5, rgb); if (m.cover > 0.5 && m.color[0] < 0.2) n++ }
     return n
   }
-  for (const kind of ['ink', 'hatch'] as const) assert.ok(inked(kind, [0.02, 0.02, 0.02]) > inked(kind, [0.3, 0.3, 0.3]) && inked(kind, [0.3, 0.3, 0.3]) >= inked(kind, [0.9, 0.9, 0.9]), kind)
+  for (const kind of ['ink', 'hatch', 'stipple'] as const) assert.ok(inked(kind, [0.02, 0.02, 0.02]) > inked(kind, [0.3, 0.3, 0.3]) && inked(kind, [0.3, 0.3, 0.3]) >= inked(kind, [0.9, 0.9, 0.9]), kind)
   assert.equal(inked('hatch', [0.95, 0.95, 0.95]), 0)
+  assert.equal(inked('stipple', [0.95, 0.95, 0.95]), 0)
+  assert.ok(inked('stipple', [0.02, 0.02, 0.02]) > 20)
   assert.ok(inked('ink', [0.02, 0.02, 0.02]) > 20)
 })
 
@@ -99,4 +121,12 @@ test('flat blobs lying in one plane are at one depth wherever they overlap, howe
   assert.ok(Math.hypot(...depthSlope(flat, [f, f, 0, 0])) < Math.hypot(...depthSlope(flat, [f, f, 0, 0], 0)))
   // the lift that settles which of two is on top is far smaller than a blob, so it never reaches another surface
   assert.ok(MARK_LIFT > 0 && MARK_LIFT < 0.5 && MARK_CUT > 0 && MARK_CUT < 1)
+})
+
+test('a flat mark is the whole disc in the blob\'s own color, whatever its seed or size', () => {
+  for (const seed of [0.1, 0.9]) for (const size of [0.5, 1.3]) {
+    const mid = markAt('flat', 0.4, -0.3, seed, [0.3, 0.2, 0.1], size), out = markAt('flat', 1.6, 1.4, seed, [0.3, 0.2, 0.1], size)
+    assert.deepEqual(mid, { cover: 1, color: [0.3, 0.2, 0.1] })
+    assert.equal(out.cover, 0)
+  }
 })

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Goal } from './progress.ts'
+import { POSTS } from './news.ts'
 
 /**
  * Pages are real paths (/lessons/one-blob/), each prerendered to its own HTML
@@ -7,7 +8,7 @@ import type { Goal } from './progress.ts'
  * previews see every page. In the browser it's still one app: links between
  * these pages swap the page without a reload (useLinkNavigation).
  */
-export type Route = { page: 'home' } | { page: 'lessons' } | { page: 'lesson'; id: string } | { page: 'sandbox' } | { page: 'fourways' } | { page: 'creature' } | { page: 'forest' } | { page: 'pond' } | { page: 'clockwork' } | { page: 'shift' } | { page: 'flow' } | { page: 'brush' } | { page: 'daynight' } | { page: 'diorama' } | { page: 'dungeon' } | { page: 'scan' } | { page: 'experiments' } | { page: 'engine' } | { page: 'spec' } | { page: 'api' } | { page: 'contact' } | { page: 'notfound' }
+export type Route = { page: 'home' } | { page: 'lessons' } | { page: 'lesson'; id: string } | { page: 'sandbox' } | { page: 'creator' } | { page: 'fourways' } | { page: 'creature' } | { page: 'forest' } | { page: 'pond' } | { page: 'clockwork' } | { page: 'shift' } | { page: 'flow' } | { page: 'brush' } | { page: 'text' } | { page: 'daynight' } | { page: 'bouquet' } | { page: 'islands' } | { page: 'sweater' } | { page: 'jelly' } | { page: 'lava' } | { page: 'globe' } | { page: 'veggies' } | { page: 'timelapse' } | { page: 'crumble' } | { page: 'morph' } | { page: 'diorama' } | { page: 'dungeon' } | { page: 'scan' } | { page: 'experiments' } | { page: 'engine' } | { page: 'spec' } | { page: 'api' } | { page: 'contact' } | { page: 'news' } | { page: 'post'; id: string } | { page: 'notfound' }
 
 export const LESSONS = [
   { id: 'one-blob', title: 'One blob', summary: 'Five kinds of number, 14 in all, make one Gaussian. Pull each one and see what it does.' },
@@ -197,12 +198,14 @@ export function parsePath(pathname: string): Route | null {
   if (m.length === 1 && m[0] === '') return { page: 'home' }
   if (m[0] === 'lessons' && m.length === 1) return { page: 'lessons' }
   if (m[0] === 'lessons' && m.length === 2 && LESSONS.some((l) => l.id === m[1])) return { page: 'lesson', id: m[1] }
-  if (m.length === 1 && m[0] === 'sandbox') return { page: 'sandbox' }
+  if (m.length === 1 && m[0] === 'scene-creator') return { page: 'creator' }
   if (m.length === 1 && m[0] === 'experiments') return { page: 'experiments' }
   if (m.length === 1 && m[0] === 'engine') return { page: 'engine' }
   if (m.length === 2 && m[0] === 'engine' && m[1] === 'rigged-splats') return { page: 'spec' }
   if (m.length === 2 && m[0] === 'engine' && (m[1] === 'docs' || m[1] === 'api')) return { page: 'api' }
   if (m.length === 1 && m[0] === 'contact') return { page: 'contact' }
+  if (m.length === 1 && m[0] === 'whats-new') return { page: 'news' }
+  if (m.length === 2 && m[0] === 'whats-new' && POSTS.some((p) => p.id === m[1])) return { page: 'post', id: m[1] }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'creature') return { page: 'creature' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'forest-walk') return { page: 'forest' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'wading-pond') return { page: 'pond' }
@@ -210,13 +213,29 @@ export function parsePath(pathname: string): Route | null {
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'shape-shifter') return { page: 'shift' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'sand-snow-goo') return { page: 'flow' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'brush-and-ink') return { page: 'brush' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'text-mode') return { page: 'text' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'four-ways') return { page: 'fourways' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'day-and-night') return { page: 'daynight' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'seasonal-bouquets') return { page: 'bouquet' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'biome-islands') return { page: 'islands' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'ugly-sweater') return { page: 'sweater' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'glass-jellyfish') return { page: 'jelly' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'lava-lamp') return { page: 'lava' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'snow-globe') return { page: 'globe' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'veggie-slayer') return { page: 'veggies' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'style-morph') return { page: 'morph' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'destructible-diorama') return { page: 'crumble' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'time-lapse') return { page: 'timelapse' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'diorama') return { page: 'diorama' }
+  // Diorama's address while it was Pixel Diorama (Vercel redirects it too)
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'pixel-diorama') return { page: 'diorama' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'scan-studio') return { page: 'scan' }
   if (m.length === 2 && m[0] === 'experiments' && m[1] === 'dungeon-run') return { page: 'dungeon' }
+  if (m.length === 2 && m[0] === 'experiments' && m[1] === 'sandbox') return { page: 'sandbox' }
   // The old address, before every experiment moved under /experiments/ (Vercel redirects it too)
   if (m.length === 1 && m[0] === 'creature') return { page: 'creature' }
+  // the sandbox's address before Scene Creator took its place in the header (#341; Vercel redirects it too)
+  if (m.length === 1 && m[0] === 'sandbox') return { page: 'sandbox' }
   return null
 }
 
@@ -233,7 +252,8 @@ export function parseLegacyHash(hash: string): Route | null {
 
 export function href(r: Route): string {
   if (r.page === 'lesson') return `/lessons/${r.id}/`
-  if (r.page === 'sandbox') return '/sandbox/'
+  if (r.page === 'sandbox') return '/experiments/sandbox/'
+  if (r.page === 'creator') return '/scene-creator/'
   if (r.page === 'creature') return '/experiments/creature/'
   if (r.page === 'forest') return '/experiments/forest-walk/'
   if (r.page === 'pond') return '/experiments/wading-pond/'
@@ -241,9 +261,20 @@ export function href(r: Route): string {
   if (r.page === 'shift') return '/experiments/shape-shifter/'
   if (r.page === 'flow') return '/experiments/sand-snow-goo/'
   if (r.page === 'brush') return '/experiments/brush-and-ink/'
+  if (r.page === 'text') return '/experiments/text-mode/'
   if (r.page === 'fourways') return '/experiments/four-ways/'
   if (r.page === 'daynight') return '/experiments/day-and-night/'
-  if (r.page === 'diorama') return '/experiments/pixel-diorama/'
+  if (r.page === 'bouquet') return '/experiments/seasonal-bouquets/'
+  if (r.page === 'islands') return '/experiments/biome-islands/'
+  if (r.page === 'sweater') return '/experiments/ugly-sweater/'
+  if (r.page === 'morph') return '/experiments/style-morph/'
+  if (r.page === 'jelly') return '/experiments/glass-jellyfish/'
+  if (r.page === 'lava') return '/experiments/lava-lamp/'
+  if (r.page === 'globe') return '/experiments/snow-globe/'
+  if (r.page === 'veggies') return '/experiments/veggie-slayer/'
+  if (r.page === 'crumble') return '/experiments/destructible-diorama/'
+  if (r.page === 'timelapse') return '/experiments/time-lapse/'
+  if (r.page === 'diorama') return '/experiments/diorama/'
   if (r.page === 'scan') return '/experiments/scan-studio/'
   if (r.page === 'dungeon') return '/experiments/dungeon-run/'
   if (r.page === 'experiments') return '/experiments/'
@@ -251,6 +282,8 @@ export function href(r: Route): string {
   if (r.page === 'spec') return '/engine/rigged-splats/'
   if (r.page === 'api') return '/engine/docs/'
   if (r.page === 'contact') return '/contact/'
+  if (r.page === 'news') return '/whats-new/'
+  if (r.page === 'post') return `/whats-new/${r.id}/`
   if (r.page === 'lessons') return '/lessons/'
   return '/'
 }

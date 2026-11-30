@@ -249,6 +249,21 @@ export class Water {
     this.version++
   }
 
+  /**
+   * Presses on the surface for `dt` seconds with `push`, an upward pull a cell (meters a second a second; one a cell
+   * of the grid, wet or not): what wind does to water. Its mean over the wet cells is taken off first, so the water
+   * is pushed about, never made or lost.
+   */
+  press(push: ArrayLike<number>, dt: number) {
+    const { h, v, wet } = this
+    let sum = 0
+    for (let k = 0; k < h.length; k++) if (wet[k]) sum += push[k]
+    const mean = this.wetCount ? sum / this.wetCount : 0
+    for (let k = 0; k < h.length; k++) if (wet[k]) v[k] += (push[k] - mean) * dt
+    this.moving = true
+    this.version++
+  }
+
   /** Lays the water flat and still at once, keeping what it knows of the bodies in it: for the start of a scene, where whoever stands in the pond has always stood there. */
   rest() {
     this.h.fill(0)
@@ -297,6 +312,24 @@ export class Water {
     if (cells < 2 || sum <= 0) return
     const mean = sum / cells
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (this.wet[j * nx + i]) this.h[j * nx + i] -= depth * (share(i, j) - mean)
+    this.moving = true
+    this.version++
+  }
+
+  /**
+   * Pulls the water toward a given surface where `weight` says, a share a call (0 leaves a cell alone, 1 sets it): each
+   * cell's height toward `h` and its speed upward toward `v`. Called once a tick along a stretch of open water, with
+   * the surface as waves coming in from beyond it would make it, this brings those waves in across the whole stretch
+   * and lets what comes back out run off instead of bouncing (a relaxation zone, as a wave tank's paddle and beach).
+   */
+  relax(weight: Float32Array, h: Float32Array, v: Float32Array) {
+    const { wet } = this
+    for (let k = 0; k < weight.length; k++) {
+      const w = weight[k]
+      if (!w || !wet[k]) continue
+      this.h[k] += w * (h[k] - this.h[k])
+      this.v[k] += w * (v[k] - this.v[k])
+    }
     this.moving = true
     this.version++
   }
@@ -453,7 +486,7 @@ export function makeSurface(water: Water, { per = 2, seed = 1 }: { per?: number;
     taps.set([or(ci + 1, cj), or(ci - 1, cj), or(ci, cj + 1), or(ci, cj - 1)], k * 8 + 4)
     home[k] = here
   }
-  return { blobs, skin, skeleton, at, size, slope: new Float32Array(count * 2), curve: new Float32Array(count), home, taps, shares }
+  return { blobs, skin, skeleton, flows: true, at, size, slope: new Float32Array(count * 2), curve: new Float32Array(count), home, taps, shares }
 }
 
 /** Lifts each blob of a surface to the water under it and tilts it to the water's slope there. Call after the water moved, then hand the surface to `SplatWorld.reshape`. */

@@ -21,6 +21,7 @@ import type { CreatureStage, PickedBone, Show } from './creature/stage.ts'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
 import { Sprites } from './creature/Sprites.tsx'
 import { stageBreath, stagePlain } from './creature/breathStage.ts'
+import { countAsked, detailInAddress, writeDetail } from '../shared/detail.ts'
 
 const STILL = 'still'
 const MAX_FILE = 200 * 1024 * 1024
@@ -85,8 +86,9 @@ export function Creature() {
   const webgl = useMemo(() => new URLSearchParams(location.search).get('webgl') === '1', [])
   // which creature is in the address (?creature=dragon), so a link can show one
   const [species, setSpecies] = useState<Species>(() => speciesOf(new URLSearchParams(location.search)))
-  const [count, setCount] = useState(species.start)
-  const [look, setLook] = useState(species.looks[0].id)
+  const [count, setCount] = useState(() => levelFor(species, countAsked(detailInAddress())))
+  // a look a link asks for (?look=ember), else the creature's first
+  const [look, setLook] = useState(() => species.looks.find((l) => l.id === new URLSearchParams(location.search).get('look'))?.id ?? species.looks[0].id)
   const [move, setMove] = useState<string>(species.moves[0].name)
   const [show, setShow] = useState<Show>('blobs')
   const [speed, setSpeed] = useState(1)
@@ -115,7 +117,7 @@ export function Creature() {
   /** The Monster chip brings back the last one made, not a new one. */
   const lastMonster = useRef<Species | undefined>(species.seed ? species : undefined)
   /** The blob count the visitor chose, kept from creature to creature (each takes its level nearest to it). */
-  const asked = useRef<number | undefined>(undefined)
+  const asked = useRef<number | undefined>(countAsked(detailInAddress()))
   const pick = (sp: Species) => {
     if (sp.seed) lastMonster.current = sp
     setLoaded(undefined)
@@ -135,7 +137,7 @@ export function Creature() {
 
   // A detailed creature takes a second or more to cut, and cutting holds the main thread. So the page opens on the
   // lightest cut (quick, and enough for the options to describe the creature), and the one asked for is cut after the
-  // waiting mark has been painted and handed to the compositor: two frames, then a beat (as Pixel Diorama does).
+  // waiting mark has been painted and handed to the compositor: two frames, then a beat (as Diorama does).
   const [made, setMade] = useState<Shown>(() => build(species, species.detail[0], look))
   const madeFor = useRef({ species, count: species.detail[0], look })
   const [building, setBuilding] = useState(count !== species.detail[0])
@@ -356,7 +358,7 @@ export function Creature() {
               </div>
               <ZoomBar orbit={orbit} setOrbit={setOrbit} onReset={() => setOrbit(scaleOf.view)} />
               {picked ? (
-                <div role="group" aria-label="Bone lit up" data-testid="picked-bone" className="absolute bottom-2 left-12 flex max-w-[calc(100%-7rem)] items-center gap-1 rounded-full border border-rule bg-paper/90 py-0.5 pr-0.5 pl-1 text-xs text-ink shadow-sm backdrop-blur">
+                <div role="group" aria-label="Bone lit up" data-testid="picked-bone" className="absolute bottom-2 left-[5.25rem] flex max-w-[calc(100%-9.25rem)] items-center gap-1 rounded-full border border-rule bg-paper/90 py-0.5 pr-0.5 pl-1 text-xs text-ink shadow-sm backdrop-blur">
                   <button type="button" aria-label="Previous bone" onClick={() => stepBone(-1)} className="grid size-7 cursor-pointer place-items-center rounded-full text-ink-muted hover:bg-rule/60 hover:text-ink">‹</button>
                   <span className="truncate px-1"><b className="font-semibold">{picked.label[0].toUpperCase() + picked.label.slice(1)}</b> moves <span className="tabular-nums">{picked.blobs.toLocaleString()}</span> blobs</span>
                   <button type="button" aria-label="Next bone" onClick={() => stepBone(1)} className="grid size-7 cursor-pointer place-items-center rounded-full text-ink-muted hover:bg-rule/60 hover:text-ink">›</button>
@@ -421,7 +423,7 @@ export function Creature() {
                 )}
                 <Field label="Blobs">
                   <div className="flex flex-wrap gap-1.5">
-                    {species.detail.map((n) => <Chip key={n} active={!loaded && count === n} onClick={() => { asked.current = n; setLoaded(undefined); setCount(n) }}>{kilo(n)}</Chip>)}
+                    {species.detail.map((n) => <Chip key={n} active={!loaded && count === n} onClick={() => { asked.current = n; setLoaded(undefined); setCount(n); writeDetail(kilo(n)) }}>{kilo(n)}</Chip>)}
                   </div>
                 </Field>
               </div>

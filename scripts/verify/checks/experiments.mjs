@@ -1,6 +1,6 @@
 // The engine experiments, each on its own page.
 
-// the Pixel Diorama scenes written as descriptions, each checked as one part
+// the Diorama scenes written as descriptions, each checked as one part
 const SCENES = [['bee', 'Forest bee'], ['campfire', 'Campfire'], ['croc', 'Garden crocodile'], ['dragon', 'Lava dragon'], ['grove', 'Lantern grove'], ['hand', 'Stone hand'], ['harvest', 'Pumpkin watch'], ['hut', 'Heron hut'], ['isles', 'Sky islands'], ['lab', 'Sprout lab'], ['meadow', 'Fox and wisp'], ['octopus', 'Storm octopus'], ['owl', 'Owl and cauldron'], ['reef', 'Jellyfish reef'], ['snail', 'Snail house'], ['spider', 'Lantern spider'], ['window', 'Sunrise window'], ['windmill', 'Windmill']]
 
 export default [
@@ -125,7 +125,23 @@ export default [
       // the Sprites panel: the frog's tongue flick and its still pose from 8 sides, as 32 px pixel art
       await tabClick(c.page.getByRole('button', { name: 'Frog', exact: true }))
       await c.page.waitForFunction(() => window.__creature?.bones() === 20 && !document.querySelector('[data-testid=creature-loading]'), null, { timeout: 60000 }).catch(() => {})
-      const sheet = await c.page.evaluate(() => window.__sprites({ moves: ['tongue', 'still'], directions: 8, size: 32, frames: 6, colors: 16, outline: true }))
+      const sheet = await c.page.evaluate(() => window.__sprites({ moves: ['tongue', 'still'], directions: 8, size: 32, frames: 6, colors: 16, outline: true, maps: true }))
+      // normal and depth maps: a pixel for every pixel of the sprite, the frog's left side facing left and its right side right
+      {
+        const f = 48, n = sheet.normals?.[f] ?? [], dm = sheet.depths?.[f] ?? []
+        let same = true, left = 0, nl = 0, right = 0, nr = 0, near = 255, far = 0
+        for (let k = 0; k < 32 * 32; k++) {
+          const solidHere = sheet.solid.length && n[k * 4 + 3] === 255
+          if ((n[k * 4 + 3] === 255) !== (dm[k * 4 + 3] === 255)) same = false
+          if (!solidHere) continue
+          const x = k % 32
+          if (x < 12) { left += n[k * 4]; nl++ } else if (x > 20) { right += n[k * 4]; nr++ }
+          near = Math.min(near, dm[k * 4]); far = Math.max(far, dm[k * 4])
+        }
+        const m = { frames: sheet.normals?.length, same, left: nl ? left / nl : 0, right: nr ? right / nr : 0, near, far }
+        if (m.frames !== 56 || !same || !(m.left < 120 && m.right > 136) || !(far - near > 20)) fails.push(`blobscape creature sprites: normal and depth maps ${JSON.stringify(m)}`)
+        else ok(`blobscape creature sprites: normal and depth maps for every frame, the frog's left side facing left (red ${m.left.toFixed(0)}) and its right side right (${m.right.toFixed(0)})`)
+      }
       const tongueLeft = Math.max(...sheet.solid.slice(12, 18)), stillLeft = sheet.solid[50]
       if (sheet.cols !== 6 || sheet.rows !== 16 || sheet.solid.length !== 56 || sheet.solid.some((k) => k < 20)) fails.push(`blobscape creature sprites: ${JSON.stringify({ ...sheet, solid: sheet.solid.slice(0, 8) })}`)
       else if (!(tongueLeft > stillLeft * 1.05)) fails.push(`blobscape creature sprites: the tongue doesn't show from the side (${tongueLeft} vs ${stillLeft} solid pixels)`)
@@ -245,11 +261,11 @@ export default [
   {
     name: 'diorama',
     core: true,
-    about: 'Pixel Diorama on WebGPU and WebGL: pixel art in palette, the GPU pass matches its CPU twin, motion, steady pixels, layout',
+    about: 'Diorama on WebGPU and WebGL: pixel art in palette, the GPU pass matches its CPU twin, motion, steady pixels, layout',
     entries: ['src/blobscape/PixelDiorama.tsx'],
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       for (const q of ['', '&webgl=1']) {
-        const d = await open(`/experiments/pixel-diorama/?offscreen=1${q}`, { viewport: { width: 1280, height: 900 } })
+        const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&parts=1&pixel.palette=own${q}`, { viewport: { width: 1280, height: 900 } })
         await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
         const shot = (t) => d.page.evaluate(async (t) => {
           const { stage, look } = window.__diorama
@@ -264,7 +280,7 @@ export default [
             solid++
             if (!pal.has((f.art.data[i] << 16) | (f.art.data[i + 1] << 8) | f.art.data[i + 2])) off++
           }
-          return { backend: stage.backend, w: f.art.width, h: f.art.height, solid, off, soft, small: Array.from(f.small.data), art: Array.from(f.art.data), before: f.before && Array.from(f.before.data), parts: f.parts && Array.from(f.parts.data), fine: f.fine && { small: Array.from(f.fine.small.data), parts: Array.from(f.fine.parts.data) }, look: look() }
+          return { backend: stage.backend, w: f.art.width, h: f.art.height, solid, off, soft, small: Array.from(f.small.data), art: Array.from(f.art.data), before: f.before && Array.from(f.before.data), parts: f.parts && Array.from(f.parts.data), ranks: f.ranks && Array.from(f.ranks.data), time: f.time, fine: f.fine && { small: Array.from(f.fine.small.data), parts: Array.from(f.fine.parts.data), solid: f.fine.solid && Array.from(f.fine.solid.data) }, look: look() }
         }, t)
         const a = await shot(2), b = await shot(5)
         // the same frame through the CPU twin (the page's own module isn't reachable from a production build, so it runs here)
@@ -274,7 +290,7 @@ export default [
         if (!a.look.fine || !a.fine) fails.push(`${`blobscape pixel diorama (${a.backend})`}: four samples a pixel is not on`)
         else {
           const big = (data) => ({ width: a.w * 2, height: a.h * 2, data: Uint8ClampedArray.from(data) })
-          const settled = resolveFine(big(a.fine.small), big(a.fine.parts))
+          const settled = resolveFine(big(a.fine.small), big(a.fine.parts), a.fine.solid && big(a.fine.solid))
           let solid = 0, cover = 0, tone = 0, part = 0
           for (let i = 0; i < settled.small.data.length; i += 4) {
             if (settled.small.data[i + 3] >= 128) solid++
@@ -285,7 +301,7 @@ export default [
           if (!(solid > 3000 && cover === 0 && part === 0 && tone < solid * 0.02)) fails.push(`blobscape pixel diorama (${a.backend}): four samples a pixel differs from its twin: ${JSON.stringify({ solid, cover, part, tone })}`)
           else ok(`blobscape pixel diorama (${a.backend}): four samples a pixel: ${solid} pixels settled as the CPU twin settles them (which thing shows: all; which sample: all but ${tone})`)
         }
-        const want = pixelArt(frame(a.small), a.look, frame(a.before), frame(a.parts))
+        const want = pixelArt(frame(a.small), a.look, frame(a.before), frame(a.parts), frame(a.ranks), a.time)
         let alpha = 0, color = 0, moved = 0
         for (let i = 0; i < want.data.length; i += 4) {
           if (want.data[i + 3] !== a.art[i + 3]) alpha++
@@ -301,7 +317,7 @@ export default [
         else ok(`${label}: the pixel pass matches its CPU twin (same shape, ${color} of ${a.solid} pixels a neighboring color)`)
         // lines between parts: the pass drew a map of the scene's parts beside the picture, and the lines it adds are the ones the twin adds
         {
-          const none = pixelArt(frame(a.small), { ...a.look, parts: false }, frame(a.before))
+          const none = pixelArt(frame(a.small), { ...a.look, parts: false }, frame(a.before), undefined, frame(a.ranks), a.time)
           const ids = new Set()
           let lines = 0
           for (let i = 0; i < want.data.length; i += 4) {
@@ -311,22 +327,22 @@ export default [
           if (!(a.look.parts && ids.size > 20 && lines > 200)) fails.push(`${label}: lines between parts: ${JSON.stringify({ on: a.look.parts, parts: ids.size, lines })}`)
           else ok(`${label}: lines between parts: a map of ${ids.size} parts, ${lines} pixels of line that color alone would not draw`)
         }
-        // lone pixels: the pass cleaned some up, and (above) the same ones its twin does
+        // calmer pixels (in place of the lone-pixel cleanup): the pass calmed some, and (above) the same ones its twin does
       {
-        const untidy = pixelArt(frame(a.small), { ...a.look, tidy: false }, frame(a.before), frame(a.parts))
+        const untidy = pixelArt(frame(a.small), { ...a.look, tidy: false, calm: false }, frame(a.before), frame(a.parts), frame(a.ranks), a.time)
         let cleaned = 0
         for (let i = 0; i < want.data.length; i += 4) if (want.data[i] !== untidy.data[i] || want.data[i + 1] !== untidy.data[i + 1] || want.data[i + 2] !== untidy.data[i + 2]) cleaned++
-        if (!(a.look.tidy && cleaned > 0 && cleaned < a.solid * 0.05)) fails.push(`${label}: lone-pixel cleanup: ${JSON.stringify({ on: a.look.tidy, cleaned })}`)
-        else ok(`${label}: lone-pixel cleanup took ${cleaned} stray pixels`)
+        if (!(a.look.calm && cleaned > 0 && cleaned < a.solid * 0.3)) fails.push(`${label}: calmer pixels: ${JSON.stringify({ on: a.look.calm, cleaned })}`)
+        else ok(`${label}: calmer pixels changed ${cleaned} of ${a.solid} pixels`)
       }
       if (!(moved > 150)) fails.push(`${label}: only ${moved} pixels change in a few seconds`)
         else ok(`${label}: ${moved} pixels change in a few seconds`)
         // steady pixels: the frame after is drawn against this one, as the CPU twin does given the same two; and fewer pixels flip there and back than with it off
         {
           const c = await shot(5 + 1 / 60)
-          const again = pixelArt(frame(c.small), c.look, frame(c.before), frame(c.parts))
+          const again = pixelArt(frame(c.small), c.look, frame(c.before), frame(c.parts), frame(c.ranks), c.time)
           let held = 0, differ = 0
-          const plain = pixelArt(frame(c.small), { ...c.look, steady: 0 }, undefined, frame(c.parts))
+          const plain = pixelArt(frame(c.small), { ...c.look, steady: 0 }, undefined, frame(c.parts), frame(c.ranks), c.time)
           for (let i = 0; i < again.data.length; i += 4) {
             if (Math.abs(again.data[i] - c.art[i]) + Math.abs(again.data[i + 1] - c.art[i + 1]) + Math.abs(again.data[i + 2] - c.art[i + 2]) > 6 || again.data[i + 3] !== c.art[i + 3]) differ++
             if (plain.data[i] !== again.data[i] || plain.data[i + 1] !== again.data[i + 1] || plain.data[i + 2] !== again.data[i + 2]) held++
@@ -334,13 +350,30 @@ export default [
           if (!(c.look.steady > 0 && c.before && differ < a.solid * 0.05 && held > 20)) fails.push(`${label}: steady pixels: ${JSON.stringify({ steady: c.look.steady, before: !!c.before, differ, held })}`)
           else ok(`${label}: steady pixels: drawn against the frame before as the CPU twin is (${differ} pixels a neighboring color), ${held} pixels keep their color that would have flipped`)
         }
+        // art-pixel effects: glow in rings, heat haze and softer lit outlines on, drawn as the CPU twin draws them at the same time
+        {
+          await d.page.evaluate(() => window.__diorama.finish({ bands: 2, heat: 1, selout: true }))
+          await d.page.waitForFunction(() => { const l = window.__diorama.look(); return l.bands > 0 && l.heat && l.selout }, null, { timeout: 10000 }).catch(() => {})
+          const e = await shot(2.3)
+          const fx = pixelArt(frame(e.small), e.look, frame(e.before), frame(e.parts), frame(e.ranks), e.time)
+          const bare = pixelArt(frame(e.small), { ...e.look, bands: 0, heat: undefined, selout: false }, frame(e.before), frame(e.parts), frame(e.ranks), e.time)
+          let differ = 0, shape = 0, made = 0
+          for (let i = 0; i < fx.data.length; i += 4) {
+            if (fx.data[i + 3] !== e.art[i + 3]) shape++
+            else if (Math.abs(fx.data[i] - e.art[i]) + Math.abs(fx.data[i + 1] - e.art[i + 1]) + Math.abs(fx.data[i + 2] - e.art[i + 2]) > 6) differ++
+            if (fx.data[i] !== bare.data[i] || fx.data[i + 1] !== bare.data[i + 1] || fx.data[i + 2] !== bare.data[i + 2]) made++
+          }
+          await d.page.evaluate(() => window.__diorama.finish({ bands: 0, heat: 0, selout: false }))
+          if (!(e.look.bands > 0 && e.look.heat && e.look.selout && shape === 0 && differ < e.solid * 0.05 && made > 20)) fails.push(`${label}: art-pixel effects: ${JSON.stringify({ bands: e.look.bands, heat: e.look.heat, selout: e.look.selout, shape, differ, made })}`)
+          else ok(`${label}: art-pixel effects: rings, haze and softer lit outlines change ${made} pixels, as the CPU twin draws them (${differ} a neighboring color)`)
+        }
         // Exact sort: the stage swaps in the radix sort and the art still draws, every pixel a palette color
         {
-          await tabClick(d.page.getByLabel('Exact sort (slower)'))
+          await d.page.evaluate(() => window.__diorama.finish({ exact: true }))
           await d.page.waitForFunction(() => window.__diorama.stage.world?.sortKind === 'radix', null, { timeout: 30000 }).catch(() => {})
           const ex = await shot(2)
           const sort = await d.page.evaluate(() => window.__diorama.stage.world?.sortKind)
-          await tabClick(d.page.getByLabel('Exact sort (slower)'))
+          await d.page.evaluate(() => window.__diorama.finish({ exact: false }))
           await d.page.waitForFunction(() => window.__diorama.stage.world?.sortKind === 'bins', null, { timeout: 30000 }).catch(() => {})
           if (!(sort === 'radix' && ex.solid > a.solid * 0.9 && ex.off === 0)) fails.push(`${label}: exact sort: ${JSON.stringify({ sort, solid: ex.solid, before: a.solid, off: ex.off })}`)
           else ok(`${label}: Exact sort draws on the radix sort (${ex.solid} solid pixels, ${a.solid} before)`)
@@ -392,7 +425,7 @@ export default [
           await axe(d.page, 'blobscape pixel diorama')
           // the shared layout: options in tabs beside the preview, which stays in sight on scroll and can fill the screen
           const tabNames = await d.page.getByRole('tab').allTextContents()
-          await d.page.getByRole('tab', { name: 'Finish' }).click()
+          await d.page.getByRole('tab', { name: 'Export' }).click()
           const finishShown = await d.page.getByRole('button', { name: 'Save this frame' }).isVisible()
           await d.page.setViewportSize({ width: 390, height: 700 })
           await d.page.evaluate(() => window.scrollTo(0, 500))
@@ -401,7 +434,7 @@ export default [
           const filled = await d.page.waitForFunction(() => { const c = document.querySelector('[data-testid=diorama-view]'); return !!document.querySelector('[data-full]') && c.clientWidth >= innerWidth - 2 && c.clientHeight > innerHeight * 0.8 }, null, { timeout: 5000 }).then(() => true, () => false)
           await d.page.getByTestId('full-screen').click()
           const back = await d.page.waitForFunction(() => !document.querySelector('[data-full]'), null, { timeout: 5000 }).then(() => true, () => false)
-          if (tabNames.join() !== 'Scene,Pixels,Finish' || !finishShown || !stuck || !filled || !back) fails.push(`${label} layout: ${JSON.stringify({ tabNames, finishShown, stuck, filled, back })}`)
+          if (tabNames.join() !== 'Scene,Style,Finish,Export' || !finishShown || !stuck || !filled || !back) fails.push(`${label} layout: ${JSON.stringify({ tabNames, finishShown, stuck, filled, back })}`)
           else ok(`${label} layout: options in ${tabNames.length} tabs, the preview stays in sight on a phone as the page scrolls, and it fills the screen and comes back`)
         }
         await d.ctx.close()
@@ -410,12 +443,12 @@ export default [
   },
   {
     name: 'diorama-water',
-    about: 'Pixel Diorama, the koi pond on WebGPU and WebGL: the water moves with the rain, a moment drawn twice is the same, and the loop joins',
+    about: 'Diorama, the koi pond on WebGPU and WebGL: the water moves with the weather\'s rain, a moment drawn twice is the same, and the loop joins',
     entries: ['src/blobscape/PixelDiorama.tsx'],
     files: ['src/splat-engine/sceneWater.ts', 'src/splat-engine/water.ts', 'src/splat-engine/mirror.ts', 'src/blobscape/diorama/scenes/koi.ts'],
     async run({ shots, join, fails, ok, open }) {
       for (const q of ['', '&webgl=1']) {
-        const d = await open(`/experiments/pixel-diorama/?offscreen=1&scene=koi${q}`, { viewport: { width: 1280, height: 900 } })
+        const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&scene=koi${q}`, { viewport: { width: 1280, height: 900 } })
         // an off-screen scene draws nothing until it is asked for a frame, so ask until its art is there
         const ready = () => d.page.waitForFunction(async () => {
           const s = window.__diorama
@@ -426,13 +459,15 @@ export default [
         await ready(); await d.page.waitForTimeout(1500); await ready()
         // the pond's heights and the picture at a time: drawn twice, so the mirror's picture is that moment's too
         const at = (t) => d.page.evaluate(async (t) => {
+          // the page takes its hook away and puts it back as its state settles, so wait for it
+          while (!window.__diorama) await new Promise((r) => setTimeout(r, 50))
           const { stage, water } = window.__diorama
           await stage.frame(t); await stage.frame(t)
           const f = await stage.pixelFrames()
           const pond = water()
           let most = 0
           for (const h of pond.water.h) most = Math.max(most, Math.abs(h))
-          return { art: Array.from(f.art.data), h: Array.from(pond.water.h), most, wet: pond.water.wetCount, drops: pond.plan.drops.length, bodies: pond.plan.bodies.length, backend: stage.backend, mirrored: window.__diorama.mirrored, cell: pond.plan.cell }
+          return { art: Array.from(f.art.data), h: Array.from(pond.water.h), most, wet: pond.water.wetCount, rain: pond.rain, bands: pond.bands.length, bodies: pond.plan.bodies.length, backend: stage.backend, mirrored: window.__diorama.mirrored, cell: pond.plan.cell }
         }, t)
         const differ = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n / (a.length / 4) }
         // steady pixels remember the frame before, so the moment and the same moment a loop later are each drawn after the same other one
@@ -445,23 +480,79 @@ export default [
         for (let k = 0; k < a.h.length; k++) moved = Math.max(moved, Math.abs(a.h[k] - later.h[k]))
         let joined = 0
         for (let k = 0; k < a.h.length; k++) joined = Math.max(joined, Math.abs(a.h[k] - round.h[k]))
-        const m = { wet: a.wet, drops: a.drops, bodies: a.bodies, most: a.most, moved, joined, same: differ(a.art, again.art), changed: differ(a.art, later.art), looped: differ(back.art, round.art), mirrored: a.mirrored }
-        // ripples are a few thousandths of a unit high: under a tenth of a cell, or something is pouring water in
-        const sound = m.wet > 2000 && m.drops > 20 && m.bodies > 0 && m.most > 2e-4 && m.most < a.cell && m.moved > 1e-4 && m.joined < 1e-9
+        const m = { wet: a.wet, rain: a.rain, bands: a.bands, bodies: a.bodies, most: a.most, moved, joined, same: differ(a.art, again.art), changed: differ(a.art, later.art), looped: differ(back.art, round.art), mirrored: a.mirrored }
+        // the pond's rain is the shared weather's (light rain), worked out on the water in bands of its swarm, not drops of
+        // the scene's own; ripples are a few thousandths of a unit high: under a tenth of a cell, or something is pouring water in
+        const sound = m.wet > 2000 && m.rain > 0 && m.bands > 0 && m.bodies > 0 && m.most > 2e-4 && m.most < a.cell && m.moved > 1e-4 && m.joined < 1e-9
           && m.same < 0.002 && m.changed > 0.01 && m.looped < 0.01 && m.mirrored === (a.backend === 'webgpu')
         if (!sound) fails.push(`${label}: ${JSON.stringify(m)}`)
-        else ok(`${label}: ${m.wet} cells of water take ${m.drops} raindrops a loop and ${m.bodies} swimming bodies, rings up to ${(m.most * 1000).toFixed(1)} thousandths high, ${(m.changed * 100).toFixed(0)}% of the picture changes in 2.5 s, a moment drawn twice differs in ${(m.same * 100).toFixed(2)}% and a loop later in ${(m.looped * 100).toFixed(2)}%${m.mirrored ? ', with the mirror on' : ''}`)
+        else ok(`${label}: ${m.wet} cells of water take the weather's rain (${m.bands} bands, ${Math.round(m.rain * 100)}% falling) and ${m.bodies} swimming bodies, rings up to ${(m.most * 1000).toFixed(1)} thousandths high, ${(m.changed * 100).toFixed(0)}% of the picture changes in 2.5 s, a moment drawn twice differs in ${(m.same * 100).toFixed(2)}% and a loop later in ${(m.looped * 100).toFixed(2)}%${m.mirrored ? ', with the mirror on' : ''}`)
         await d.ctx.close()
       }
     },
   },
   {
+    name: 'diorama-glow',
+    about: 'Diorama: Glow turns up the light a fire casts on what stands round it, not only the shine round bright pixels',
+    entries: ['src/blobscape/PixelDiorama.tsx'],
+    async run({ fails, ok, open, tabClick }) {
+      const d = await open('/experiments/diorama/?offscreen=1&style=pixel&scene=campfire', { viewport: { width: 1280, height: 900 } })
+      await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
+      // the scene as it is drawn small, before the pixel pass adds any shine of its own: how bright its solid pixels are
+      const lit = () => d.page.evaluate(async () => {
+        while (!window.__diorama) await new Promise((r) => setTimeout(r, 50))
+        const { stage } = window.__diorama
+        await stage.frame(2); await stage.frame(2)
+        const { small } = await stage.pixelFrames()
+        let sum = 0, n = 0
+        for (let i = 0; i < small.data.length; i += 4) if (small.data[i + 3] > 128) { sum += small.data[i] + small.data[i + 1] + small.data[i + 2]; n++ }
+        return n ? sum / n / 3 : 0
+      })
+      const own = await lit()
+      const slider = d.page.getByRole('slider', { name: 'Glow' })
+      await tabClick(slider)
+      await slider.fill('3')
+      await d.page.waitForTimeout(300)
+      const more = await lit()
+      await slider.fill('0')
+      await d.page.waitForTimeout(300)
+      const none = await lit()
+      if (!(own > 0 && more > own * 1.04 && none < own * 0.98)) fails.push(`blobscape pixel diorama glow: the scene should brighten with more glow and dim with none: ${JSON.stringify({ own, more, none })}`)
+      else ok(`blobscape pixel diorama: Glow lights the scene round the fire (mean ${own.toFixed(1)} at its own, ${more.toFixed(1)} at 3×, ${none.toFixed(1)} with it off)`)
+      await d.ctx.close()
+    },
+  },
+  {
+    name: 'diorama-model',
+    about: 'Diorama: Save as a 3D model writes a rigged .glb of blocks (or a smooth surface) with the loop as an animation',
+    entries: ['src/blobscape/PixelDiorama.tsx', 'src/splat-engine/blockMesh.ts'],
+    async run({ fails, ok, open, tabClick }) {
+      const d = await open('/experiments/diorama/?offscreen=1&style=pixel&scene=campfire&detail=chunky', { viewport: { width: 1280, height: 900 } })
+      await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
+      await d.page.evaluate(async () => { await window.__diorama.stage.frame(0.5) })
+      for (const shape of ['Blocks', 'Smooth']) {
+        await tabClick(d.page.getByTestId('diorama-glb').getByRole('button', { name: shape, exact: true }))
+        const [dl] = await Promise.all([d.page.waitForEvent('download', { timeout: 120000 }), tabClick(d.page.getByTestId('diorama-glb-save'))])
+        const bytes = await (await import('node:fs/promises')).readFile(await dl.path())
+        const len = bytes.readUInt32LE(12), json = JSON.parse(bytes.subarray(20, 20 + len).toString())
+        const prim = json.meshes?.[0]?.primitives?.[0]
+        const tris = prim ? json.accessors[prim.indices].count / 3 : 0
+        const anim = json.animations?.[0]?.channels?.length ?? 0
+        if (bytes.readUInt32LE(0) !== 0x46546c67 || !(tris > 1000) || !(anim > 0) || !json.skins?.length || !prim.attributes.COLOR_0) fails.push(`diorama model (${shape}): ${tris} triangles, ${anim} animated channels, skins ${json.skins?.length}`)
+        else ok(`diorama model (${shape}): a rigged .glb of ${tris} triangles with ${anim} animated channels (the engine lab checks three.js opens this kind of file)`)
+      }
+      await d.ctx.close()
+    },
+  },
+  {
     name: 'diorama-picker',
-    about: "Pixel Diorama: details dialog, How it's made, picking a scene swaps the palette on arrival, the gallery of loops, opening a description",
+    about: "Diorama: details dialog, How it's made, picking a scene swaps the palette on arrival, the scene picker (search, keys, previous and next, a phone), opening a description",
     entries: ['src/blobscape/PixelDiorama.tsx'],
     files: ['public/loops/'],
-    async run({ shots, join, fails, ok, open, axe }) {
-      const d = await open('/experiments/pixel-diorama/?offscreen=1&scene=campfire', { viewport: { width: 1280, height: 900 } })
+    async run({ shots, join, fails, ok, open, tabClick, axe }) {
+      // in the scene's own palette (pixel art starts in Full color, which has no strip to change): picking another scene
+      // then goes to Full color, so the strip still changes only once the new scene arrives
+      const d = await open('/experiments/diorama/?offscreen=1&style=pixel&scene=campfire&pixel.palette=own', { viewport: { width: 1280, height: 900 } })
       await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
       // the details panel: one short line under the view, and Full details opens a dialog with the scene's numbers that Escape closes
       {
@@ -511,7 +602,7 @@ export default [
             await axe(d.page, 'blobscape pixel diorama how it is made')
           }
           steps.push({ words, spot, focus: await d.page.evaluate(() => document.activeElement?.textContent), ...await seen() })
-          if (i < 4) await d.page.getByRole('button', { name: 'Next' }).click()
+          if (i < 4) await d.page.getByRole('button', { name: 'Next', exact: true }).click()
         }
         await d.page.getByRole('button', { name: 'Done' }).click()
         const back = await d.page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'diorama-tour-open', null, { timeout: 5000 }).then(() => true, () => false)
@@ -525,20 +616,72 @@ export default [
       }
       const strip = () => [...document.querySelectorAll('[data-testid=palette-strip] span')].map((e) => e.style.background).join()
       const before = await d.page.evaluate(strip)
+      // through the picker: its search finds the windmill, which is further down the list than the cards drawn at first
+      await d.page.getByTestId('diorama-picker-open').click()
+      await d.page.getByTestId('scene-search').fill('windm')
+      await d.page.waitForSelector('[data-testid=scene-picker] [data-scene=windmill]', { timeout: 10000 }).catch(() => {})
       const justAfter = await d.page.evaluate(() => {
-        [...document.querySelectorAll('button')].find((b) => b.textContent === 'Windmill').click()
+        document.querySelector('[data-testid=scene-picker] [data-scene=windmill]').click()
         return [...document.querySelectorAll('[data-testid=palette-strip] span')].map((e) => e.style.background).join()
       }).catch(() => '')
       const changed = await d.page.waitForFunction((was) => { const now = [...document.querySelectorAll('[data-testid=palette-strip] span')].map((e) => e.style.background).join(); return !!window.__diorama && now !== was }, before, { timeout: 90000 }).then(() => true, () => false)
       if (!before || justAfter !== before || !changed) fails.push(`blobscape pixel diorama: on picking another scene the palette ${justAfter !== before ? 'changed before the scene did' : 'never changed'}`)
       else ok('blobscape pixel diorama: a newly picked scene brings its palette only when it reaches the view')
-      // the gallery of recorded loops: every tile's loop loads, and a tile opens its scene in the view
-      await d.page.getByTestId('diorama-loops').scrollIntoViewIfNeeded()
-      const loops = await d.page.waitForFunction(() => { const im = [...document.querySelectorAll('[data-testid=diorama-loops] img')]; return im.length && im.every((i) => i.complete && i.naturalWidth) ? im.length : 0 }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => 0)
-      await d.page.getByTestId('diorama-loops').getByRole('button', { name: 'Snail house, open in the view above' }).click()
-      const picked = await d.page.waitForFunction(() => location.search.includes('scene=snail') && scrollY < 50 && document.activeElement?.dataset.testid === 'diorama-view', null, { timeout: 20000 }).then(() => true, () => false)
-      if (loops < 18 || !picked) fails.push(`blobscape pixel diorama gallery: ${loops} loops loaded, picking a tile ${picked ? 'worked' : 'did not open the scene above'}`)
-      else ok(`blobscape pixel diorama: the gallery's ${loops} loops load, and a tile opens its scene in the view`)
+      // the scene picker: a modal of every scene's card that opens on the playing one with the search ready, loads loops
+      // only for the cards near the screen, and is worked from the search box by typing, the arrows and Enter
+      {
+        const picker = d.page.getByTestId('scene-picker')
+        const current = () => d.page.getByTestId('diorama-current').innerText().catch(() => '')
+        const marked = () => d.page.evaluate(() => document.querySelector('[data-testid=scene-picker] [data-marked]')?.dataset.scene)
+        const gallery = await d.page.locator('[data-testid=diorama-loops], [data-testid=diorama-gallery]').count()
+        const chips = await d.page.getByRole('button', { name: 'Lighthouse', exact: true }).count()
+        await d.page.getByTestId('diorama-picker-open').click()
+        const opened = await picker.evaluate((el) => el.open && el.matches(':modal')).catch(() => false)
+        const focused = await d.page.evaluate(() => document.activeElement?.dataset.testid === 'scene-search')
+        const first = await d.page.evaluate(() => {
+          const cards = [...document.querySelectorAll('[data-testid=scene-picker] [role=option]')]
+          const playing = cards.filter((c) => c.getAttribute('aria-selected') === 'true').map((c) => c.dataset.scene)
+          return { cards: cards.length, playing, lazy: cards.every((c) => c.querySelector('img')?.loading === 'lazy') }
+        })
+        const loaded = await d.page.waitForFunction(() => { const im = [...document.querySelectorAll('[data-testid=scene-picker] img')].slice(0, 4); return im.length === 4 && im.every((i) => i.complete && i.naturalWidth) }, null, { timeout: 30000 }).then(() => true, () => false)
+        await d.page.screenshot({ path: join(shots, 'blobscape-pixel-diorama-picker.png') })
+        if (opened) await axe(d.page, 'blobscape pixel diorama scene picker')
+        // scrolling to the end brings the rest of the cards (the playing scene's own batch may already be the last: scenes are listed newest first)
+        await d.page.evaluate(() => { const l = document.querySelector('[data-testid=scene-picker] [role=listbox]').parentElement; l.scrollTo(0, l.scrollHeight) })
+        const total = await d.page.waitForFunction((was) => { const l = document.querySelector('[data-testid=scene-picker] [role=listbox]'); l.parentElement.scrollTo(0, l.parentElement.scrollHeight); const n = l.children.length; return n >= was && !l.nextElementSibling ? n : 0 }, first.cards, { timeout: 15000 }).then((h) => h.jsonValue(), () => 0)
+        // the arrows move the mark from the playing scene, typing narrows the list, Enter opens the one marked
+        const from = await marked()
+        await d.page.keyboard.press('ArrowDown')
+        const down = await marked()
+        await d.page.keyboard.press('ArrowUp')
+        const up = await marked()
+        await d.page.keyboard.type('zzzz')
+        const none = await d.page.getByTestId('scene-count').innerText()
+        await d.page.getByTestId('scene-search').fill('snail')
+        const narrowed = await picker.locator('[role=option]').count()
+        const said = await d.page.getByTestId('scene-count').innerText()
+        await d.page.keyboard.press('Enter')
+        const picked = await d.page.waitForFunction(() => location.search.includes('scene=snail') && !document.querySelector('[data-testid=scene-picker]').open && document.activeElement?.dataset.testid === 'diorama-picker-open', null, { timeout: 20000 }).then(() => true, () => false)
+        const named = await current()
+        // previous and next step through the list beside the button
+        await d.page.getByTestId('diorama-next').click()
+        const next = [await current(), await d.page.evaluate(() => new URL(location.href).searchParams.get('scene'))]
+        await d.page.getByTestId('diorama-previous').click()
+        const prev = [await current(), await d.page.evaluate(() => new URL(location.href).searchParams.get('scene'))]
+        // on a phone the picker is the whole screen, and Escape closes it
+        await d.page.setViewportSize({ width: 390, height: 780 })
+        await tabClick(d.page.getByTestId('diorama-picker-open'))
+        const phone = await picker.evaluate((el) => { const r = el.getBoundingClientRect(); return el.open && Math.round(r.width) === innerWidth && Math.round(r.height) === innerHeight })
+        await d.page.screenshot({ path: join(shots, 'blobscape-pixel-diorama-picker-phone.png') })
+        await d.page.keyboard.press('Escape')
+        const closed = await picker.evaluate((el) => !el.open)
+        await d.page.setViewportSize({ width: 1280, height: 900 })
+        const good = !gallery && !chips && opened && focused && first.cards >= 12 && first.cards <= total && first.lazy && first.playing.join() === 'windmill' && loaded
+          && from === 'windmill' && down && down !== from && up === from && /^No scene matches/.test(none) && narrowed === 1 && /^1 of \d+ scenes/.test(said)
+          && picked && named === 'Snail house' && next[1] && next[1] !== 'snail' && next[0] !== named && prev.join() === 'Snail house,snail' && phone && closed
+        if (!good) fails.push(`blobscape pixel diorama scene picker: ${JSON.stringify({ gallery, chips, opened, focused, first, loaded, total, from, down, up, none, narrowed, said, picked, named, next, prev, phone, closed })}`)
+        else ok(`blobscape pixel diorama: Select a Scene opens a modal of ${total} cards (${first.cards} at first, any others as it scrolls) on the playing scene with the search ready; arrows, typing and Enter pick one, previous and next step through, and on a phone it fills the screen`)
+      }
       // a scene description opened from a file is drawn as one more scene, and a broken one says where it is broken
       {
         const { BEE } = await import('../../../src/blobscape/diorama/scenes/bee.ts')
@@ -551,7 +694,7 @@ export default [
         await input.setInputFiles({ name: 'bee.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...BEE, name: 'Opened bee' })) })
         const opened = await said(/^Opened bee\.json/)
         const drawn = await d.page.waitForFunction(() => document.querySelector('[data-testid=diorama-view]')?.getAttribute('aria-label')?.startsWith('Opened bee') && window.__diorama?.blobs() > 5000, null, { timeout: 120000 }).then(() => true, () => false)
-        const chip = await d.page.getByRole('button', { name: 'Opened bee', exact: true }).count()
+        const chip = (await d.page.getByTestId('diorama-current').innerText().catch(() => '')) === 'Opened bee' ? 1 : 0
         if (!(/loop: /.test(refused) && /parts\[0\]/.test(refused) && still && /224 parts/.test(opened) && drawn && chip === 1)) fails.push(`blobscape pixel diorama open a description: ${JSON.stringify({ refused, still, opened, drawn, chip })}`)
         else ok('blobscape pixel diorama: a broken description is turned away with where it is broken, and a sound one opens as one more scene')
       }
@@ -567,7 +710,7 @@ export default [
       async run({ shots, join, fails, ok, open, wants }) {
         for (const [id, name] of scenes) {
           if (!wants(id)) continue
-          const d = await open(`/experiments/pixel-diorama/?offscreen=1&scene=${id}`, { viewport: { width: 1280, height: 900 } })
+          const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&pixel.palette=own&scene=${id}`, { viewport: { width: 1280, height: 900 } })
           const label = `blobscape pixel diorama ${id}`
           if (!await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).then(() => true, () => false)) {
             fails.push(`${label}: the scene never started`)
@@ -588,7 +731,7 @@ export default [
               if (!pal.has(c)) off++
               used.add(c)
             }
-            return { off, used: used.size, bones: bones(), turned: stage.orbit.azimuth, art: Array.from(f.art.data), small: Array.from(f.small.data), before: f.before && Array.from(f.before.data), parts: f.parts && Array.from(f.parts.data), w: f.art.width, h: f.art.height, look: look() }
+            return { off, used: used.size, bones: bones(), turned: stage.orbit.azimuth, art: Array.from(f.art.data), small: Array.from(f.small.data), before: f.before && Array.from(f.before.data), parts: f.parts && Array.from(f.parts.data), ranks: f.ranks && Array.from(f.ranks.data), time: f.time, w: f.art.width, h: f.art.height, look: look() }
           }, t)
           // a view that swings stands at the same angle at t and at half a loop less t (half a loop is given here), so what changes between those is the scene itself
           const half = { bee: 6, dragon: 8, hand: 8, reef: 6 }[id]
@@ -601,7 +744,7 @@ export default [
           if (id === 'dragon') {
             // the one scene whose sky stops short: that path of the pass against its CPU twin
             const { pixelArt } = await import('../../../src/splat-core/pixel.ts')
-            const want = pixelArt({ width: a.w, height: a.h, data: Uint8ClampedArray.from(a.small) }, a.look, a.before && { width: a.w, height: a.h, data: Uint8ClampedArray.from(a.before) }, a.parts && { width: a.w, height: a.h, data: Uint8ClampedArray.from(a.parts) })
+            const want = pixelArt({ width: a.w, height: a.h, data: Uint8ClampedArray.from(a.small) }, a.look, a.before && { width: a.w, height: a.h, data: Uint8ClampedArray.from(a.before) }, a.parts && { width: a.w, height: a.h, data: Uint8ClampedArray.from(a.parts) }, a.ranks && { width: a.w, height: a.h, data: Uint8ClampedArray.from(a.ranks) }, a.time)
             let alpha = 0, color = 0
             for (let i = 0; i < want.data.length; i += 4) {
               if (want.data[i + 3] !== a.art[i + 3]) alpha++
@@ -612,8 +755,9 @@ export default [
           }
           let moved = 0
           for (let i = 0; i < a.art.length; i += 4) if (a.art[i] !== b.art[i] || a.art[i + 1] !== b.art[i + 1] || a.art[i + 2] !== b.art[i + 2]) moved++
-          const chip = await d.page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed')
-          if (!(a.off === 0 && a.used >= 12 && a.bones > 10 && moved > 100 && chip === 'true')) fails.push(`${label}: ${JSON.stringify({ offPalette: a.off, colors: a.used, bones: a.bones, moved, chip })}`)
+          // the Scene tab names the scene that is playing (the scenes are picked in a window now, not from chips)
+          const chip = await d.page.getByTestId('diorama-current').textContent()
+          if (!(a.off === 0 && a.used >= 12 && a.bones > 10 && moved > 100 && chip === name)) fails.push(`${label}: ${JSON.stringify({ offPalette: a.off, colors: a.used, bones: a.bones, moved, chip })}`)
           else ok(`${label}: built from its description (${a.bones} bones), ${a.used} palette colors in the picture, ${moved} pixels change in a few seconds`)
           await d.page.screenshot({ path: join(shots, `blobscape-pixel-diorama-${id}.png`) })
           await d.ctx.close()
@@ -669,7 +813,7 @@ export default [
   })),
   {
     name: 'brush-and-ink',
-    about: 'Brush and Ink: each look redraws the same blobs as marks on both backends, a frame drawn twice is the same, the scan draws too',
+    about: 'Brush and Ink: each look redraws the same blobs as marks on both backends, cel shading cuts the light into flat tones, ASCII as a grid of characters, a frame drawn twice is the same, the scan draws too',
     entries: ['src/blobscape/BrushInk.tsx'],
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       const read = (page, t = 0.4) => page.evaluate(async (t) => {
@@ -679,8 +823,11 @@ export default [
       }, t)
       const differ = (a, b, by = 40) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) > by) n++; return n / (a.length / 4) }
       const solid = (a) => { let n = 0; for (let i = 3; i < a.length; i += 4) if (a[i] > 128) n++; return n / (a.length / 4) }
+      // the page offers only the painted looks; the others are still drawn when asked for, as an old link does
+      const OFFERED = ['gouache', 'oil', 'ink', 'hatch', 'stipple', 'watercolor']
       const pick = async (page, name, look) => {
-        await tabClick(page.getByTestId('brush-looks').getByRole('button', { name, exact: true }))
+        if (OFFERED.includes(look)) await tabClick(page.getByTestId('brush-looks').getByRole('button', { name, exact: true }))
+        else await page.evaluate((look) => window.__brush.setLook(look), look)
         await page.waitForFunction((look) => window.__brush?.look === look, look, { timeout: 10000 }).catch(() => {})
       }
       const pictures = {}
@@ -709,10 +856,86 @@ export default [
         else ok(`brush and ink on ${backend}: ink and wash comes with outlines (${(lines * 100).toFixed(1)}% of the view is line, and off then on gives the same picture)`)
         await pick(k.page, 'Hatching', 'hatch')
         const hatch = await read(k.page)
+        // stipple: dots on the same paper, its own picture
+        await pick(k.page, 'Stipple', 'stipple')
+        const stipple = await read(k.page)
+        if (!(differ(stipple, hatch) > 0.005) || !(solid(stipple) > 0.01)) fails.push(`brush and ink on ${backend}: stipple differs from hatching in ${differ(stipple, hatch)} of the view, ${solid(stipple)} drawn`)
+        else ok(`brush and ink on ${backend}: stipple draws the fox in dots (${(differ(stipple, hatch) * 100).toFixed(1)}% of the view differs from hatching)`)
+        if (backend === 'webgpu') await k.page.screenshot({ path: join(shots, 'blobscape-brush-stipple.png') })
+        await pick(k.page, 'Hatching', 'hatch')
         const paper = await k.page.getByTestId('brush-ground').evaluate((e) => getComputedStyle(e).backgroundColor)
         await pick(k.page, 'Blobs', 'blobs')
         const blobs = await read(k.page)
-        pictures[backend] = { gouache, hatch, ink }
+        // ASCII: a grid of characters on a dark screen, the same picture when drawn twice, and the same grid as text
+        await pick(k.page, 'Text', 'ascii')
+        const ascii = await read(k.page), asciiAgain = await read(k.page)
+        const text = (await k.page.evaluate(() => window.__brush.text())) ?? ''
+        const screen = await k.page.getByTestId('brush-ground').evaluate((e) => getComputedStyle(e).backgroundColor)
+        const rows = text.split('\n'), chars = text.replace(/\s/g, '')
+        const heavy = (chars.match(/[%8#@]/g) ?? []).length, strokes = (chars.match(/[|_/\\]/g) ?? []).length
+        const lit = solid(ascii)
+        if (!(differ(ascii, blobs) > 0.01) || differ(ascii, asciiAgain, 0) !== 0 || !(rows.length > 15 && chars.length > 300 && heavy > 5 && strokes > 20 && strokes < chars.length * 0.6) || !(lit > 0.005 && lit < solid(blobs)) || !/rgb\((1?[0-9]), (1?[0-9]), (1?[0-9])\)/.test(screen)) fails.push(`brush and ink on ${backend}: ASCII: ${differ(ascii, blobs)} of the view changed from blobs, twice differs ${differ(ascii, asciiAgain, 0)}, ${rows.length} lines, ${chars.length} characters (${heavy} heavy, ${strokes} strokes), ${lit} of the view lit against ${solid(blobs)} as blobs, screen ${screen}`)
+        else ok(`brush and ink on ${backend}: ASCII draws the fox as ${chars.length} characters in ${rows.length} lines (${strokes} of them strokes along edges), the same when drawn twice`)
+        // strokes along the fur: switching them off leaves fewer strokes and the same picture otherwise
+        const furBox = k.page.getByTestId('brush-strands').getByRole('checkbox')
+        await tabClick(furBox)
+        await read(k.page)
+        const plainText = (await k.page.evaluate(() => window.__brush.text())) ?? ''
+        await tabClick(furBox)
+        const unfurred = (plainText.match(/[|_/\\]/g) ?? []).length
+        if (!(strokes > unfurred + 20)) fails.push(`brush and ink on ${backend}: ASCII strokes along fur: ${strokes} strokes with them, ${unfurred} without`)
+        else ok(`brush and ink on ${backend}: ASCII draws the fox's fur as strokes the way it runs (${strokes} strokes, ${unfurred} without them)`)
+        // braille (Text) and quarter blocks (Box Art): the same grid in their own characters, a frame drawn twice the same
+        for (const [label, set, only, look] of [['Braille', 'braille', /^[\u2800-\u28ff\s]*$/, 'ascii'], ['Quarter blocks', 'blocks', /^[ ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█░▒▓\n]*$/, 'boxart']]) {
+          if (look === 'boxart') await pick(k.page, 'Box Art', 'boxart')
+          await tabClick(k.page.getByTestId('brush-chars').getByRole('button', { name: label, exact: true }))
+          const a = await read(k.page), b = await read(k.page)
+          const t = (await k.page.evaluate(() => window.__brush.text())) ?? ''
+          const n = t.replace(/[\s\u2800]/g, '').length
+          if (!only.test(t) || !(n > 200) || differ(a, b, 0) !== 0 || !(differ(a, ascii) > 0.005) || !(solid(a) > 0.005)) fails.push(`brush and ink on ${backend}: ${set}: ${n} characters, only its own ${only.test(t)}, twice differs ${differ(a, b, 0)}, ${differ(a, ascii)} differs from ASCII, ${solid(a)} lit`)
+          else ok(`brush and ink on ${backend}: ${set} draws the fox as ${n} characters of its own, the same when drawn twice`)
+          if (backend === 'webgpu') await k.page.screenshot({ path: join(shots, `blobscape-brush-${set}.png`) })
+        }
+        await pick(k.page, 'Text', 'ascii')
+        await tabClick(k.page.getByTestId('brush-chars').getByRole('button', { name: 'ASCII', exact: true }))
+        await pick(k.page, 'Blobs', 'blobs')
+        // cel shading: the fox is cut again without its baked light, lit live and cut into tones
+        await pick(k.page, 'Cel shading', 'cel')
+        const celUp = await k.page.waitForFunction(() => window.__brush?.look === 'cel' && window.__brush.plain, null, { timeout: 120000 }).then(() => true, () => false)
+        let cel
+        if (!celUp) fails.push(`brush and ink on ${backend}: the fox was never cut again for cel shading`)
+        else {
+          cel = await read(k.page)
+          const celAgain = await read(k.page)
+          await tabClick(k.page.getByTestId('brush-cel').getByRole('button', { name: 'Three tones', exact: true }))
+          const three = await read(k.page)
+          await tabClick(k.page.getByTestId('brush-cel').getByRole('button', { name: 'Light and shade', exact: true }))
+          // flat color: the share of solid pixels the same as the one to their right (blobs fade into one another, a cel doesn't)
+          const flat = (a, w) => { let same = 0, n = 0; for (let i = 0; i + 4 < a.length; i += 4) { if ((i / 4) % w === w - 1 || a[i + 3] < 250 || a[i + 7] < 250) continue; n++; if (a[i] === a[i + 4] && a[i + 1] === a[i + 5] && a[i + 2] === a[i + 6]) same++ } return n ? same / n : 0 }
+          const w = await k.page.getByTestId('brush-view').evaluate((cv) => cv.width)
+          const c = { same: differ(cel, celAgain, 0), cover: solid(cel), fromBlobs: differ(cel, blobs), three: differ(three, cel), flat: flat(cel, w), flatBlobs: flat(blobs, w) }
+          if (c.same !== 0 || !(c.cover > 0.03) || !(c.fromBlobs > 0.01) || !(c.three > 0.0005) || !(c.flat > 0.8 && c.flat > c.flatBlobs + 0.2)) fails.push(`brush and ink on ${backend}: cel shading ${JSON.stringify(c)}`)
+          else ok(`brush and ink on ${backend}: cel shading draws the fox in flat tones (${(c.flat * 100).toFixed(0)}% of its pixels match their neighbor, ${(c.flatBlobs * 100).toFixed(0)}% as blobs), a third tone changes ${(c.three * 100).toFixed(2)}% of the view, and a frame drawn twice is the same`)
+          if (backend === 'webgpu') await k.page.screenshot({ path: join(shots, 'blobscape-brush-cel.png') })
+        }
+        // neon, stained glass, watercolor and halftone: each its own picture, the same when drawn twice; neon's light moves, and the other two cover the view
+        const styles = {}
+        for (const [name, look, plain] of [['Neon', 'neon', true], ['Stained glass', 'glass', true], ['Watercolor', 'watercolor', false], ['Halftone print', 'halftone', false]]) {
+          await pick(k.page, name, look)
+          const up = await k.page.waitForFunction(([look, plain]) => window.__brush?.look === look && window.__brush.plain === plain, [look, plain], { timeout: 120000 }).then(() => true, () => false)
+          if (!up) { fails.push(`brush and ink on ${backend}: the fox was never cut for ${name.toLowerCase()}`); continue }
+          // the first frame after changing look can still hold a few pixels of the look before (its colors are handed over a frame late), so one is drawn and let go
+          await read(k.page)
+          const one = await read(k.page), two = await read(k.page), later = await read(k.page, 1.3)
+          const v = { same: differ(one, two, 0), cover: solid(one), fromBlobs: differ(one, blobs), moved: differ(later, one, 12) }
+          const good = v.same === 0 && v.fromBlobs > 0.01 && (look === 'neon' ? v.cover > 0.03 && v.moved > 0.0005 : v.cover > 0.99)
+          if (!good) fails.push(`brush and ink on ${backend}: ${name.toLowerCase()} ${JSON.stringify(v)}`)
+          else { styles[look] = one; ok(`brush and ink on ${backend}: ${name.toLowerCase()} draws the fox (${(v.fromBlobs * 100).toFixed(0)}% of the view differs from the blobs${look === 'neon' ? `, its light moves ${(v.moved * 100).toFixed(2)}% of the view in a second` : ', the whole view covered'}), the same when drawn twice`) }
+          if (backend === 'webgpu') await k.page.screenshot({ path: join(shots, `blobscape-brush-${look}.png`) })
+        }
+        await pick(k.page, 'Blobs', 'blobs')
+        await k.page.waitForFunction(() => window.__brush?.look === 'blobs' && !window.__brush.plain, null, { timeout: 120000 }).catch(() => {})
+        pictures[backend] = { gouache, hatch, ink, text, cel, styles }
         const m = { backend: got, same: differ(gouache, again, 0), cover: solid(gouache), blobs: solid(blobs), paint: differ(gouache, blobs), oil: differ(oil, gouache), ink: differ(ink, gouache), hatch: differ(hatch, ink), paper }
         // marks are opaque where soft dots fade, so the painted fox is at least as solid; each look is a different picture; a frame drawn twice is the same frame
         if (m.backend !== backend || m.same !== 0 || !(m.cover > 0.03 && m.cover >= m.blobs * 0.9) || !(m.paint > 0.01 && m.oil > 0.003 && m.ink > 0.01 && m.hatch > 0.005) || !/rgb\(2[0-9]{2}, 2[0-9]{2}, 2[0-9]{2}\)/.test(m.paper)) fails.push(`brush and ink on ${backend}: ${JSON.stringify(m)}`)
@@ -744,6 +967,26 @@ export default [
         const g = differ(pictures.webgpu.gouache, pictures.webgl.gouache, 90), h = differ(pictures.webgpu.hatch, pictures.webgl.hatch, 90), n = differ(pictures.webgpu.ink, pictures.webgl.ink, 90)
         if (!(g < 0.02 && h < 0.02 && n < 0.02)) fails.push(`brush and ink: WebGPU and WebGL differ at ${(g * 100).toFixed(2)}% of pixels in gouache, ${(h * 100).toFixed(2)}% hatched, ${(n * 100).toFixed(2)}% in ink and wash with its outlines`)
         else ok(`brush and ink: WebGPU and WebGL draw the same marks and outlines (${(g * 100).toFixed(2)}% of pixels differ in gouache, ${(h * 100).toFixed(2)}% hatched, ${(n * 100).toFixed(2)}% in ink and wash)`)
+        for (const look of ['neon', 'glass', 'watercolor', 'halftone']) {
+          const x = pictures.webgpu.styles[look], y = pictures.webgl.styles[look]
+          if (!x || !y) continue
+          const d = differ(x, y, 90)
+          if (!(d < 0.05)) fails.push(`brush and ink: WebGPU and WebGL differ at ${(d * 100).toFixed(2)}% of pixels in ${look}`)
+          else ok(`brush and ink: WebGPU and WebGL draw the same ${look} (${(d * 100).toFixed(2)}% of pixels differ)`)
+        }
+        if (pictures.webgpu.cel && pictures.webgl.cel) {
+          const c = differ(pictures.webgpu.cel, pictures.webgl.cel, 90)
+          if (!(c < 0.03)) fails.push(`brush and ink: WebGPU and WebGL differ at ${(c * 100).toFixed(2)}% of pixels in cel shading`)
+          else ok(`brush and ink: WebGPU and WebGL cut the same tones in cel shading (${(c * 100).toFixed(2)}% of pixels differ)`)
+        }
+      }
+      // and the same characters: a cell here and there may fall the other side of a line
+      if (pictures.webgpu?.text && pictures.webgl?.text) {
+        const a = pictures.webgpu.text.split('\n'), b = pictures.webgl.text.split('\n')
+        let n = 0, off = 0
+        for (let y = 0; y < Math.max(a.length, b.length); y++) for (let x = 0; x < Math.max(a[y]?.length ?? 0, b[y]?.length ?? 0); x++) { const u = a[y]?.[x] ?? ' ', v = b[y]?.[x] ?? ' '; if (u !== ' ' || v !== ' ') { n++; if (u !== v) off++ } }
+        if (!(n > 300 && off < n * 0.08)) fails.push(`brush and ink: WebGPU and WebGL differ at ${off} of ${n} characters in ASCII`)
+        else ok(`brush and ink: WebGPU and WebGL write the same characters (${off} of ${n} differ)`)
       }
       // Scan Studio offers the looks on its Lighting tab
       const s = await open('/experiments/scan-studio/?offscreen=1', { viewport: { width: 1280, height: 900 } })
@@ -900,8 +1143,8 @@ export default [
   },
   {
     name: 'scan-studio',
-    about: 'Scan Studio: the sample is leveled and cleaned, cut blobs show red, a lamp relights, .ply round trip, hand-off to the sandbox',
-    entries: ['src/blobscape/ScanStudio.tsx'],
+    about: 'Scan Studio: the sample is leveled and cleaned, cut blobs show red, a lamp relights, the scanned light is taken out and the sun lights it, .ply round trip, hand-off to the sandbox',
+    entries: ['src/blobscape/ScanStudio.tsx', 'src/blobscape/handoff.ts', 'src/blobscape/scan/delight.worker.ts'],
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       const k = await open('/experiments/scan-studio/?offscreen=1', { viewport: { width: 1280, height: 900 } })
       await k.page.waitForFunction(() => window.__scan?.kept() > 0, null, { timeout: 90000 }).catch(() => {})
@@ -937,6 +1180,14 @@ export default [
       const c = await look()
       if (!(b.red > 50000 && Math.abs(c.sum - a.sum) > a.sum * 0.03)) fails.push(`blobscape scan: cut/lamp ${JSON.stringify({ red: b.red, before: a.sum, lamp: c.sum })}`)
       else ok(`blobscape scan: cut blobs show red (${b.red} pixels) and the lamp relights the mug (brightness ${Math.round((100 * c.sum) / a.sum)}%)`)
+      // picking a light takes the scanned light out (#463), in a worker; then the shared sun and moon light the paint
+      const said = await k.page.waitForFunction(() => { const t = document.querySelector('[data-testid=scan-delight]')?.textContent ?? ''; return /^It was lit/.test(t) && t }, null, { timeout: 60000 }).then((h) => h.jsonValue(), () => '')
+      const paint = await look()
+      await tabClick(k.page.getByRole('button', { name: 'Sun and moon' }))
+      const sky = await look()
+      if (!(said && Math.abs(paint.sum - c.sum) > c.sum * 0.01 && Math.abs(sky.sum - paint.sum) > paint.sum * 0.02)) fails.push(`blobscape scan: taking the light out ${JSON.stringify({ said, lamp: c.sum, paint: paint.sum, sky: sky.sum })}`)
+      else ok(`blobscape scan: the scanned light is taken out ("${said}") and the sun lights the paint (brightness ${Math.round((100 * sky.sum) / paint.sum)}% of the lamp's)`)
+      await tabClick(k.page.getByRole('button', { name: 'Lamp' }))
       await k.page.screenshot({ path: join(shots, 'blobscape-scan.png') })
       await axe(k.page, 'blobscape scan')
       const [dl] = await Promise.all([k.page.waitForEvent('download'), k.page.getByRole('button', { name: 'Download .ply' }).click()])
@@ -950,10 +1201,18 @@ export default [
       else ok(`blobscape scan: the saved .ply opens again with all ${back.toLocaleString()} kept blobs`)
       const kept = await k.page.evaluate(() => window.__scan.kept())
       await tabClick(k.page.getByRole('button', { name: 'Open in the sandbox' }))
-      await k.page.waitForURL('**/sandbox/', { timeout: 30000 }).catch(() => {})
+      await k.page.waitForURL('**/experiments/sandbox/', { timeout: 30000 }).catch(() => {})
       const count = (await k.page.getByTestId('blob-count').textContent({ timeout: 30000 }).catch(() => '')) ?? ''
       if (Number(count.replace(/\D/g, '')) !== kept) fails.push(`blobscape scan: the sandbox shows "${count}" for ${kept} kept blobs`)
       else ok(`blobscape scan: Open in the sandbox hands over the ${kept.toLocaleString()} kept blobs`)
+      // Open in Scene Creator (#385): back in Scan Studio, the kept blobs become the land of a new scene
+      await k.page.goBack()
+      await k.page.waitForFunction(() => window.__scan?.kept() > 0, null, { timeout: 90000 }).catch(() => {})
+      await tabClick(k.page.getByRole('button', { name: 'Open in Scene Creator' }))
+      await k.page.waitForURL('**/scene-creator/**', { timeout: 30000 }).catch(() => {})
+      const landed = await k.page.waitForFunction(() => window.__creator?.ready() && /^model-/.test(String(window.__creator.land())) && window.__creator.blobs() > 1000, undefined, { timeout: 90000 }).then(() => true, () => false)
+      if (!landed) fails.push(`blobscape scan: Open in Scene Creator did not open the scan as the land (${await k.page.evaluate(() => document.querySelector('[role=status]')?.textContent ?? '')})`)
+      else ok('blobscape scan: Open in Scene Creator opens the kept blobs as the land of a new scene')
       await k.ctx.close()
     },
   },
@@ -1022,7 +1281,7 @@ export default [
       else ok(`scan colliders: the saved .glb opens again with all ${back.length} shapes in the same places (within ${off.toExponential(1)})`)
       // the shapes go to the sandbox with the scan
       await tabClick(k.page.getByRole('button', { name: 'Open in the sandbox' }))
-      await k.page.waitForURL('**/sandbox/', { timeout: 30000 }).catch(() => {})
+      await k.page.waitForURL('**/experiments/sandbox/', { timeout: 30000 }).catch(() => {})
       await k.page.getByTestId('blob-count').textContent({ timeout: 30000 }).catch(() => '')
       await tabClick(k.page.getByTestId('add-creature').getByRole('button').first()).catch(() => {})
       const note = (await k.page.getByTestId('scan-shapes').textContent({ timeout: 10000 }).catch(() => '')) ?? ''
@@ -1342,7 +1601,7 @@ export default [
   },
   {
     name: 'shifter',
-    about: 'Shape Shifter on both backends: from one creature to the other, the slider, random partners',
+    about: 'Shape Shifter on both backends: from one creature to the other with matched partners, the slider, random partners',
     entries: ['src/blobscape/ShapeShifter.tsx'],
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       for (const gl of ['', '&webgl=1']) {
@@ -1366,7 +1625,7 @@ export default [
         const [near, wild] = [...trip.matchAll(/(\d+\.\d+)/g)].map((m) => Number(m[1]))
         if (!(a.amount === 0 && b.amount === 1 && Math.abs(mid.amount - 0.5) < 1e-6 && a.green > 4000 && a.orange < a.green / 4 && b.orange > 2500 && b.green < b.orange / 4 && mid.green > 300 && mid.orange > 150 && mid.green < a.green * 0.7 && near < wild * 0.8) || (gl && on !== 'webgl')) {
           fails.push(`blobscape shape shifter (${on}): ${JSON.stringify({ a, mid, b, trip })}`)
-        } else ok(`blobscape shape shifter (${on}): frog (${a.green} green pixels) to fox (${b.orange} orange), both halfway (${mid.green}, ${mid.orange}); blobs travel ${near} paired by place, ${wild} at random`)
+        } else ok(`blobscape shape shifter (${on}): frog (${a.green} green pixels) to fox (${b.orange} orange), both halfway (${mid.green}, ${mid.orange}); blobs travel ${near} matched, ${wild} at random`)
         if (!gl) {
           // the slider stops the loop and shows that amount; random partners make the trips longer
           await tabClick(k.page.getByRole('slider', { name: 'Shift', exact: true }))
@@ -1375,7 +1634,7 @@ export default [
           const held = await k.page.evaluate(() => window.__shift.amount())
           await tabClick(k.page.getByRole('button', { name: 'At random', exact: true }))
           // the wording changes at once and the numbers once the new pairs are made: wait for the numbers
-          await k.page.waitForFunction((was) => { const t = document.querySelector('[data-testid=shift-trip]')?.textContent ?? ''; return /paired by place it would be/.test(t) && Number(t.match(/\d+\.\d+/)?.[0]) !== was }, near, { timeout: 60000 }).catch(() => {})
+          await k.page.waitForFunction((was) => { const t = document.querySelector('[data-testid=shift-trip]')?.textContent ?? ''; return /with matched partners it would be/.test(t) && Number(t.match(/\d+\.\d+/)?.[0]) !== was }, near, { timeout: 60000 }).catch(() => {})
           const swapped = [...((await k.page.getByTestId('shift-trip').textContent()) ?? '').matchAll(/(\d+\.\d+)/g)].map((m) => Number(m[1]))
           if (!(held === 0.25 && swapped[0] === wild && swapped[1] === near && await k.page.getByRole('button', { name: 'Play', exact: true }).count() === 1)) fails.push(`blobscape shape shifter: slider holds ${held}, random trips ${swapped} (were ${near}, ${wild})`)
           else ok(`blobscape shape shifter: the slider stops the loop at 25%, and random partners travel ${swapped[0]}`)
@@ -1461,15 +1720,91 @@ export default [
     },
   },
   {
+    name: 'seasonal-bouquets',
+    about: 'Seasonal Bouquets: a bouquet grown and arranged on both backends, the same when drawn twice, swaying, dropping a petal, and changing with the season',
+    entries: ['src/blobscape/Bouquets.tsx'],
+    async run({ shots, join, fails, ok, open, tabClick, axe }) {
+      const read = (page, t) => page.evaluate(async (t) => {
+        await window.__bouquet.stage.frame(t)
+        const cv = document.querySelector('[data-testid=bouquet-view]')
+        const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data
+        let n = 0
+        const sum = [0, 0, 0]
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { n++; sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2] }
+        return { d: Array.from(d), solid: n / (d.length / 4), mean: sum.map((v) => v / Math.max(1, n)) }
+      }, t)
+      const differ = (a, b, by = 0) => { let n = 0; for (let i = 0; i < a.d.length; i += 4) if (Math.abs(a.d[i] - b.d[i]) + Math.abs(a.d[i + 1] - b.d[i + 1]) + Math.abs(a.d[i + 2] - b.d[i + 2]) + Math.abs(a.d[i + 3] - b.d[i + 3]) > by) n++; return n / (a.d.length / 4) }
+      const pictures = {}
+      for (const backend of ['webgpu', 'webgl']) {
+        const k = await open(`/experiments/seasonal-bouquets/?offscreen=1&season=fall&seed=3&detail=light&table=garden${backend === 'webgl' ? '&webgl=1' : ''}`, { viewport: { width: 1280, height: 900 } })
+        const up = await k.page.waitForFunction(() => window.__bouquet?.blobs() > 0, null, { timeout: 120000 }).then(() => true, () => false)
+        if (!up) { fails.push(`seasonal bouquets on ${backend}: the bouquet never came up`); await k.ctx.close(); continue }
+        // the first frame can be drawn before the view has framed the bouquet
+        await read(k.page, 1)
+        await k.page.waitForTimeout(400)
+        const got = await k.page.evaluate(() => window.__bouquet.stage.backend)
+        const facts = await k.page.evaluate(() => ({ blobs: window.__bouquet.blobs(), bones: window.__bouquet.bones(), stems: window.__bouquet.stems(), lines: window.__bouquet.lines(), vase: window.__bouquet.vase(), table: window.__bouquet.table(), address: location.search }))
+        // the table and the detail asked for in the address are the ones on show, and stay in it
+        if (facts.table !== 'a white garden table' || !facts.address.includes('table=garden') || !facts.address.includes('detail=light')) fails.push(`seasonal bouquets on ${backend}: asked for the garden table at light detail, got ${facts.table} at ${facts.address}`)
+        const first = await read(k.page, 1), again = await read(k.page, 1), later = await read(k.page, 2.5)
+        pictures[backend] = first
+        const same = differ(first, again), swayed = differ(first, later, 24)
+        if (got !== backend || same !== 0 || !(first.solid > 0.12) || !(swayed > 0.002) || !(facts.stems >= 20 && facts.bones < 256 && facts.blobs > 50000 && facts.lines.length >= 8)) fails.push(`seasonal bouquets on ${backend}: ${JSON.stringify({ got, same, solid: first.solid, swayed, ...facts })}`)
+        else ok(`seasonal bouquets on ${backend}: ${facts.stems} stems (${facts.lines.length} kinds) in ${facts.vase}, ${facts.blobs.toLocaleString('en-US')} blobs on ${facts.bones} bones; drawn twice it is the same, and ${(swayed * 100).toFixed(1)}% of the view moves in a second and a half`)
+        // a petal let go is on the table a few seconds later, and the picture shows it (another may have fallen by itself by then)
+        const before = await k.page.evaluate(() => window.__bouquet.fallen())
+        const did = await k.page.evaluate(() => window.__bouquet.shed())
+        const landed = await read(k.page, 9), still = await read(k.page, 9)
+        const after = await k.page.evaluate(() => window.__bouquet.fallen())
+        const without = await k.page.evaluate(() => window.__bouquet.fallen())
+        if (!did || before !== 0 || after < 1 || without !== after || differ(landed, still) !== 0) fails.push(`seasonal bouquets on ${backend}: shaking a petal loose gave ${JSON.stringify({ did, before, after })}`)
+        else ok(`seasonal bouquets on ${backend}: a petal shaken loose is counted as fallen and the frame holds still when drawn again`)
+        if (backend === 'webgpu') {
+          await k.page.screenshot({ path: join(shots, 'blobscape-seasonal-bouquets.png') })
+          // another season is another bouquet, and the address names it
+          const name = () => k.page.getByTestId('bouquet-name').textContent()
+          await tabClick(k.page.getByTestId('bouquet-seasons').getByRole('button', { name: 'Winter', exact: true }))
+          const winter = await k.page.waitForFunction(() => document.querySelector('[data-testid=bouquet-name]')?.textContent?.startsWith('Winter'), null, { timeout: 60000 }).then(() => true, () => false)
+          await k.page.waitForTimeout(400)
+          const snow = await read(k.page, 1)
+          // a season picks its own vase from the seed (winter's is often the snowman), so ask for one this bouquet doesn't stand in
+          const had = await k.page.evaluate(() => window.__bouquet?.vase() ?? '')
+          const want = /snowman/.test(had) ? { label: 'Rain boot', id: 'boot', said: 'rain boot' } : { label: 'Snowman', id: 'snowman', said: 'snowman' }
+          await tabClick(k.page.getByTestId('bouquet-vases').getByRole('button', { name: want.label, exact: true }))
+          const inVase = await k.page.waitForFunction((said) => (window.__bouquet?.vase() ?? '').includes(said), want.said, { timeout: 60000 }).then(() => true, () => false)
+          await k.page.waitForTimeout(400)
+          const vased = await read(k.page, 1)
+          const url = new URL(k.page.url())
+          if (!winter || !inVase || url.searchParams.get('season') !== 'winter' || url.searchParams.get('vase') !== want.id || !(differ(first, snow, 24) > 0.02) || !(differ(snow, vased, 24) > 0.01)) fails.push(`seasonal bouquets: picking winter and the ${want.said} (from ${had}) gave "${await name()}" at ${url.search}`)
+          else ok(`seasonal bouquets: winter and the ${want.said} give another bouquet ("${await name()}"), and the address says so`)
+          await k.page.screenshot({ path: join(shots, 'blobscape-seasonal-bouquets-winter.png') })
+          const seed = url.searchParams.get('seed')
+          await k.page.getByTestId('bouquet-another').click()
+          const moved = await k.page.waitForFunction((seed) => new URL(location.href).searchParams.get('seed') !== seed, seed, { timeout: 10000 }).then(() => true, () => false)
+          if (!moved) fails.push('seasonal bouquets: Another bouquet did not change the address')
+          else ok('seasonal bouquets: Another bouquet picks a new one')
+          await axe(k.page, 'blobscape seasonal bouquets')
+        }
+        await k.ctx.close()
+      }
+      if (pictures.webgpu && pictures.webgl) {
+        const a = pictures.webgpu, b = pictures.webgl
+        const off = Math.max(...a.mean.map((v, i) => Math.abs(v - b.mean[i])))
+        if (!(Math.abs(a.solid - b.solid) < 0.02 && off < 12)) fails.push(`seasonal bouquets: WebGPU and WebGL differ (cover ${a.solid.toFixed(3)} and ${b.solid.toFixed(3)}, mean color ${off.toFixed(1)} apart)`)
+        else ok(`seasonal bouquets: WebGPU and WebGL draw the same bouquet (cover within ${(Math.abs(a.solid - b.solid) * 100).toFixed(2)}%, mean color within ${off.toFixed(1)})`)
+      }
+    },
+  },
+  {
     name: 'layout',
     core: true,
     about: 'every experiment: same two columns, its own tabs, a preview that stays in sight on a phone',
     entries: ['src/shared/Workbench.tsx', 'src/shared/ui.tsx'],
-    files: ['src/shared/theme.css', 'src/blobscape/PixelDiorama.tsx', 'src/blobscape/Creature.tsx', 'src/blobscape/ForestWalk.tsx', 'src/blobscape/WadingPond.tsx', 'src/blobscape/DungeonRun.tsx', 'src/blobscape/ScanStudio.tsx', 'src/blobscape/Clockwork.tsx', 'src/blobscape/ShapeShifter.tsx', 'src/blobscape/SandSnowGoo.tsx', 'src/blobscape/BrushInk.tsx', 'src/blobscape/FourWays.tsx', 'src/fit-a-picture/App.tsx', 'src/splat-to-sprite/App.tsx'],
+    files: ['src/shared/theme.css', 'src/blobscape/Bouquets.tsx', 'src/blobscape/PixelDiorama.tsx', 'src/blobscape/Creature.tsx', 'src/blobscape/ForestWalk.tsx', 'src/blobscape/WadingPond.tsx', 'src/blobscape/DungeonRun.tsx', 'src/blobscape/ScanStudio.tsx', 'src/blobscape/Clockwork.tsx', 'src/blobscape/ShapeShifter.tsx', 'src/blobscape/SandSnowGoo.tsx', 'src/blobscape/BrushInk.tsx', 'src/blobscape/FourWays.tsx', 'src/fit-a-picture/App.tsx', 'src/splat-to-sprite/App.tsx'],
     async run({ join, fails, ok, open }) {
       const PAGES = [
-        ['pixel-diorama', 'Scene,Pixels,Finish'], ['creature', 'Creature Type,Movement & Details,Export & Import'], ['forest-walk', 'Forest Type,Character Style,View'], ['wading-pond', 'Water & Light,Character Style,View'],
-        ['dungeon-run', 'Game Settings,Character Style,View'], ['scan-studio', 'Import,Level & Crop,Clean,Lighting,Colliders'], ['clockwork', 'Time,View'], ['shape-shifter', 'Shift,Creatures'], ['sand-snow-goo', 'Material,Test,View'], ['brush-and-ink', 'Look,Subject'], ['four-ways', 'Compare,Pixels'],
+        ['diorama', 'Scene,Style,Finish,Export'], ['creature', 'Creature Type,Movement & Details,Export & Import'], ['forest-walk', 'Forest Type,Character Style,View'], ['wading-pond', 'Water & Light,Character Style,View'],
+        ['dungeon-run', 'Game Settings,Character Style,View'], ['scan-studio', 'Import,Level & Crop,Clean,Lighting,Colliders'], ['clockwork', 'Time,View'], ['shape-shifter', 'Shift,Creatures'], ['sand-snow-goo', 'Material,Test,View'], ['brush-and-ink', 'Look,Subject'], ['four-ways', 'Compare,Pixels'], ['seasonal-bouquets', 'Bouquet,Vase,View'],
         ['fit-a-picture', 'Picture,Training'], ['splat-to-sprite', 'Prop Type,Pixels,Finish,View'],
       ]
       const sizes = new Set()
@@ -1481,7 +1816,7 @@ export default [
         w.page.removeAllListeners('pageerror')
         await w.page.getByRole('tab').first().waitFor({ timeout: 30000 }).catch(() => {})
         const at = await w.page.evaluate(() => {
-          const view = document.querySelector('[data-testid=full-screen]')?.parentElement.getBoundingClientRect()
+          const view = document.querySelector('[data-testid=full-screen]')?.parentElement.parentElement.getBoundingClientRect()
           const panel = document.querySelector('section[aria-label=Options]')?.getBoundingClientRect()
           return {
             tabs: [...document.querySelectorAll('section[aria-label=Options] [role=tab]')].map((t) => t.textContent).join(),
@@ -1495,7 +1830,7 @@ export default [
         await w.page.evaluate(() => window.scrollTo(0, 420))
         await w.page.waitForTimeout(150)
         const phone = await w.page.evaluate(() => {
-          const r = document.querySelector('[data-testid=full-screen]')?.parentElement.getBoundingClientRect()
+          const r = document.querySelector('[data-testid=full-screen]')?.parentElement.parentElement.getBoundingClientRect()
           return { stuck: !!r && r.top >= 0 && r.bottom <= innerHeight && r.height > 200, wide: document.documentElement.scrollWidth - innerWidth }
         })
         sizes.add(`${at.view}+${at.panel}`)
@@ -1504,6 +1839,217 @@ export default [
       }
       if (sizes.size !== 1) fails.push(`layout: the columns differ between experiments (${[...sizes].join(', ')})`)
       else if (!bad) ok(`layout: all ${PAGES.length} experiments have their tabs beside a preview of the same size (${[...sizes][0]}), which stays in sight on a phone`)
+    },
+  },
+  {
+    name: 'glass-jellyfish',
+    about: 'Glass Jellyfish: the jellyfish draws, and a pulse lights the top of the bell as a beat starts and the tentacles a moment later',
+    entries: ['src/blobscape/GlassJellyfish.tsx', 'src/blobscape/jelly/jellyfish.ts'],
+    async run({ fails, ok, open }) {
+      const g = await open('/experiments/glass-jellyfish/?offscreen=1&detail=60k&lights=rainbow', { viewport: { width: 1280, height: 900 } })
+      await g.page.waitForFunction(() => window.__jelly, null, { timeout: 120000 }).catch(() => {})
+      const got = await g.page.evaluate(async () => {
+        if (!window.__jelly) return null
+        const { stage, jelly } = window.__jelly
+        const canvas = document.querySelector('[data-testid=jelly-view]')
+        // how much of the view is lit, and how many lights shine (each light blob's opacity follows its pulse)
+        const at = async (t) => {
+          await stage.frame(t)
+          const c = document.createElement('canvas')
+          c.width = 160; c.height = 120
+          const x = c.getContext('2d', { willReadFrequently: true })
+          x.drawImage(canvas, 0, 0, 160, 120)
+          const d = x.getImageData(0, 0, 160, 120).data
+          let lit = 0
+          for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 180) lit++
+          const o = jelly.lights.blobs.opacity, on = jelly.path.on
+          let top = 0, tails = 0
+          for (let i = 0; i < jelly.lights.blobs.count; i++) if (o[i] > 0.6) { if (on[i] < 0) top++; else tails++ }
+          return { lit: lit / (160 * 120), top, tails }
+        }
+        return { early: await at(0.3), later: await at(2.3) }
+      })
+      if (!got) fails.push('glass jellyfish: the page never started (no window.__jelly)')
+      else if (!(got.early.lit > 0.02 && got.early.top > 50 && got.later.tails > 50 && got.later.tails > got.early.tails)) fails.push(`glass jellyfish: ${JSON.stringify(got)}`)
+      else ok(`glass jellyfish: drawn (${Math.round(got.early.lit * 100)}% of the view lit); a beat lights ${got.early.top} lights in the bell, then ${got.later.tails} down the tentacles`)
+      await g.ctx.close()
+    },
+  },
+  {
+    name: 'snow-globe',
+    about: 'Snow Globe: the snow stays inside the glass, a shake lifts it off the ground and it settles again',
+    entries: ['src/blobscape/SnowGlobe.tsx'],
+    async run({ fails, ok, open }) {
+      const g = await open('/experiments/snow-globe/?offscreen=1&scene=snowman&detail=light', { viewport: { width: 1280, height: 900 } })
+      await g.page.waitForFunction(() => window.__globe, null, { timeout: 120000 }).catch(() => {})
+      const got = await g.page.evaluate(async () => {
+        if (!window.__globe) return null
+        const { stage, snow, globe, shake } = window.__globe
+        const inside = () => {
+          let worst = 0
+          for (let i = 0; i < snow.count; i++) {
+            const d = Math.hypot(snow.pos[i * 3] - globe.center[0], snow.pos[i * 3 + 1] - globe.center[1], snow.pos[i * 3 + 2] - globe.center[2])
+            worst = Math.max(worst, d / globe.radius)
+          }
+          return worst
+        }
+        let t = stage.time
+        // the snow is stepped on its own and the view drawn once a run: drawing every step took most of a quarter hour in software
+        const run = async (seconds) => { for (let k = 0; k < seconds * 10; k++) snow.step(0.1); t += seconds; await stage.frame(t) }
+        await run(30)
+        const rested = snow.settled / snow.count
+        shake(1)
+        await run(1.5)
+        const shaken = snow.settled / snow.count, worst = inside()
+        await run(40)
+        return { rested, shaken, settled: snow.settled / snow.count, worst }
+      })
+      if (!got) fails.push('snow globe: the page never started (no window.__globe)')
+      else if (!(got.worst <= 1 && got.shaken < got.rested * 0.5 && got.settled > 0.9)) fails.push(`snow globe: ${JSON.stringify(got)}`)
+      else ok(`snow globe: a shake lifts the snow (${Math.round(got.rested * 100)}% lying before, ${Math.round(got.shaken * 100)}% after) and it settles again (${Math.round(got.settled * 100)}%), never past the glass`)
+      await g.ctx.close()
+    },
+  },
+  {
+    name: 'style-morph',
+    about: 'Style Morph: the next style is drawn under the kept picture, which a wipe then takes away',
+    entries: ['src/blobscape/StyleMorph.tsx'],
+    async run({ fails, ok, open }) {
+      const p = await open('/experiments/style-morph/?offscreen=1&scene=windmill&detail=light&wipe=clock&slow=1&styles=blobs,cel,ascii', { viewport: { width: 1280, height: 900 } })
+      await p.page.waitForFunction(() => window.__morph, null, { timeout: 120000 }).catch(() => {})
+      const got = await p.page.evaluate(async () => {
+        const M = window.__morph
+        if (!M) return null
+        await M.stage.frame(1)
+        const from = M.look
+        M.next()
+        const wait = async (until, ms) => { for (let k = 0; k < ms / 100 && !until(); k++) await new Promise((r) => setTimeout(r, 100)) }
+        await wait(() => window.__morph && window.__morph.look !== from, 60000)
+        await wait(() => !document.querySelector('[data-testid=morph-wipe]')?.hidden, 20000)
+        const wiping = !document.querySelector('[data-testid=morph-wipe]')?.hidden
+        const s = window.__morph.stage
+        for (let t = 1.1; t < 3; t += 0.25) { await s.frame(t); await new Promise((r) => setTimeout(r, 120)) }
+        await wait(() => !window.__morph.passing(), 5000)
+        return { from, to: window.__morph.look, wiping, done: !window.__morph.passing(), name: document.querySelector('[data-testid=morph-name]')?.textContent }
+      })
+      if (!got) fails.push('style morph: the page never started (no window.__morph)')
+      else if (got.from !== 'blobs' || got.to !== 'cel' || !got.wiping || !got.done || got.name !== 'Cel shading') fails.push(`style morph: ${JSON.stringify(got)}`)
+      else ok(`style morph: blobs gave way to ${got.name.toLowerCase()} under a clock wipe`)
+      await p.ctx.close()
+    },
+  },
+  {
+    name: 'time-lapse',
+    about: 'Time-lapse: the year runs through the seasons, the light follows the hour, and the lamps come on in the dark',
+    entries: ['src/blobscape/TimeLapse.tsx'],
+    async run({ fails, ok, open }) {
+      const p = await open('/experiments/time-lapse/?offscreen=1&scene=windmill&detail=light', { viewport: { width: 1280, height: 900 } })
+      await p.page.waitForFunction(() => window.__timelapse, null, { timeout: 120000 }).catch(() => {})
+      const at = (u) => p.page.evaluate(async (u) => {
+        const T = window.__timelapse
+        if (!T) return null
+        await T.stage.frame(u * T.seconds)
+        await new Promise((r) => setTimeout(r, 1200))
+        const T2 = window.__timelapse
+        await T2.stage.frame(u * T2.seconds)
+        const m = T2.moment()
+        return { season: m.season, hour: Math.round(m.hour * 10) / 10, snow: m.snow, night: T2.night(), when: document.querySelector('[data-testid=timelapse-when]')?.textContent }
+      }, u)
+      const noon = await at(0.25 + 8 / 96), night = await at(0.25 + 21 / 96), winter = await at(0.75 + 23 / 96)
+      if (!noon || !night || !winter) fails.push('time-lapse: the page never started (no window.__timelapse)')
+      else if (noon.season !== 1 || noon.night || !night.night || winter.season !== 3 || winter.snow < 0.9 || !/^Summer, /.test(noon.when ?? '')) fails.push(`time-lapse: ${JSON.stringify({ noon, night, winter })}`)
+      else ok(`time-lapse: ${noon.when} by day, ${night.when} with the lamps on, ${winter.when} under snow`)
+      await p.ctx.close()
+    },
+  },
+  {
+    name: 'destructible-diorama',
+    about: 'Destructible Diorama: a prop breaks into its blobs, they land, and it builds itself back',
+    entries: ['src/blobscape/DestructibleDiorama.tsx'],
+    async run({ fails, ok, open }) {
+      const g = await open('/experiments/destructible-diorama/?offscreen=1&scene=windmill&detail=light', { viewport: { width: 1280, height: 900 } })
+      await g.page.waitForFunction(() => window.__crumble, null, { timeout: 120000 }).catch(() => {})
+      const got = await g.page.evaluate(async () => {
+        if (!window.__crumble) return null
+        const { stage, things, crumble, broken } = window.__crumble
+        let t = stage.time
+        const run = async (seconds) => { for (let k = 0; k < seconds * 10; k++) { t += 0.1; await stage.frame(t) } }
+        await run(0.5)
+        const struck = crumble('windmill')
+        await run(1)
+        const during = broken()
+        await run(6)
+        return { things, struck, during, after: broken() }
+      })
+      if (!got) fails.push('destructible diorama: the page never started (no window.__crumble)')
+      else if (!(got.things.includes('windmill') && got.struck && got.during.includes('windmill') && got.after.length === 0)) fails.push(`destructible diorama: ${JSON.stringify(got)}`)
+      else ok(`destructible diorama: the windmill broke and built itself back (${got.things.length} things to break)`)
+      await g.page.screenshot({ path: 'verify-shots/destructible-diorama.png' }).catch(() => {})
+      await g.ctx.close()
+    },
+  },
+  {
+    name: 'veggie-slayer',
+    about: 'Veggie Slayer: veggies thrown up as blocks, a tap bursts one into cubes and scores, the ones left fall and cost hearts until the end shows the tally',
+    entries: ['src/blobscape/VeggieSlayer.tsx'],
+    async run({ fails, ok, open }) {
+      const g = await open('/experiments/veggie-slayer/?offscreen=1&sound=0', { viewport: { width: 1280, height: 900 } })
+      await g.page.waitForFunction(() => window.__veggies, null, { timeout: 120000 }).catch(() => {})
+      const got = await g.page.evaluate(async () => {
+        if (!window.__veggies) return null
+        const v = window.__veggies, s = v.stage
+        let t = s.time + 0.5
+        await s.frame(t)
+        const cubes = s.blockCount?.blocks ?? 0
+        v.start(3)
+        // the stage's clock drives the game, so stepping it plays the same game every run
+        const run = async (seconds) => { for (let k = 0; k < seconds * 10 && v.game().state === 'playing'; k++) { t += 0.1; await s.frame(t) } }
+        await run(4)
+        const flying = v.game().flying.length
+        const hit = []
+        for (const f of [...v.game().flying]) hit.push(...v.slash(f.x, f.y).map((e) => e.type))
+        t += 0.2
+        await s.frame(t)
+        const thrown = v.show.busy.cubes, score = v.game().score
+        await run(120)
+        return { cubes, flying, hit, thrown, score, state: v.game().state, hearts: v.game().hearts }
+      })
+      await g.page.waitForTimeout(200)
+      const tally = await g.page.getByTestId('veggie-tally').count()
+      if (!got) fails.push('veggie slayer: the page never started (no window.__veggies)')
+      else if (!(got.cubes > 5000 && got.flying > 0 && got.hit.includes('burst') && got.thrown > 0 && got.score > 0 && got.state === 'over' && got.hearts === 0 && tally > 0)) fails.push(`veggie slayer: ${JSON.stringify({ ...got, tally })}`)
+      else ok(`veggie slayer: ${got.cubes.toLocaleString()} cubes, a tap burst ${got.hit.filter((h) => h === 'burst').length} into ${got.thrown} flying cubes for ${got.score} points, and the end shows the tally`)
+      await g.page.screenshot({ path: 'verify-shots/veggie-slayer.png' }).catch(() => {})
+      await g.ctx.close()
+    },
+  },
+  {
+    name: 'lava-lamp',
+    about: 'Lava Lamp: the wax buds, rises and is cut into discs every frame; picking colors and a base one after another keeps the page answering',
+    entries: ['src/blobscape/LavaLamp.tsx'],
+    async run({ fails, ok, open }) {
+      const g = await open('/experiments/lava-lamp/?offscreen=1', { viewport: { width: 1280, height: 900 } })
+      await g.page.waitForFunction(() => window.__lava, null, { timeout: 120000 }).catch(() => {})
+      const step = (t) => g.page.evaluate(async (t) => { await window.__lava.frame(t); const f = window.__lava.wax(); return f && { count: f.count, blobs: f.blobs, ...f.events } }, t)
+      const early = await g.page.evaluate(() => !!window.__lava) ? await step(2) : null
+      const later = early ? await step(30) : null
+      // a color picked again and again repaints in place (each pick once rebuilt the stage and froze the page)
+      const chips = g.page.getByTestId('lava-colors').getByRole('button')
+      const picked = []
+      for (let k = 1; k <= 4 && later; k++) {
+        const t0 = Date.now()
+        await chips.nth(k).click({ timeout: 20000 })
+        await step(30 + k)
+        picked.push(Date.now() - t0)
+      }
+      await g.page.getByTestId('lava-bases').getByRole('button', { name: 'Coffee cup' }).click({ timeout: 20000 }).catch(() => {})
+      await g.page.waitForTimeout(3000)
+      const after = later ? await step(40) : null
+      if (!early || !later || !after) fails.push(`lava lamp: the page never drew (${JSON.stringify({ early, later, after })})`)
+      else if (!(later.count > 500 && later.buds > early.buds && after.count > 500 && picked.length === 4 && picked.every((ms) => ms < 15000))) fails.push(`lava lamp: ${JSON.stringify({ early, later, after, picked })}`)
+      else ok(`lava lamp: ${later.count.toLocaleString()} discs of wax, ${later.buds} buds risen and ${later.merges} run together by 30 s, four colors and a base picked in ${Math.max(...picked)} ms at most each`)
+      await g.page.screenshot({ path: 'verify-shots/lava-lamp.png' }).catch(() => {})
+      await g.ctx.close()
     },
   },
 ]

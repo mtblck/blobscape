@@ -1,6 +1,6 @@
 /**
- * The recorded loops of the Pixel Diorama scenes (public/loops/), shown as a
- * gallery under Pixel Diorama and on the engine page. Kept apart from
+ * The recorded loops of the Diorama scenes (public/loops/), shown as a
+ * gallery under Diorama and on the engine page. Kept apart from
  * scenes.ts so a page that only shows the loops doesn't load every scene;
  * loops.test.ts holds the two lists in step.
  *
@@ -21,6 +21,9 @@ export const LOOPS: readonly { id: string; label: string }[] = [
   { id: 'owl', label: 'Owl and cauldron' },
   { id: 'isles', label: 'Sky islands' },
   { id: 'harvest', label: 'Pumpkin watch' },
+  { id: 'cornucopia', label: 'Harvest cornucopia' },
+  { id: 'living-room', label: 'Cabin living room' },
+  { id: 'maker', label: 'The maker\'s world' },
   { id: 'lab', label: 'Sprout lab' },
   { id: 'croc', label: 'Garden crocodile' },
   { id: 'grove', label: 'Lantern grove' },
@@ -34,7 +37,19 @@ export const LOOPS: readonly { id: string; label: string }[] = [
   { id: 'canyon', label: 'Desert canyon' },
   { id: 'cabin', label: 'Snowed-in cabin' },
   { id: 'koi', label: 'Koi pond in the rain' },
+  { id: 'whales', label: 'Space whales' },
+  { id: 'turkey', label: 'Turkey Run' },
+  { id: 'henge', label: 'White witch at the henge' },
+  { id: 'christmas-tree', label: 'Christmas tree' },
+  { id: 'ornament', label: 'Christmas ornament' },
+  { id: 'presents', label: 'Presents under the tree' },
+  { id: 'sleigh', label: 'Sleigh and reindeer' },
+  { id: 'snowflake', label: 'Snowflake' },
+  { id: 'fireplace', label: 'Fireplace with stockings' },
+  { id: 'snowman', label: 'Snowman' },
+  { id: 'santa', label: 'Santa' },
   { id: 'meadow', label: 'Fox and wisp' },
+  { id: 'fishing', label: 'Fishing for the moon' },
 ]
 
 /** Every loop's size in art pixels (the recorder's page is always the same size). */

@@ -37,9 +37,21 @@ import { ShapeShifter } from './ShapeShifter.tsx'
 import { WadingPond } from './WadingPond.tsx'
 import { SandSnowGoo } from './SandSnowGoo.tsx'
 import { BrushInk } from './BrushInk.tsx'
+import { TextMode } from './TextMode.tsx'
 import { FourWays } from './FourWays.tsx'
 import { DayNight } from './DayNight.tsx'
+import { Bouquets } from './Bouquets.tsx'
+import { Islands } from './Islands.tsx'
+import { UglySweater } from './UglySweater.tsx'
+import { GlassJellyfish } from './GlassJellyfish.tsx'
+import { LavaLamp } from './LavaLamp.tsx'
+import { SnowGlobe } from './SnowGlobe.tsx'
+import { VeggieSlayer } from './VeggieSlayer.tsx'
+import { StyleMorph } from './StyleMorph.tsx'
+import { DestructibleDiorama } from './DestructibleDiorama.tsx'
+import { TimeLapse } from './TimeLapse.tsx'
 import { PixelDiorama } from './PixelDiorama.tsx'
+import { SceneCreator } from './SceneCreator.tsx'
 import { ScanStudio } from './ScanStudio.tsx'
 import { DungeonRun } from './DungeonRun.tsx'
 import { Experiments } from './Experiments.tsx'
@@ -50,16 +62,17 @@ import { Contact } from './Contact.tsx'
 import { Engine } from './Engine.tsx'
 import { Spec } from './Spec.tsx'
 import { EngineApi } from './api/EngineApi.tsx'
+import { PostPage, WhatsNew } from './WhatsNew.tsx'
 
 const PAGES: Record<string, () => React.JSX.Element> = { 'first-creature': FirstCreature, 'scene-data': SceneData, 'pixel-art': PixelArt, 'one-blob': OneBlob, footprint: Footprint, order: Order, many: Many, angle: Angle, paint: Paint, formats: Formats, break: Break, 'one-bone': OneBone, weights: Weights, twist: Twist, walk: Walk, feet: FeetOnTheGround, model: Model, morphs: Morphs, fur: Fur, shoot: Shoot, fuzzy: Fuzzy, floaters: Floaters, lighting: Lighting, shimmer: Shimmer }
 
 /** The whole site. `route` is only for prerendering (scripts/prerender.ts), where there is no address bar to read. */
 /** Pages for reading, where the tip button shows whole; on the rest, which have controls, it is a circle. */
-const READING = new Set<Route['page']>(['home', 'lessons', 'experiments', 'engine', 'spec', 'api', 'contact', 'notfound'])
+const READING = new Set<Route['page']>(['home', 'lessons', 'experiments', 'engine', 'spec', 'api', 'contact', 'news', 'post', 'notfound'])
 
 export function App({ route: at }: { route?: Route } = {}) {
   const route = useRoute(at)
-  const key = route.page === 'lesson' ? route.id : route.page
+  const key = route.page === 'lesson' ? route.id : route.page === 'post' ? `post:${route.id}` : route.page
   const Lesson = route.page === 'lesson' ? PAGES[route.id] : null
   usePageMeta(route)
   useLinkNavigation()
@@ -67,10 +80,10 @@ export function App({ route: at }: { route?: Route } = {}) {
   useEffect(() => clearToasts(), [key])
   return (
     <div className="flex min-h-dvh flex-col">
-      <SiteHeader here={route.page === 'notfound' ? undefined : href(route)} wide={route.page === 'sandbox'} />
+      <SiteHeader here={route.page === 'notfound' ? undefined : href(route)} wide={route.page === 'sandbox' || route.page === 'creator'} />
       {/* Keyed by page, so each one mounts fresh: its own view, its own state */}
-      <main id="main" key={key} className={route.page === 'sandbox' ? 'w-full flex-1' : 'mx-auto w-full max-w-7xl flex-1 px-4 pb-16'}>
-        {route.page === 'sandbox' ? <Sandbox /> : route.page === 'creature' ? <Creature /> : route.page === 'forest' ? <ForestWalk /> : route.page === 'pond' ? <WadingPond /> : route.page === 'clockwork' ? <Clockwork /> : route.page === 'shift' ? <ShapeShifter /> : route.page === 'flow' ? <SandSnowGoo /> : route.page === 'brush' ? <BrushInk /> : route.page === 'fourways' ? <FourWays /> : route.page === 'daynight' ? <DayNight /> : route.page === 'diorama' ? <PixelDiorama /> : route.page === 'scan' ? <ScanStudio /> : route.page === 'dungeon' ? <DungeonRun /> : Lesson ? <Lesson /> : route.page === 'lessons' ? <LessonList /> : route.page === 'experiments' ? <Experiments /> : route.page === 'engine' ? <Engine /> : route.page === 'spec' ? <Spec /> : route.page === 'api' ? <EngineApi /> : route.page === 'contact' ? <Contact /> : route.page === 'notfound' ? <NotFound /> : <Landing />}
+      <main id="main" key={key} className={route.page === 'sandbox' || route.page === 'creator' ? 'w-full flex-1' : 'mx-auto w-full max-w-7xl flex-1 px-4 pb-16'}>
+        {route.page === 'sandbox' ? <Sandbox /> : route.page === 'creator' ? <SceneCreator /> : route.page === 'creature' ? <Creature /> : route.page === 'forest' ? <ForestWalk /> : route.page === 'pond' ? <WadingPond /> : route.page === 'clockwork' ? <Clockwork /> : route.page === 'shift' ? <ShapeShifter /> : route.page === 'flow' ? <SandSnowGoo /> : route.page === 'brush' ? <BrushInk /> : route.page === 'text' ? <TextMode /> : route.page === 'fourways' ? <FourWays /> : route.page === 'daynight' ? <DayNight /> : route.page === 'bouquet' ? <Bouquets /> : route.page === 'islands' ? <Islands /> : route.page === 'jelly' ? <GlassJellyfish /> : route.page === 'lava' ? <LavaLamp /> : route.page === 'globe' ? <SnowGlobe /> : route.page === 'veggies' ? <VeggieSlayer /> : route.page === 'timelapse' ? <TimeLapse /> : route.page === 'crumble' ? <DestructibleDiorama /> : route.page === 'morph' ? <StyleMorph /> : route.page === 'sweater' ? <UglySweater /> : route.page === 'diorama' ? <PixelDiorama /> : route.page === 'scan' ? <ScanStudio /> : route.page === 'dungeon' ? <DungeonRun /> : Lesson ? <Lesson /> : route.page === 'lessons' ? <LessonList /> : route.page === 'experiments' ? <Experiments /> : route.page === 'engine' ? <Engine /> : route.page === 'spec' ? <Spec /> : route.page === 'api' ? <EngineApi /> : route.page === 'contact' ? <Contact /> : route.page === 'news' ? <WhatsNew /> : route.page === 'post' ? <PostPage id={route.id} /> : route.page === 'notfound' ? <NotFound /> : <Landing />}
       </main>
       <Footer />
       <Toaster />

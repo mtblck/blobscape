@@ -1,7 +1,8 @@
+import { drawsTo, markDrawn } from '../splat-core/drawn.ts'
 import * as THREE from 'three/webgpu'
-import { STAGE_FOV, placeCamera, type Orbit } from '../splat-core/orbit.ts'
+import { STAGE_FOV, placeCamera, snapAnchor, type Orbit, type SnapAnchor } from '../splat-core/orbit.ts'
 import { readbackToSrgb } from '../splat-core/color.ts'
-import { SplatWorld, type Light } from './engine.ts'
+import { MAX_LIGHTS, SplatWorld, type Light } from './engine.ts'
 import { SHADOW_DENSITY } from './shadow.ts'
 import type { ShapeEdit } from './edit.ts'
 import { sampleClip, sampleWeights, type Clip } from './glb.ts'
@@ -15,12 +16,35 @@ import type { SheetMove } from './spriteSheet.ts'
 import { PixelPass } from './pixelPass.ts'
 import { boneLabel, boneShare, pickActors } from './pick.ts'
 import { lookColors, snapColors, type Frame, type PixelLook } from '../splat-core/pixel.ts'
+import { glitchArt, glitchAt, type GlitchLook, type GlitchState } from '../splat-core/glitch.ts'
 import { INK, type MarkLook, type OutlinePen } from '../splat-core/marks.ts'
 import { InkLines } from './inkLines.ts'
+import { CelPass } from './celPass.ts'
+import { CEL_FROM, lampTint, type CelLook } from '../splat-core/cel.ts'
+import { NeonPass } from './neonPass.ts'
+import { NEON_EMIT, type NeonLook } from '../splat-core/neon.ts'
+import { GlassPass } from './glassPass.ts'
+import type { GlassLook } from '../splat-core/glass.ts'
+import { WashPass } from './washPass.ts'
+import { HalftonePass } from './halftonePass.ts'
+import { FilterPass } from './filterPass.ts'
+import { THERMAL_EMIT, type FilterLook } from '../splat-core/filters.ts'
+import type { HalftoneLook } from '../splat-core/halftone.ts'
+import { KnitPass } from './knitPass.ts'
+import { AnaglyphPass } from './anaglyphPass.ts'
+import type { AnaglyphLook } from '../splat-core/anaglyph.ts'
+import { stitchSize, type KnitLook } from '../splat-core/knit.ts'
+import type { WashLook } from '../splat-core/wash.ts'
+import { GlyphPass } from './glyphPass.ts'
+import { glyphScale, glyphText, type GlyphLook } from '../splat-core/glyphs.ts'
 import { SplatLens } from './lens.ts'
+import { SplatPeel } from './peel.ts'
 import { SplatMirror } from './mirror.ts'
 import type { MirrorImage, MirrorPlane } from './reflect.ts'
 import type { OpticsLook } from '../splat-core/optics.ts'
+import { BlockView } from './blockView.ts'
+import type { BlockHole, BlockLook } from './blocks.ts'
+import type { FarRule } from './lod.ts'
 import { srgbToLinear } from '../splat-core/color.ts'
 
 /** How many times a second a stage draws its mirror's picture again, at most (`Stage.setMirror`). */
@@ -38,6 +62,26 @@ export interface Actor {
   morphs?: Morph[]
   /** How much of its own light each blob gives, a byte a blob (255 all of it): a flame, a lit window. It only matters under live lights. */
   glow?: Uint8Array
+  /** Blobs of a face laid over another part (voxel.ts `laid`: a pane on its frame), a byte a blob: drawn as blocks, a cell takes their color before the color of what they lie on. */
+  laid?: Uint8Array
+  /** Stays blobs while the stage draws blocks (`setBlocks`): grass and the like, drawn among the cubes. It makes no cubes. */
+  soft?: boolean
+  /** A surface that moves by itself and is sent up again with `reshape` (a pond's): while the stage draws blocks it is columns that follow it, or stays blobs, as the look's `flow` says. */
+  flows?: boolean
+  /** Weather laid over a scene (its clouds, rain, snow): while the stage draws blocks it is cubes too, or stays blobs among them, as the look's `weather` says. */
+  weather?: boolean
+  /** Lies on the scene's surfaces (snow lying): while the stage draws blocks it is raised half a cube, onto the cubes' tops, which stand up to a cube over the surface the blobs lie on. */
+  lies?: boolean
+  /** The side of its cubes while the stage draws blocks (`setBlocks`), where it was cut on a grid of its own; left out, the look's `cell`. */
+  blockCell?: number
+  /** The side of the grid its blobs stand on (voxel.ts `Built.grid`): blocks finer than that fill each blob's square, so its rows never show as gaps (blocks.ts `BlockSource.grid`). */
+  grid?: number
+  /** While the stage draws blocks, the square (x and z, rest units) whose cubes are not drawn, where a finer cut is laid in (blocks.ts `BlockSource.hole`). */
+  hole?: BlockHole
+  /** Its blobs never change in place, so while the stage draws blocks its cubes are made once and kept (blocks.ts `BlockSource.keepCubes`). */
+  keepCubes?: boolean
+  /** As big as a world: while the stage draws blocks, its squares far away are drawn with cubes two or four times as big (blocks.ts `BlockSource.far`). */
+  far?: boolean
 }
 
 /** What the view shows: the blobs, the bones that move them, or both (bones on top). */
@@ -72,6 +116,26 @@ export interface StageOptions {
   webgl?: boolean
   /** Builds each world so cuts (`setEdits`) have a clean edge, tested per pixel (`setCleanCuts` turns it off and on). */
   cleanCuts?: boolean
+  /** Builds each world to draw blobs in their true shape on screen (`EngineOptions.exactShapes`; `setExactShapes` turns it off and on). */
+  exactShapes?: boolean
+  /** Builds each world so see-through blobs can be put in order where they cross (`setPeel`; `EngineOptions.peel`). */
+  peel?: boolean
+  /**
+   * Asks the GPU to time its own work, so `gpuTimes` can say how long a frame takes on the GPU alone. Where the
+   * browser offers no timer (WebGL without `EXT_disjoint_timer_query_webgl2`, WebGPU without `timestamp-query`) it
+   * does nothing. Off by default: each pass then writes two timestamps.
+   */
+  timer?: boolean
+}
+
+/** How long the GPU spent on one frame, in milliseconds (`Stage.gpuTimes`). */
+export interface GpuTimes {
+  /** Compute passes: posing, projecting, sorting, lighting. WebGL has none, so 0 there. */
+  compute: number
+  /** Render passes: drawing the blobs and every pass after them (pixel art, outlines, the lens). */
+  render: number
+  /** The CPU's share: posing and handing the frame to the GPU (on WebGL, sorting too). The two overlap, so a frame takes about the larger of this and the GPU's. */
+  cpu: number
 }
 
 /**
@@ -168,6 +232,7 @@ export class Stage {
     this.backend = (renderer.backend as unknown as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl'
     this.setFloor(8)
     if (!opts.offscreen) {
+      drawsTo(display, () => this.invalidate())
       const tick = (now: number) => {
         if (this.stopped) return
         const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0
@@ -185,6 +250,7 @@ export class Stage {
           // a picture that is due but held back by the pace is drawn on a later frame
           if (this.reflect() === null && this.mirrorFor && this.mirrorDue) this.pending = Math.max(this.pending, 1)
           this.draw()
+          markDrawn(this.display)
           if (this.actor) this.firstFrame()
           if (this.waiting.length) this.tellShown()
         }
@@ -194,10 +260,24 @@ export class Stage {
     }
   }
 
+  /**
+   * How many device pixels to a CSS pixel the stage draws at, at most (2 where never set; the screen's own where that
+   * is less). Under 2 on a sharp screen every pass has fewer pixels to fill, for a softer picture: a page may ask for
+   * it on a phone while it draws a costly look.
+   */
+  setSharpness(most: number) {
+    const ratio = Math.min(Math.max(0.5, most), window.devicePixelRatio || 1)
+    if (ratio === this.renderer.getPixelRatio()) return
+    this.renderer.setPixelRatio(ratio)
+    // sized again at the next frame
+    this.lastW = 0
+    this.invalidate()
+  }
+
   /** Starts a stage on a canvas: makes the renderer (WebGPU, or WebGL 2 where there is none) and begins drawing. */
   static async start(display: HTMLCanvasElement, opts: StageOptions = {}) {
     const canvas = opts.offscreen ? document.createElement('canvas') : display
-    const renderer = await startRenderer({ canvas, antialias: false, alpha: true, forceWebGL: !!opts.webgl }, (r) => {
+    const renderer = await startRenderer({ canvas, antialias: false, alpha: true, forceWebGL: !!opts.webgl, trackTimestamp: !!opts.timer }, (r) => {
       r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
       r.setClearColor(0x000000, 0)
     })
@@ -236,6 +316,13 @@ export class Stage {
   get blobCount() { return this.actor?.blobs.count ?? 0 }
 
   /**
+   * The actors on show, the creature first and then its extras, each with its skeleton as last posed: for a dev tool
+   * that hands the same scene to another renderer (the Ink Studio comparison).
+   * @internal
+   */
+  get shownActors(): readonly Actor[] { return this.actor ? [this.actor, ...this.extras] : [] }
+
+  /**
    * Shows a creature, replacing the last one, and plays `clip` on it. `extras` are more actors drawn in the same
    * world, sorted blob by blob with the first: things that move on their own and not by its bones, such as the
    * surface of a pond (`reshape` sends one up again after its blobs were changed). Clips, posers, picking, tints and
@@ -246,6 +333,8 @@ export class Stage {
     if (this.baking) { this.queued = { actor, clip, extras }; return }
     this.extras = extras
     this.pixel?.reset()
+    this.glyphs?.forget()
+    this.knit?.forget()
     if (this.world) { this.scene.remove(this.world); this.world.dispose() }
     if (this.rig) { this.scene.remove(this.rig); this.rig.dispose() }
     // the engine reshapes the blobs for the morphs (on the GPU where it can), so the blobs handed in stay as built
@@ -268,16 +357,89 @@ export class Stage {
   }
 
   private build(actor: Actor) {
-    this.world = new SplatWorld([actor, ...this.extras], { mode: this.mode, lights: this.opts.lights, sort: this.sort, cleanCuts: this.opts.cleanCuts, shadowDensity: this.opts.shadowDensity })
-    if (this.opts.lights) this.world.setLights(this.lit.lights, this.lit.ambient)
-    this.world.glowGain = this.glowGain
+    this.world = new SplatWorld([actor, ...this.extras], { mode: this.mode, lights: this.opts.lights, sort: this.sort, cleanCuts: this.opts.cleanCuts, exactShapes: this.opts.exactShapes, peel: this.opts.peel, shadowDensity: this.opts.shadowDensity })
+    this.world.glowGain = this.emits
     this.world.lightEase = this.lightEase
     this.world.setFog(...this.fog)
-    this.world.setMarks(this.marks)
+    this.dress()
     this.world.cleanCuts = this.clean
+    this.world.exactShapes = this.exact
+    this.world.farDetail = this.far
     if (this.edits.length) this.world.setEdits(this.edits)
     this.scene.add(this.world)
     if (this.painter) this.paintOver()
+    this.block()
+  }
+
+  private blocks?: BlockView
+  private blockLook?: BlockLook
+  /**
+   * Draws the scene as blocks (blocks.ts): its blobs snapped onto a grid of `look.cell`, each filled cell a cube in
+   * one flat color, lit face by face, with the shadows blocks cast on each other. Cubes ride the bones their blobs
+   * did, so the scene still moves. The stage's lights (`setLights`) shine on the faces as lamps and its ambient light
+   * dims the look's own. It suits blobs with no light baked into them, and scenes more than small creatures. Leave
+   * the look out to stop. Kept for the next actor too; the cubes are made again for each. Not in pixel mode, and it
+   * comes before every other look.
+   */
+  setBlocks(look?: BlockLook) {
+    const was = this.blockLook
+    this.blockLook = look
+    // a look that differs only in its ambient tint (a night's light following the sky as weather comes and lightning
+    // flashes) keeps the cubes: making them again took a second each time, so a thunderstorm hitched at every flash
+    if (look && was && this.blocks && !this.blockDue && sameBut(look, was, 'ambient')) this.blocks.setLights(this.lit.lights, this.lit.ambient, look.ambient)
+    else this.block()
+    this.invalidate()
+  }
+
+  /** The soft actors (`Actor.soft`), a world of their own while the scene is drawn as blocks. */
+  private soft?: SplatWorld
+
+  /** How many cubes and faces are on show while the scene is drawn as blocks. */
+  get blockCount() { return this.blocks ? { blocks: this.blocks.blocks, faces: this.blocks.faces, levels: this.blocks.levels() } : undefined }
+
+  /** Whether the cubes have to be made again before the next frame is drawn. */
+  private blockDue = false
+
+  /**
+   * The cubes are due: they are made at the next draw (`makeBlocks`), not here. A new actor and the look that goes
+   * with it reach the stage in the same task (a page sets the actor, then its look with the new scene's cell), and
+   * making them twice cost a scene switch a whole build of every cube.
+   */
+  private block() {
+    this.blockDue = true
+    // snow lying is raised onto the cubes' tops, and the pose comes before the draw, so this part is not put off
+    for (const a of this.actor ? [this.actor, ...this.extras] : []) if (a.lies) {
+      a.skeleton.place[1] = this.blockLook ? this.blockLook.cell * 0.5 : 0
+      a.skeleton.update()
+    }
+  }
+
+  /** Makes the cubes for the actors on show (again), or puts them away. */
+  private makeBlocks() {
+    this.blockDue = false
+    if (this.blocks) { this.scene.remove(this.blocks); this.blocks.dispose(); this.blocks = undefined }
+    if (this.soft) { this.scene.remove(this.soft); this.soft.dispose(); this.soft = undefined }
+    const all = this.actor ? [this.actor, ...this.extras] : []
+    for (const a of all) if (a.lies) {
+      a.skeleton.place[1] = this.blockLook ? this.blockLook.cell * 0.5 : 0
+      a.skeleton.update()
+    }
+    if (this.blockLook && this.actor) {
+      // soft actors are a small world of their own, drawn among the cubes, so the scene's own world is not drawn at all
+      const soft = all.filter((a) => a.soft || (a.flows && this.blockLook!.flow !== 'blocks') || (a.weather && this.blockLook!.weather !== 'blocks'))
+      if (soft.length) {
+        this.soft = new SplatWorld(soft, { mode: this.mode, lights: this.opts.lights, sort: this.sort, peel: this.opts.peel })
+        this.soft.setFog(...this.fog)
+        this.soft.setMarks(this.marks)
+        if (this.opts.lights) this.soft.setLights(this.lit.lights, this.lit.ambient)
+        this.scene.add(this.soft)
+      }
+      this.blocks = new BlockView(all.filter((a) => !soft.includes(a)), this.blockLook)
+      this.blocks.setLights(this.lit.lights, this.lit.ambient, this.blockLook.ambient)
+      this.blocks.setFog(...this.fog)
+      this.scene.add(this.blocks)
+    }
+    this.setShow(this.show)
   }
 
   /**
@@ -311,6 +473,18 @@ export class Stage {
 
   /** Which depth sort the world uses: the counting sort, or the exact radix sort (slower; ties always in one order). */
   get sortKind() { return this.sort }
+
+  private far: FarRule | false = false
+  /**
+   * Level of detail by distance (lod.ts `FarRule`), kept for every world from now on: past `from` fewer blobs are drawn
+   * the further off they are, each grown to cover for the rest, so a world as big as an island draws far ground with
+   * fewer, bigger blobs. Leave it out for every blob. The soft actors drawn among blocks keep every blob.
+   */
+  setFarDetail(rule?: FarRule) {
+    this.far = rule ?? false
+    if (this.world) this.world.farDetail = this.far
+    this.invalidate()
+  }
   /**
    * Changes how blobs are sorted by depth: 'bins' is quick, 'radix' settles every tie the same way each frame, which
    * pixel art with hard edges wants.
@@ -410,6 +584,9 @@ export class Stage {
    */
   reshape(actor: Actor) {
     this.world?.reshape(actor)
+    // drawn as blocks it is columns that follow it, or blobs of the soft world
+    if (this.soft?.actors.includes(actor)) this.soft.reshape(actor)
+    this.blocks?.reshape(actor)
     // not `invalidate`: a mirror's picture is what colored these blobs, and need not be drawn again for them
     this.pending = Math.max(this.pending, 2)
   }
@@ -444,7 +621,9 @@ export class Stage {
   }
 
   /** Seconds into the clip, or the time a poser is showing. */
-  get time() { return this.step > 0 ? Math.floor(this.t / this.step + 1e-6) * this.step : this.t }
+  get time() { const step = this.heldStep; return step > 0 ? Math.floor(this.t / step + 1e-6) * step : this.t }
+  /** The held frames in force: the stage's own `step`, or claymation's stop motion. */
+  private get heldStep() { const fps = this.filterLook?.kind === 'clay' ? this.filterLook.fps ?? 12 : 0; return this.step > 0 ? this.step : fps > 0 ? 1 / fps : 0 }
 
   /** Moves the clock to `seconds` and draws that moment: for a page that kept its own time while this stage was paused. */
   seek(seconds: number) {
@@ -487,6 +666,8 @@ export class Stage {
   setFog(color: [number, number, number], near: number, far: number) {
     this.fog = [color, near, far]
     this.world?.setFog(color, near, far)
+    this.soft?.setFog(color, near, far)
+    this.blocks?.setFog(color, near, far)
     this.invalidate()
   }
 
@@ -499,6 +680,14 @@ export class Stage {
   setEdits(edits: readonly ShapeEdit[]) {
     this.edits = edits.filter((e) => e.op === 'cut' || this.opts.lights).map((e) => ({ ...e }))
     this.world?.setEdits(this.edits)
+    this.invalidate()
+  }
+
+  private exact = true
+  /** On a stage made with `exactShapes`: whether blobs are drawn in their true shape (the default) or flattened from their middles. */
+  setExactShapes(on: boolean) {
+    this.exact = on
+    if (this.world) this.world.exactShapes = on
     this.invalidate()
   }
 
@@ -521,6 +710,213 @@ export class Stage {
     this.invalidate()
   }
 
+  private cel?: CelPass
+  private celLook?: CelLook
+  /** Cel shading drawn into the pixel pass's small picture, at that picture's size, with no line of its own. */
+  private readonly celInPixels = (renderer: THREE.WebGPURenderer, scene: THREE.Object3D, camera: THREE.Camera) => {
+    const into = renderer.getRenderTarget()
+    if (!this.cel || !this.celLook || !into) { renderer.render(scene, camera); return }
+    this.cel.setSize(into.width, into.height)
+    const amb = this.lit.ambient
+    this.cel.setLook({ ...this.celLook, line: 0, lamps: this.celLook.lamps ?? lampTint(this.lit.lights), ambient: [0, 1, 2].map((k) => (this.celLook!.ambient?.[k] ?? 1) * (typeof amb === 'number' ? amb : amb[k])) as [number, number, number] }, 1)
+    this.cel.render(renderer, scene, camera)
+  }
+  /**
+   * Cel shading (splat-core/cel.ts), on a stage made with `lights`: every blob flat in its own color, the light cut
+   * into two or three tones with clean edges, shadows cast by what stands in the light's way, and an even outline.
+   * The tones are cut from the look's own light, and the stage's lights (`setLights`) stay as the scene's lamps: where
+   * they reach is one more tone in their color, and the ambient light dims both tones. Its fill takes the place of the
+   * stage's marks while it is on; leave the look out to have them back. Kept for the next actor too. It shades the blobs' own colors, so it suits blobs
+   * that have no light baked into them. In pixel mode it shades the small picture the pixel art is made from, so the
+   * light falls in bands that follow each form a pixel at a time; the outline is the pixel art's own then.
+   */
+  setCel(look?: CelLook) {
+    this.celLook = look
+    if (!look) { this.cel?.dispose(); this.cel = undefined }
+    else this.cel ??= new CelPass()
+    this.dress()
+    this.invalidate()
+  }
+
+  private neon?: NeonPass
+  private neonLook?: NeonLook
+  /**
+   * Neon (splat-core/neon.ts): tubes of glowing light along the outlines, in each thing's own color at full strength
+   * or the look's colors, with pulses of light running along them by the stage's clock; the bodies are kept dark and
+   * catch the light as it passes. On a stage made with `lights`, whatever gives its own light (`Actor.glow`: a lamp, a
+   * lit window, a flame) is filled with it and lights the bodies round it too. Every blob is drawn flat in its own color while it is on, with the stage's lights
+   * put by, so it suits blobs that have no light baked into them. Leave the look out to stop. Kept for the next
+   * actor too. Not in pixel mode; ASCII and cel shading come first if set, and outlines and the lens wait.
+   */
+  setNeon(look?: NeonLook) {
+    this.neonLook = look
+    if (!look) { this.neon?.dispose(); this.neon = undefined }
+    else this.neon ??= new NeonPass()
+    this.dress()
+    this.invalidate()
+  }
+
+  private wash?: WashPass
+  private washLook?: WashLook
+  /**
+   * Watercolor (splat-core/wash.ts): the picture laid on paper as thin see-through washes whose edges run and dry
+   * darker, with the paper's grain showing through, the lightest places left bare, a wash of the look's sky behind
+   * and a faint pencil line underneath. The paper covers the canvas. Every blob is drawn flat in its own color while
+   * it is on, under the stage's own lights. Leave the look out to stop. Kept for the next actor too. Not in pixel
+   * mode; ASCII, cel shading, neon and stained glass come first if set, and outlines and the lens wait.
+   */
+  setWash(look?: WashLook) {
+    this.washLook = look
+    if (!look) { this.wash?.dispose(); this.wash = undefined }
+    else this.wash ??= new WashPass()
+    this.dress()
+    this.invalidate()
+  }
+
+  private halftone?: HalftonePass
+  private halftoneLook?: HalftoneLook
+  /**
+   * Halftone screen print (splat-core/halftone.ts): the picture printed in the look's few see-through inks, each as
+   * dots on its own turned screen fixed on the paper, the dots growing and running together where the picture is
+   * dark in that ink, the plates a little off true and the ink taking unevenly; the subject's sky is printed behind
+   * it, or the paper left bare. The paper covers the canvas. Every blob is drawn flat in its own color while it is
+   * on, under the stage's own lights. Leave the look out to stop. Kept for the next actor too. Not in pixel mode;
+   * ASCII, cel shading, neon, stained glass and watercolor come first if set, and outlines and the lens wait.
+   */
+  setHalftone(look?: HalftoneLook) {
+    this.halftoneLook = look
+    if (!look) { this.halftone?.dispose(); this.halftone = undefined }
+    else this.halftone ??= new HalftonePass()
+    this.dress()
+    this.invalidate()
+  }
+
+  private filter?: FilterPass
+  private filterLook?: FilterLook
+  /**
+   * One of the looks laid over the whole picture (splat-core/filters.ts): a thermal camera, an old CRT or tape, a
+   * blueprint, a mosaic, paper cutouts or claymation. The look covers the canvas. The blueprint and paper cutouts draw
+   * every blob flat in its own color with no lights; the thermal camera draws what gives its own light over white so
+   * it runs hot; claymation moves in held frames (`ClayLook.fps`) unless the stage holds its own. Leave the look out to
+   * stop. Kept for the next actor too. Not in pixel mode; the other looks come first if set, and outlines and the
+   * lens wait.
+   */
+  setFilter(look?: FilterLook) {
+    this.filterLook = look
+    if (!look) { this.filter?.dispose(); this.filter = undefined }
+    else this.filter ??= new FilterPass()
+    this.dress()
+    this.invalidate()
+  }
+
+  /** Whether the filter on draws every blob flat with no lights (the blueprint and paper cutouts). */
+  private get filterFlat() { return this.filterLook?.kind === 'blueprint' || this.filterLook?.kind === 'cutout' }
+
+  private knit?: KnitPass
+  private knitLook?: KnitLook
+  /**
+   * Knitting (splat-core/knit.ts): the picture as a sweater, a grid of stitches fixed on the screen, each a V of
+   * yarn in the look's yarn nearest what it shows, with the sweater's own pattern of bands and snow dots knitted
+   * round the subject. The knitting covers the canvas. Every blob is drawn flat in its own color while it is on, with
+   * the stage's lights put by, so it suits blobs in flat colors with no light baked into them. Leave the look out to
+   * stop. Kept for the next actor too. Not in pixel mode; ASCII, cel shading, neon, stained glass and watercolor
+   * come first if set, and outlines and the lens wait.
+   */
+  setKnit(look?: KnitLook) {
+    this.knitLook = look
+    if (!look) { this.knit?.dispose(); this.knit = undefined }
+    else this.knit ??= new KnitPass()
+    this.dress()
+    this.invalidate()
+  }
+
+  private anaglyph?: AnaglyphPass
+  private anaglyphLook?: AnaglyphLook
+  /**
+   * 3D glasses (splat-core/anaglyph.ts): the frame drawn from a left and a right eye either side of the camera and
+   * laid over each other in red and cyan, so that through red and cyan glasses the scene stands in depth. What the
+   * view looks at sits at the screen (unless the look's `pop` pushes the screen back), the backdrop behind it. The
+   * blobs are drawn as they are (marks, lights), sorted once for each eye. Leave the look out to stop. Kept for the
+   * next actor too. Not in pixel mode; the other looks come first if set, and outlines and the lens wait.
+   */
+  setAnaglyph(look?: AnaglyphLook) {
+    this.anaglyphLook = look
+    if (!look) { this.anaglyph?.dispose(); this.anaglyph = undefined }
+    else this.anaglyph ??= new AnaglyphPass()
+    this.invalidate()
+  }
+
+  private glass?: GlassPass
+  private glassLook?: GlassLook
+  /**
+   * Stained glass (splat-core/glass.ts): every surface cut into panes of flat colored glass that stay on it as the
+   * view turns, lead between the panes and round every part, the light behind, and the empty picture round the
+   * subject glazed too, so the canvas is covered. Every blob is drawn flat in its own color while it is on, with
+   * the stage's lights put by, and lead runs wherever that color changes, so it suits blobs in flat colors with no
+   * light baked into them. Leave the look out to stop. Kept for the next actor too. Not in pixel mode; ASCII, cel
+   * shading and neon come first if set, and outlines and the lens wait.
+   */
+  setGlass(look?: GlassLook) {
+    this.glassLook = look
+    if (!look) { this.glass?.dispose(); this.glass = undefined }
+    else this.glass ??= new GlassPass()
+    this.dress()
+    this.invalidate()
+  }
+
+  /** Hands the world what it is drawn with: cel shading's flat fill and one light, neon's flat fill and none, stained glass's flat fill, or the stage's own marks and lights. */
+  private dress() {
+    const world = this.world
+    if (!world) return
+    const cel = this.opts.lights ? this.celLook : undefined
+    world.cel = !!cel
+    world.setMarks(cel || this.neonLook || this.glassLook || this.washLook || this.halftoneLook || this.knitLook || this.filterFlat ? { kind: 'flat' } : this.marks)
+    this.soft?.setMarks(this.marks)
+    if (!this.opts.lights) return
+    this.light()
+  }
+
+  /**
+   * Hands the world its lights: the stage's own, or for cel shading the one the tones are cut from and then the
+   * stage's own, which the pass adds as one more tone where they reach (their shadows are the baked ones: the grid
+   * of shadows is not asked).
+   */
+  private light() {
+    const world = this.world
+    if (!world || !this.opts.lights) return
+    const cel = this.celLook
+    world.glowGain = this.emits
+    if (!cel && (this.neonLook || this.glassLook || (this.knitLook && !this.washLook && !this.halftoneLook) || this.filterFlat)) world.setLights([], 1)
+    else if (cel) world.setLights([{ direction: [...(cel.from ?? CEL_FROM)] as [number, number, number], color: [1, 1, 1] }, ...this.lit.lights.slice(0, MAX_LIGHTS - 1).map((l) => ({ ...l, shadow: false }))], 1)
+    else world.setLights(this.lit.lights, this.lit.ambient)
+  }
+
+  private glyphs?: GlyphPass
+  private glyphLook?: GlyphLook
+  /**
+   * Draws the picture as characters (glyphPass.ts): a grid of cells fixed on the screen, each with the character whose
+   * ink matches how much of the cell there is to show, or a stroke along an edge that runs through it. Leave the look
+   * out to stop. Not in pixel mode; outlines and the lens wait while it is on.
+   */
+  setGlyphs(look?: GlyphLook) {
+    this.glyphLook = look
+    if (!look) { this.glyphs?.dispose(); this.glyphs = undefined }
+    else this.glyphs ??= new GlyphPass()
+    this.invalidate()
+  }
+
+  /** The picture as text, a line a row of cells, while it is drawn as characters (`setGlyphs`) and once a frame has been. */
+  async glyphText(): Promise<string | undefined> {
+    const pass = this.glyphs
+    if (!pass || this.baking || pass.grid.width < 2) return
+    const { width, height } = pass.grid
+    const px = await this.renderer.readRenderTargetPixelsAsync(pass.grid, 0, 0, width, height) as Uint8Array
+    // WebGPU reads rows top-down, WebGL bottom-up
+    const glyphs = new Uint8Array(width * height)
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) glyphs[y * width + x] = px[((this.backend === 'webgl' ? height - 1 - y : y) * width + x) * 4 + 3]
+    return glyphText(glyphs, width, this.glyphLook?.set)
+  }
+
   private lens?: SplatLens
   private lensLook?: OpticsLook
   /**
@@ -535,6 +931,19 @@ export class Stage {
     this.invalidate()
   }
 
+  private peel?: SplatPeel
+  /**
+   * On a stage made with `peel`: takes the nearest `layers` blobs (1 to `MAX_PEEL`) off the front of each pixel one at
+   * a time (peel.ts), so see-through blobs that cross are each in front on their own side; 0 stops. Everything that is
+   * not blobs is drawn under them all. Costs a draw of the blobs a layer and one more. Not in pixel mode, and any
+   * other look comes first.
+   */
+  setPeel(layers: number) {
+    if (!layers || !this.opts.peel) { this.peel?.dispose(); this.peel = undefined }
+    else (this.peel ??= new SplatPeel(layers)).setLayers(layers)
+    this.invalidate()
+  }
+
   private marks?: MarkLook
   /**
    * Draws every blob as a brush mark or an ink stroke, or as soft dots again when left out; kept for the next actor
@@ -542,7 +951,7 @@ export class Stage {
    */
   setMarks(look?: MarkLook) {
     this.marks = look
-    this.world?.setMarks(look)
+    this.dress()
     this.invalidate()
   }
 
@@ -552,11 +961,15 @@ export class Stage {
    */
   setLights(lights: Light[], ambient: number | readonly [number, number, number] = 1) {
     this.lit = { lights, ambient }
-    this.world?.setLights(lights, ambient)
+    this.blocks?.setLights(lights, ambient, this.blockLook?.ambient)
+    if (this.soft && this.opts.lights) this.soft.setLights(lights, ambient)
+    this.light()
     this.invalidate()
   }
 
   private glowGain = 1
+  /** What the world's `glowGain` is: the stage's own, or neon's, which tells lamps from pale things by it. */
+  private get emits() { return this.neonLook && !(this.opts.lights && this.celLook) ? NEON_EMIT : this.filterLook?.kind === 'thermal' && !(this.opts.lights && this.celLook) ? THERMAL_EMIT : this.glowGain }
   /**
    * How many times its own color a blob that gives its own light (`Actor.glow`) is drawn under live lights (the
    * world's `glowGain`), kept for the next actor too. Over 1 only with a lens (`setLens`), which lets what is brighter
@@ -564,7 +977,7 @@ export class Stage {
    */
   setGlowGain(gain: number) {
     this.glowGain = Math.max(0, gain)
-    if (this.world) this.world.glowGain = this.glowGain
+    if (this.world) this.world.glowGain = this.emits
     this.invalidate()
   }
 
@@ -586,7 +999,9 @@ export class Stage {
   setShow(s: Show) {
     this.show = s
     if (this.baking) return
-    if (this.world) this.world.visible = s !== 'bones'
+    if (this.world) this.world.visible = s !== 'bones' && !(this.blocks && !this.pixel)
+    if (this.soft) this.soft.visible = s !== 'bones' && !this.pixel
+    if (this.blocks) this.blocks.visible = s !== 'bones' && !this.pixel
     if (this.rig) { this.rig.visible = s !== 'blobs'; this.rig.onTop = s === 'both'; this.rig.update() }
     this.invalidate()
   }
@@ -600,6 +1015,22 @@ export class Stage {
     if (!look) { this.pixel?.dispose(); this.pixel = undefined }
     else if (this.pixel) this.pixel.setLook(look)
     else this.pixel = new PixelPass(look)
+    if (this.blocks) this.setShow(this.show)
+    this.invalidate()
+  }
+
+  private glitchLook?: GlitchLook
+  /** The glitch laid on the last frame drawn (none while no burst is on). */
+  glitchNow?: GlitchState
+
+  /**
+   * Tech glitch over pixel mode's art (splat-core/glitch.ts): now and then a burst of slid rows, split color and
+   * corrupted blocks, in steps of the stage's own clock, so a loop drawn frame by frame joins up. The art read back
+   * (`pixelFrames`) stays clean: `glitchArt(art, stage.glitchNow)` lays the same glitch on it. Leave the look out to
+   * stop. Only in pixel mode.
+   */
+  setGlitch(look?: GlitchLook) {
+    this.glitchLook = look
     this.invalidate()
   }
 
@@ -607,9 +1038,94 @@ export class Stage {
   get artSize() { return this.pixel && this.pixel.width > 1 ? { width: this.pixel.width, height: this.pixel.height } : undefined }
 
   /** Device pixels per art pixel: whole, so every art pixel is the same size on screen. */
+  /** Where pixel art is held on the art's grid, and the view it was set for (`snapAnchor`). */
+  private snapAt?: SnapAnchor
+
+  /** Where pixel art is held on the art's grid (`PixelPass.anchor`): `snapAnchor` in orbit.ts says where and why. */
+  private anchorSnap(pass: PixelPass) {
+    this.snapAt = snapAnchor(this.snapAt, this.orbit)
+    pass.anchor.fromArray(this.snapAt.at)
+  }
+
   private get pixelScale() { return Math.max(1, Math.round(this.pixelSize * this.renderer.getPixelRatio())) }
 
   private draw() {
+    // the cubes for the actors and look as they now stand, where either changed since the last frame
+    if (this.blockDue) this.makeBlocks()
+    if (!this.pixel && this.blocks) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.blocks.render(this.renderer, this.scene, this.camera, x, y)
+      return
+    }
+    if (!this.pixel && this.glyphs && this.glyphLook) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.glyphs.setSize(x, y, glyphScale(this.glyphLook.size ?? 12, this.renderer.getPixelRatio()))
+      this.glyphs.setLook(this.glyphLook, this.glyphLook.ink?.map(srgbToLinear))
+      this.glyphs.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.cel && this.celLook && this.opts.lights) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.cel.setSize(x, y)
+      const amb = this.lit.ambient
+      this.cel.setLook({ ...this.celLook, lamps: this.celLook.lamps ?? lampTint(this.lit.lights), ambient: [0, 1, 2].map((k) => (this.celLook!.ambient?.[k] ?? 1) * (typeof amb === 'number' ? amb : amb[k])) as [number, number, number] }, this.renderer.getPixelRatio())
+      this.cel.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.neon && this.neonLook && this.world) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.neon.setSize(x, y)
+      const { lo, hi } = this.world.posedBox()
+      this.neon.setLook(this.neonLook, this.renderer.getPixelRatio(), Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), this.time)
+      this.neon.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.glass && this.glassLook && this.world) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.glass.setSize(x, y)
+      const { lo, hi } = this.world.posedBox()
+      this.glass.setLook(this.glassLook, this.renderer.getPixelRatio(), Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+      this.glass.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.wash && this.washLook) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.wash.setSize(x, y)
+      this.wash.setLook(this.washLook, this.renderer.getPixelRatio())
+      this.wash.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.halftone && this.halftoneLook) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.halftone.setLook(this.halftoneLook, this.renderer.getPixelRatio())
+      this.halftone.setSize(x, y)
+      this.halftone.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.knit && this.knitLook) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.knit.setLook(this.knitLook)
+      this.knit.setSize(x, y, stitchSize(this.knitLook.size ?? 9, this.renderer.getPixelRatio()))
+      this.knit.render(this.renderer, this.scene, this.camera)
+      return
+    }
+    if (!this.pixel && this.anaglyph && this.anaglyphLook) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.anaglyph.setSize(x, y)
+      this.anaglyph.setLook(this.anaglyphLook)
+      this.anaglyph.render(this.renderer, this.scene, this.camera, this.orbit.distance)
+      return
+    }
+    if (!this.pixel && this.filter && this.filterLook && this.world) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      // the subject alone (not the sky's sun, moon and stars): what thumbprints are sized by and dimension lines go round
+      const box = this.world.posedBox(true)
+      this.filter.setSize(x, y)
+      const size = Math.hypot(box.hi[0] - box.lo[0], box.hi[1] - box.lo[1], box.hi[2] - box.lo[2])
+      this.filter.setLook(this.filterLook, this.renderer.getPixelRatio(), Number.isFinite(size) && size > 0 ? size : 1, this.time)
+      this.filter.render(this.renderer, this.scene, this.camera, box)
+      return
+    }
     if (!this.pixel && this.lines) {
       const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
       this.lines.setSize(x, y)
@@ -624,8 +1140,19 @@ export class Stage {
       this.lens.render(this.renderer, this.scene, this.camera)
       return
     }
+    if (!this.pixel && this.peel) {
+      const { x, y } = this.target ? { x: this.target.width, y: this.target.height } : this.renderer.getDrawingBufferSize(this.buffer)
+      this.peel.setSize(x, y)
+      this.peel.render(this.renderer, this.scene, this.camera)
+      return
+    }
     if (!this.pixel) { this.renderer.render(this.scene, this.camera); return }
     const scale = this.pixelScale
+    this.glitchNow = this.glitchLook ? glitchAt(this.time, this.glitchLook) : undefined
+    this.pixel.setGlitch(this.glitchNow)
+    this.pixel.setTime(this.time)
+    this.pixel.drawScene = this.cel && this.celLook && this.opts.lights ? this.celInPixels : undefined
+    this.anchorSnap(this.pixel)
     if (this.target) {
       this.pixel.setSize(Math.ceil(this.target.width / scale), Math.ceil(this.target.height / scale))
       this.pixel.render(this.renderer, this.scene, this.camera)
@@ -636,15 +1163,15 @@ export class Stage {
     this.pixel.render(this.renderer, this.scene, this.camera, { width: x, height: y, scale })
   }
 
-  private async read(target: THREE.RenderTarget, encoded = false): Promise<Frame> {
+  private async read(target: THREE.RenderTarget, encoded = false, index = 0): Promise<Frame> {
     const { width, height } = target
-    const px = await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height) as Uint8Array
+    const px = await this.renderer.readRenderTargetPixelsAsync(target, 0, 0, width, height, index) as Uint8Array
     // a target holds linear, premultiplied color (pixel mode's art, `encoded`, already holds sRGB); a frame is sRGB, straight, top row first. WebGPU reads rows top-down, WebGL bottom-up.
     return { width, height, data: readbackToSrgb(px, width, height, { flip: this.backend === 'webgl', premultiplied: false, encoded }) }
   }
 
   /** Pixel mode's last frame as it was drawn small, and as finished art (exactly in the look's colors): for tests and for saving. */
-  async pixelFrames(): Promise<{ small: Frame; art: Frame; before?: Frame; parts?: Frame; fine?: { small: Frame; parts: Frame } } | undefined> {
+  async pixelFrames(): Promise<{ small: Frame; art: Frame; before?: Frame; parts?: Frame; ranks?: Frame; time: number; fine?: { small: Frame; parts: Frame; solid?: Frame } } | undefined> {
     // a sheet being drawn has the renderer to itself
     if (!this.pixel || this.baking) return
     // pixel mode can be switched off, or the view resized, while the reads are out: hold the pass and start every read now
@@ -652,12 +1179,15 @@ export class Stage {
     if (!this.target) pass.render(this.renderer, this.scene, this.camera)
     const colors = lookColors(pass.look)
     const fine = !!pass.look.fine
-    const [small, art, before, parts, fineSmall, fineParts] = await Promise.all([
+    const surface = !!pass.look.surface && pass.look.dither > 0
+    const hard = fine && !!pass.look.solid
+    const [small, art, before, parts, fineSmall, fineParts, ranks, fineSolid] = await Promise.all([
       this.read(pass.small), this.read(pass.art, true), pass.before ? this.read(pass.before, true) : undefined, pass.look.parts || fine ? this.read(pass.ids, true) : undefined,
-      fine ? this.read(pass.fineSmall) : undefined, fine ? this.read(pass.fineIds, true) : undefined,
+      fine ? this.read(pass.fineSmall) : undefined, fine ? this.read(pass.fineIds, true) : undefined, surface ? this.read(pass.ranks, true) : undefined,
+      hard ? this.read(pass.fineIds, false, 1) : undefined,
     ])
-    // a look with four samples a pixel also gives what it was settled from: the scene and its map of parts at twice the size
-    return { small, art: snapColors(art, colors), before: before && snapColors(before, colors), parts, fine: fineSmall && fineParts && { small: fineSmall, parts: fineParts } }
+    // a look with four samples a pixel also gives what it was settled from: the scene and its map of parts at twice the size, and with `solid` the hard discs
+    return { small, art: snapColors(art, colors), before: before && snapColors(before, colors), parts, ranks, time: pass.drawnAt, fine: fineSmall && fineParts && { small: fineSmall, parts: fineParts, solid: fineSolid } }
   }
 
   /**
@@ -765,6 +1295,8 @@ export class Stage {
     else this.swing?.reset()
     this.morph(this.poser ? undefined : this.clip, t)
     this.world.markPosed()
+    // soft actors drawn among the cubes are posed by the page too (rain and snow, drifting clouds)
+    this.soft?.markPosed()
     if (this.rig?.visible) this.rig.update()
     this.invalidate()
   }
@@ -806,6 +1338,33 @@ export class Stage {
     return (performance.now() - t0) / frames
   }
 
+  /** Whether `gpuTimes` can answer: the stage was started with `timer` and the browser lets the GPU time its work. */
+  get timesGpu(): boolean {
+    const b = this.renderer.backend as unknown as { trackTimestamp?: boolean; disjoint?: unknown; isWebGPUBackend?: boolean }
+    return !!b.trackTimestamp && (!!b.isWebGPUBackend || !!b.disjoint)
+  }
+
+  /**
+   * Poses and draws the frame as it stands `frames` times over and asks the GPU how long it spent: per frame, in
+   * milliseconds. Unlike `timed`, the GPU's own clock, so the browser's late and wandering report of work done does
+   * not come into it, and the time is split between compute and drawing. Null where the stage can't time the GPU
+   * (`timesGpu`): start it with `timer` and use `timed` as the fallback.
+   */
+  async gpuTimes(frames = 8): Promise<GpuTimes | null> {
+    if (!this.timesGpu) return null
+    // what the live loop drew before now is not this measure
+    await Promise.all([this.renderer.resolveTimestampsAsync('compute'), this.renderer.resolveTimestampsAsync('render')])
+    const t0 = performance.now()
+    for (let k = 0; k < frames; k++) {
+      this.pose()
+      this.resize()
+      this.draw()
+    }
+    const cpu = (performance.now() - t0) / frames
+    const [compute, render] = await Promise.all([this.renderer.resolveTimestampsAsync('compute'), this.renderer.resolveTimestampsAsync('render')])
+    return { compute: (compute ?? 0) / frames, render: (render ?? 0) / frames, cpu }
+  }
+
   /** Offscreen only: draws the frame `t` seconds into the clip and copies it to the page. */
   async frame(t: number) {
     this.t = t
@@ -814,13 +1373,16 @@ export class Stage {
     // the mirror's picture of this very moment, so what a test or a recording sees does not depend on timing
     await this.reflect(true)
     this.draw()
+    // on the page itself, a loop being exported copies the picture now, while it can still be read
+    if (!this.target) markDrawn(this.display)
     if (this.actor) this.firstFrame()
     if (!this.target) return
     // read back by checks: a CPU canvas, because a GPU one gives a few faint pixels a different rounding the first time it is read
     const ctx = this.display.getContext('2d', { willReadFrequently: true })!
     if (this.pixel) {
       // the art, scaled up in whole pixels
-      const art = await this.read(this.pixel.art, true)
+      const clean = await this.read(this.pixel.art, true)
+      const art = this.glitchNow ? glitchArt(clean, this.glitchNow) : clean
       const c = document.createElement('canvas')
       c.width = art.width
       c.height = art.height
@@ -850,10 +1412,11 @@ export class Stage {
     if (this.floor) this.floor.visible = false
     if (this.rig) this.rig.visible = false
     world.visible = true
+    if (this.blocks) this.blocks.visible = false
     // a sheet is the creature alone in its own colors: what stands with it is hidden, and live lights are put out
     const solid = this.extras.map((e) => e.blobs.opacity.slice(0, e.blobs.count))
     for (const e of this.extras) { e.blobs.opacity.fill(0, 0, e.blobs.count); world.recolor(e) }
-    if (this.opts.lights) { world.setLights([], 1); world.glowGain = 1 }
+    if (this.opts.lights) { world.cel = false; world.setMarks(this.marks); world.setLights([], 1); world.glowGain = 1 }
     try {
       const { bakeSheet } = await import('./bakeSheet.ts')
       // a sheet's frames are reshaped as they're drawn (and framed), each sent up whole, so the GPU never lags the CPU copy
@@ -863,7 +1426,7 @@ export class Stage {
       this.baking = false
       if (this.floor) this.floor.visible = true
       this.extras.forEach((e, k) => { e.blobs.opacity.set(solid[k]); world.recolor(e) })
-      if (this.opts.lights) { world.setLights(this.lit.lights, this.lit.ambient); world.glowGain = this.glowGain }
+      if (this.opts.lights) { this.dress(); world.glowGain = this.emits }
       const next = this.queued
       this.queued = undefined
       if (next) this.setActor(next.actor, next.clip, next.extras)
@@ -879,9 +1442,21 @@ export class Stage {
     this.stopped = true
     cancelAnimationFrame(this.raf)
     this.world?.dispose()
+    this.blocks?.dispose()
+    this.soft?.dispose()
     this.rig?.dispose()
     this.lines?.dispose()
+    this.neon?.dispose()
+    this.glass?.dispose()
+    this.wash?.dispose()
+    this.knit?.dispose()
+    this.anaglyph?.dispose()
+    this.halftone?.dispose()
+    this.filter?.dispose()
+    this.glyphs?.dispose()
     this.lens?.dispose()
+    this.peel?.dispose()
+    this.cel?.dispose()
     this.mirror?.dispose()
     this.target?.dispose()
     this.pixel?.dispose()
@@ -891,3 +1466,15 @@ export class Stage {
 
 /** The name the site's pages use. */
 export { Stage as CreatureStage }
+
+/** Whether two plain objects hold the same values but for `key` (arrays compared by their items). */
+function sameBut<T extends object>(a: T, b: T, key: keyof T): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as (keyof T)[])
+  for (const k of keys) {
+    if (k === key) continue
+    const x = a[k] as unknown, y = b[k] as unknown
+    if (Array.isArray(x) && Array.isArray(y)) { if (x.length !== y.length || x.some((v, i) => v !== y[i])) return false }
+    else if (x !== y) return false
+  }
+  return true
+}

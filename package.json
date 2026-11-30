@@ -1,9 +1,9 @@
 {
   "name": "blobscape",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "scripts": {
     "dev": "vite",
-    "build": "npm run hosting:check && tsc && vite build && node scripts/build-element.mjs && npm run prerender",
+    "build": "npm run hosting:check && tsc && vite build && node scripts/build-element.mjs && npm run prerender && node scripts/ink-studio-preview.mjs",
     "engine:build": "node scripts/build-engine.mjs",
     "docs:deps": "test -d tools/api-docs/node_modules/typedoc || npm --prefix tools/api-docs ci --ignore-scripts",
     "docs": "npm run docs:deps && npm --prefix tools/api-docs run build",
@@ -17,7 +17,9 @@
     "prerender": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/prerender.ts",
     "release": "node scripts/release.mjs",
     "loops": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-loops.mjs",
-    "scene": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/scene.mjs"
+    "reel": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-reel.mjs",
+    "scene": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/scene.mjs",
+    "props": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-props.mjs"
   },
   "dependencies": {
     "@sparkjsdev/spark": "^2.4.0",

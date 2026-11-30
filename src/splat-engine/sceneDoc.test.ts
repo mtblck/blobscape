@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { checkScene, compileScene, type SceneDoc } from './sceneDoc.ts'
+import { PASS_EDGE, checkScene, compileScene, dulled, duringAt, hasLamps, isLit, litFor, passed, sprouted, type SceneDoc } from './sceneDoc.ts'
 import { buildVoxels } from './voxel.ts'
 import { PUFFS } from './poke.ts'
 import { Skeleton } from './rig.ts'
@@ -220,4 +220,314 @@ test('more shapes: each is checked, and each builds; a key paints a model by its
   const colors = new Map<string, number>()
   for (let i = 0; i < b.blobs.count; i++) if (b.partOf[i] === n + 4) { const g = b.blobs.color[i * 3 + 1] > b.blobs.color[i * 3] + 0.05 ? 'green' : 'dark'; colors.set(g, (colors.get(g) ?? 0) + 1) }
   assert.ok((colors.get('green') ?? 0) > 20 && (colors.get('dark') ?? 0) > 10, JSON.stringify([...colors]))
+})
+
+test('a move with `during` happens once, between two moments of the loop, and waits the rest of it', () => {
+  assert.equal(duringAt(0.3), 0.3)
+  assert.equal(duringAt(0.1, [0.2, 0.6]), 1, 'before it starts, as after it ends')
+  assert.equal(duringAt(0.2, [0.2, 0.6]), 0)
+  assert.ok(Math.abs(duringAt(0.4, [0.2, 0.6]) - 0.5) < 1e-9)
+  assert.equal(duringAt(0.9, [0.2, 0.6]), 1)
+  // across the seam
+  assert.ok(Math.abs(duringAt(0.05, [0.9, 0.2]) - 0.5) < 1e-9)
+  assert.equal(duringAt(0.5, [0.9, 0.2]), 1)
+  assert.ok(Math.abs(sprouted(0.05, 0.1, 0.1) - 0.5) < 1e-9 && sprouted(0.5, 0.1, 0.1) === 1 && Math.abs(sprouted(0.95, 0.1, 0.1) - 0.5) < 1e-9)
+
+  const doc = sound()
+  doc.moves = [
+    { kind: 'sprout', bone: 'arm', times: 1, during: [0.25, 0.75], rise: 0.1, fall: 0.1 },
+    { kind: 'sway', bone: 'hand', axis: 'z', degrees: 40, times: 1, during: [0.4, 0.5] },
+    { kind: 'drift', bone: 'puff', by: [0, 1, 0], times: 1, during: [0.9, 0.1] },
+  ]
+  doc.lights = [{ at: [0, 0.3, 0], color: '#ffd166', strength: 2, range: 0.8, during: [0.5, 0.75] }]
+  assert.deepEqual(checkScene(doc), [])
+  const c = compileScene(doc), sk = new Skeleton(c.bones)
+  const arm = sk.index('arm'), hand = sk.index('hand'), puff = sk.index('puff')
+  const at = (u: number) => { c.pose(sk, u * c.loop); return { arm: sk.size[arm], hand: Array.from(sk.rotation.subarray(hand * 4, hand * 4 + 4)), puff: sk.size[puff], light: c.lights(u * c.loop)[0].color[0] } }
+  const still = at(0).hand
+  assert.equal(at(0.1).arm, 0, 'not there yet')
+  assert.equal(at(0.5).arm, 1, 'standing')
+  assert.equal(at(0.8).arm, 0, 'gone again')
+  assert.deepEqual(at(0.39).hand, still)
+  assert.notDeepEqual(at(0.425).hand, still, 'the wave')
+  for (let i = 0; i < 4; i++) assert.ok(Math.abs(at(0.5).hand[i] - still[i]) < 1e-6, 'back where it began')
+  assert.deepEqual(at(0.6).hand, still)
+  assert.ok(at(0.5).puff < 1e-6 && at(0).puff > 0.9, 'the puff lives across the seam')
+  assert.equal(at(0.3).light, 0)
+  assert.ok(at(0.625).light > 0.5)
+  assert.equal(at(0.76).light, 0)
+
+  const errs = (m: unknown) => checkScene({ ...sound(), moves: [m as never] }).join('; ')
+  assert.match(errs({ kind: 'sprout', bone: 'arm', times: 1, during: [0.2, 1.4] }), /during: must be \[from, to\]/)
+  assert.match(errs({ kind: 'sprout', bone: 'arm', times: 1, during: [0.2, 0.2] }), /during: must last at least/)
+  assert.match(errs({ kind: 'sprout', bone: 'arm', times: 1, rise: 0.7, fall: 0.6 }), /rise and fall together/)
+})
+
+test('a dissolve gathers a bone\'s blobs, leaves them whole and takes them away again, by itself looping', () => {
+  const doc = sound()
+  doc.moves = [{ kind: 'dissolve', bone: 'puff', times: 1, by: 0.8, during: [0.2, 0.6], rise: 0.1, fall: 0.5 }]
+  assert.deepEqual(checkScene(doc), [])
+  const c = compileScene(doc), sk = new Skeleton(c.bones), b = sk.index('puff')
+  const gone = (u: number) => { c.pose(sk, u * c.loop); return sk.gone[b] }
+  assert.equal(gone(0), 1, 'not there before its time')
+  assert.equal(gone(0.3), 0, 'whole')
+  assert.ok(Math.abs(gone(0.5) - 0.5) < 1e-6, 'half gone half way through its fall')
+  assert.equal(gone(0.7), 1)
+  assert.equal(sk.lift[b], Math.fround(0.8))
+  assert.equal(sk.size[b], 1, 'the bone itself keeps its size')
+  sk.reset()
+  assert.equal(sk.gone[b], 0)
+  const errs = (m: unknown) => checkScene({ ...sound(), moves: [m as never] }).join('; ')
+  assert.match(errs({ kind: 'dissolve', bone: 'puff', times: 1, rise: 0.7, fall: 0.6 }), /rise and fall together/)
+  assert.match(errs({ kind: 'dissolve', bone: 'puff', times: 1, by: 9 }), /by/)
+})
+
+test('a pass goes by at an even speed from where it is drawn, is gone at both ends of its way, and loops', () => {
+  // drawn 0.3 along its way: there as the loop starts, and a steady share further on after each share of its time
+  assert.ok(Math.abs(passed(0.3, 0.3)[0]) < 1e-9 && passed(0.3, 0.3)[1] === 1)
+  assert.ok(Math.abs(passed(0.5, 0.3)[0] - 0.2) < 1e-9 && Math.abs(passed(0.1, 0.3)[0] + 0.2) < 1e-9)
+  assert.equal(passed(0, 0.3)[1], 0)
+  assert.ok(passed(0.9999, 0.3)[1] < 1e-4 && passed(PASS_EDGE, 0)[1] === 1 && passed(1 - PASS_EDGE, 0)[1] === 1)
+  const doc = sound()
+  doc.bones!.push({ name: 'post', at: [0.5, 0, 0.5] })
+  doc.parts.push({ shape: { kind: 'cylinder', at: [0.5, 0, 0.5], height: 0.3, r: 0.03 }, paint: '#f4f1e4', bone: 'post' })
+  doc.moves!.push({ kind: 'pass', bone: 'post', by: [-2, 0, 0], times: 2, phase: 0.25 })
+  assert.deepEqual(checkScene(doc), [])
+  const c = compileScene(doc), sk = new Skeleton(c.bones), b = sk.index('post')
+  const x = (t: number) => { c.pose(sk, t); return sk.matrix[b * 16 + 12] }
+  const size = (t: number) => { c.pose(sk, t); return Math.hypot(sk.matrix[b * 16], sk.matrix[b * 16 + 1], sk.matrix[b * 16 + 2]) }
+  const x0 = x(0)
+  assert.ok(Math.abs(size(0) - 1) < 1e-6, 'whole where it is drawn')
+  // a loop of 8 s and twice a loop: 2 units in 4 s
+  assert.ok(Math.abs(x(1) - x0 + 0.5) < 1e-5 && Math.abs(x(2) - x(1) + 0.5) < 1e-5)
+  // three quarters of the way are left, so it is gone at 3 s and back at the start of its way after
+  assert.ok(size(3) < 1e-6 && x(3.5) > x0)
+  assert.ok(Math.abs(x(4.7) - x(0.7)) < 1e-5 && Math.abs(x(8.7) - x(0.7)) < 1e-5)
+  const bad = sound()
+  bad.moves!.push({ kind: 'pass', bone: 'puff', by: [1, 0, 0], times: -1 })
+  assert.ok(checkScene(bad).some((e) => e.includes('must be over 0 for a pass')))
+})
+
+test('a description can ask for art-pixel effects, and they come out as the pixel look has them', () => {
+  const d = sound()
+  d.look = { bands: 2, heat: 1, selout: true, cycle: [{ colors: ['#3f7a45', '#f4f1e4'], times: 16 }] }
+  assert.deepEqual(checkScene(d), [])
+  const look = compileScene(d).look
+  assert.equal(look.bands, 2)
+  assert.equal(look.selout, true)
+  assert.equal(look.heat!.pixels, 1)
+  assert.ok(Number.isInteger(look.heat!.pace * d.loop), 'the haze changes a whole number of times a loop')
+  assert.deepEqual(look.cycle, [{ colors: [[63, 122, 69], [244, 241, 228]], pace: 2 }])
+  const wrong = sound()
+  wrong.look = { bands: 3, heat: 1.5, cycle: [{ colors: ['#3f7a45'], times: 0.5 }] } as SceneDoc['look']
+  const errs = checkScene(wrong)
+  for (const at of [/^look\.bands:/, /^look\.heat:/, /^look\.cycle\[0\]\.colors:/, /^look\.cycle\[0\]\.times:/]) assert.ok(errs.some((e) => at.test(e)), `${at} in ${errs.join('; ')}`)
+})
+
+test('lamps wait for the dark: by day a light is out, its glass is dull and no longer glows, its flame is gone', () => {
+  const d = sound()
+  assert.equal(hasLamps(d), false)
+  assert.equal(litFor(d, false), d, 'nothing in it goes by the time, so it comes back as it is')
+  // the glowing part becomes a lamp's glass, with a flame on it, embers over it, a sun, and a light for each
+  d.parts[2] = { ...d.parts[2], lit: 'dark' }
+  d.parts.push({ shape: { kind: 'sphere', at: [0.3, 0.6, 0], r: 0.02 }, paint: '#ffd166', glow: true, lit: 'dark', unlit: 'gone' })
+  d.parts.push({ shape: { kind: 'sphere', at: [0, 2, -1], r: 0.2 }, paint: '#ffd166', glow: true, lit: 'day', unlit: 'gone' })
+  d.parts.push({ shape: { kind: 'box', at: [0.6, 0.3, 0], half: [0.05, 0.05, 0.02] }, paint: { kind: 'bands', axis: 'y', size: 0.05, colors: ['#ffd166', '#f4f1e4'] }, glow: true, lit: 'dark', unlit: '#101018' })
+  d.lights = [{ at: [0.3, 0.6, 0], color: '#ffd166', strength: 2, range: 1, lit: 'dark' }, { at: [0, 1, 0], color: '#f4f1e4', strength: 1, range: 1, lit: 'always' }]
+  d.air = { specks: [{ kind: 'embers', count: 4, from: [0.2, 0.6, -0.1], to: [0.4, 1, 0.1], colors: ['#ffd166'], lit: 'dark' }, { kind: 'dust', count: 4, from: [-1, 0, -1], to: [1, 1, 1], colors: ['#f4f1e4'] }] }
+  assert.deepEqual(checkScene(d), [])
+  assert.equal(hasLamps(d), true)
+  const n = d.parts.length
+
+  const day = litFor(d, false)
+  assert.deepEqual(checkScene(day), [])
+  assert.equal(day.parts.length, n - 1, 'only the flame is gone by day; the sun is up')
+  const glass = day.parts[2]
+  assert.ok(!glass.glow && !glass.lit && glass.paint === dulled('#ffd166'), 'the glass is a dull shade of itself and takes light like anything else')
+  assert.equal(glass.laid, true, 'and its face stays whole over what it lies on, so a pane leaves no hole in its frame')
+  assert.ok(day.palette.includes(dulled('#ffd166')) && day.palette.includes('#101018'))
+  assert.equal(day.parts[n - 2].paint, '#101018', 'a part with its own unlit color takes it whole')
+  assert.deepEqual(day.lights!.map((l) => l.strength), [0, 1], 'the lamp is out and keeps its place; what always shines does')
+  assert.deepEqual(day.air!.specks!.map((k) => k.kind), ['dust'])
+  assert.equal(d.parts.length, n, 'the description itself is untouched')
+
+  const dark = litFor(d, true)
+  assert.deepEqual(checkScene(dark), [])
+  assert.equal(dark.parts.length, n - 1, 'only the sun is gone in the dark')
+  assert.ok(dark.parts[2].glow && dark.lights![0].strength === 2 && dark.air!.specks!.length === 2)
+
+  // a cave or a dungeon is never day: its lamps stay lit, but the sun still keeps its hours
+  const cave = litFor({ ...d, lamps: 'always' }, false)
+  assert.ok(cave.parts[2].glow && cave.lights![0].strength === 2)
+  assert.equal(litFor(d, false, 'always').lights![0].strength, 2, 'and whoever sets a scene down can say so too')
+  assert.ok(isLit('dark', false, 'always') && !isLit('day', true, 'always') && isLit(undefined, false))
+  // the moon and stars are the night's own: no setting brings them out by day
+  assert.ok(!isLit('night', false, 'always') && isLit('night', true))
+
+  // a dull shade is darker and nearer gray
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(dulled('#ffd166').slice(i, i + 2), 16))
+  assert.ok(r < 255 && Math.max(r, g, b) - Math.min(r, g, b) < 0xff - 0x66)
+
+  const wrong = sound()
+  wrong.parts[1] = { ...wrong.parts[1], lit: 'dark' }
+  wrong.parts[2] = { ...wrong.parts[2], unlit: 'gone' }
+  wrong.lights = [{ at: [0, 1, 0], color: '#f4f1e4', strength: 1, range: 1, lit: 'dusk' as 'dark' }]
+  const errs = checkScene({ ...wrong, lamps: 'never' as 'always' })
+  for (const at of [/^parts\[1\]\.lit:/, /^parts\[2\]\.unlit:/, /^lights\[0\]\.lit:/, /^lamps:/]) assert.ok(errs.some((e) => at.test(e)), `${at} in ${errs.join('; ')}`)
+})
+
+test('wind blows what falls sideways over the fall still to come, so it lands where it was planned to', () => {
+  const doc: SceneDoc = { name: 'Blown', loop: 4, palette: ['#557744', '#ffffff'], camera: { target: [0, 0.5, 0], distance: 4, azimuth: 0, elevation: 20 }, bones: [{ name: 'x', at: [0, 0, 0] }], parts: [{ shape: { kind: 'box', at: [0, -0.05, 0], half: [1, 0.05, 1] }, paint: '#557744' }], air: { specks: [{ kind: 'rain', count: 30, from: [-0.5, 0, -0.5], to: [0.5, 2, 0.5], colors: ['#ffffff'], land: true }] } }
+  const c = compileScene(doc)
+  const still = new Skeleton(c.bones), blown = new Skeleton(c.bones)
+  let moved = 0, landed = 0
+  for (let t = 0; t < 4; t += 0.05) {
+    c.pose(still, t); c.pose(blown, t); c.blow(blown, t, [0.5, 0])
+    for (let b = 0; b < c.bones.length; b++) {
+      if (!c.bones[b].name.startsWith('~speck')) continue
+      const dx = blown.offset[b * 3] - still.offset[b * 3]
+      // upwind (−x) by half the height still to fall, nothing once down
+      if (dx > 1e-9) assert.fail(`${c.bones[b].name} blown the wrong way`)
+      if (dx < -1e-3) moved++
+      // lying where it came down: not moved at all
+      else if (dx === 0 && still.size[b] > 0) landed++
+    }
+  }
+  assert.ok(moved > 100 && landed > 10, `${moved} blown, ${landed} landed where planned`)
+})
+
+test('a sway the wind moves leans downwind and swings wider as the wind rises; one without `wind` does not', () => {
+  const doc: SceneDoc = {
+    name: 'Reeds', loop: 6, palette: ['#203020', '#80a060'], camera: { target: [0, 0.3, 0], distance: 2, azimuth: 0, elevation: 10 },
+    bones: [{ name: 'reed', at: [0, 0, 0] }, { name: 'post', at: [0.4, 0, 0] }],
+    parts: [{ shape: { kind: 'box', at: [0, 0.3, 0], half: [0.02, 0.3, 0.02] }, paint: '#80a060', bone: 'reed' }, { shape: { kind: 'box', at: [0.4, 0.3, 0], half: [0.02, 0.3, 0.02] }, paint: '#203020', bone: 'post' }],
+    moves: [{ kind: 'sway', bone: 'reed', axis: 'z', degrees: 2, times: 2, wind: 10 }, { kind: 'sway', bone: 'post', axis: 'z', degrees: 2, times: 2 }],
+  }
+  assert.deepEqual(checkScene(doc), [])
+  assert.ok(checkScene({ ...doc, moves: [{ ...doc.moves![0], wind: 90 } as never] }).some((e) => /moves\[0\]\.wind/.test(e)))
+  const c = compileScene(doc, { puffs: false })
+  // how far the top of each stands along +x (downwind), at one moment, in calm, a breeze and a gale blowing toward +x
+  const top = (wind: number) => {
+    const sk = new Skeleton(c.bones)
+    c.pose(sk, 1.1)
+    if (wind) c.blow(sk, 1.1, [wind, 0])
+    sk.update()
+    return ['reed', 'post'].map((n) => {
+      const b = sk.index(n), m = sk.matrix.subarray(b * 16, b * 16 + 16)
+      return m[4] // the bone's up axis, x part
+    })
+  }
+  const [calm, breeze, gale] = [0, 0.06, 1].map(top)
+  assert.ok(breeze[0] > calm[0] + 0.01 && gale[0] > breeze[0] + 0.05, `reed ${calm[0]} ${breeze[0]} ${gale[0]}`)
+  assert.ok(Math.abs(gale[1] - calm[1]) < 1e-6, 'the post stays as it was')
+})
+
+test('sails the wind turns go round quicker by its level, loop at each, and carry on from where they were as it changes', () => {
+  const doc: SceneDoc = {
+    name: 'Mill', loop: 6, palette: ['#203020', '#e0e0e0'], camera: { target: [0, 0.5, 0], distance: 3, azimuth: 0, elevation: 10 },
+    bones: [{ name: 'sails', at: [0, 0.5, 0] }],
+    parts: [{ shape: { kind: 'box', at: [0, 0.5, 0], half: [0.4, 0.03, 0.02] }, paint: '#e0e0e0', bone: 'sails' }],
+    moves: [{ kind: 'spin', bone: 'sails', axis: 'z', times: 1, wind: 7 }],
+  }
+  assert.deepEqual(checkScene(doc), [])
+  // 8 less 1 is not a whole number of levels: it would not loop at a breeze
+  assert.ok(checkScene({ ...doc, moves: [{ ...doc.moves![0], wind: 8 } as never] }).some((e) => /moves\[0\]\.wind/.test(e)))
+  // a turn between -π and π
+  const wrapped = (d: number) => d - 2 * Math.PI * Math.round(d / (2 * Math.PI))
+  const angle = (sk: Skeleton) => { const b = sk.index('sails'), q = sk.rotation.subarray(b * 4, b * 4 + 4); return Math.atan2(q[2], q[3]) * 2 }
+  const turns = (level: number) => {
+    const c = compileScene(doc, { puffs: false }), sk = new Skeleton(c.bones)
+    // counted by small steps, a whole loop
+    let total = 0, last = 0
+    for (let k = 0; k <= 600; k++) {
+      const t = (k / 600) * 6
+      c.pose(sk, t); c.blow(sk, t, [level / 3, 0], undefined, level)
+      const a = angle(sk)
+      if (k) total += wrapped(a - last)
+      last = a
+    }
+    return total / (2 * Math.PI)
+  }
+  for (const [level, want] of [[0, 1], [1, 3], [2, 5], [3, 7]]) assert.ok(Math.abs(turns(level) - want) < 0.01, `level ${level}: ${turns(level)} turns`)
+  // the wind dropping from a gale to a calm mid-turn: no jump between one frame and the next
+  const c = compileScene(doc, { puffs: false }), sk = new Skeleton(c.bones)
+  let last = 0
+  for (let k = 0; k < 400; k++) {
+    const t = k * 0.01, level = Math.max(0, 3 - k * 0.02)
+    c.pose(sk, t); c.blow(sk, t, [level / 3, 0], undefined, level)
+    const a = angle(sk), step = Math.abs(wrapped(a - last))
+    if (k && step > 0.12) assert.fail(`jumped ${step} at ${t}`)
+    last = a
+  }
+})
+
+test('leaves the wind shakes loose stay on the tree in a calm and a breeze, fall straight down when windy, and blow away in a gale', () => {
+  const doc: SceneDoc = {
+    name: 'Tree', loop: 12, palette: ['#203020', '#80a060'], camera: { target: [0, 0.5, 0], distance: 3, azimuth: 0, elevation: 10 },
+    bones: [{ name: 'x', at: [0, 0, 0] }], parts: [{ shape: { kind: 'box', at: [0, -0.05, 0], half: [3, 0.05, 3] }, paint: '#203020' }],
+    air: { specks: [{ kind: 'leaves', count: 40, from: [-0.3, 0.6, -0.3], to: [0.3, 1, 0.3], colors: ['#80a060'], land: true, shaken: true }] },
+  }
+  assert.deepEqual(checkScene(doc), [])
+  assert.ok(checkScene({ ...doc, air: { specks: [{ ...doc.air!.specks![0], kind: 'snow' }] } }).some((e) => /shaken/.test(e)))
+  const c = compileScene(doc, { puffs: false })
+  const leaves = c.bones.map((b, i) => (b.name.startsWith('~speck') ? i : -1)).filter((i) => i >= 0)
+  const look = (level: number) => {
+    const sk = new Skeleton(c.bones), still = new Skeleton(c.bones)
+    const seen = new Set<number>()
+    let shown = 0, aside = 0
+    for (let t = 0; t < 12; t += 0.25) {
+      c.pose(sk, t); c.pose(still, t); c.blow(sk, t, [level / 3, 0], undefined, level)
+      for (const b of leaves) {
+        if (sk.size[b] < 0.05) continue
+        shown++; seen.add(b)
+        aside = Math.max(aside, sk.offset[b * 3] - still.offset[b * 3])
+      }
+    }
+    return { shown, aside, leaves: seen.size }
+  }
+  const [calm, breeze, windy, gale] = [0, 1, 2, 3].map(look)
+  assert.equal(calm.shown, 0); assert.equal(breeze.shown, 0)
+  // about half of them windy, all in a gale
+  assert.ok(windy.leaves > 10 && windy.leaves < 30 && gale.leaves === 40, `${windy.leaves} windy, ${gale.leaves} in a gale`)
+  // windy, nothing carries them aside; a gale carries them a meter and more downwind
+  assert.ok(windy.aside < 1e-9 && gale.aside > 1, `${windy.aside} windy, ${gale.aside} in a gale`)
+})
+
+test('floorboards paint checks, and a bad axis is caught', () => {
+  const floor = (axis?: string): SceneDoc => ({
+    name: 'Boards', loop: 4, palette: ['#d2a368', '#c08a3c', '#7a4a1c'],
+    camera: { target: [0, 0, 0], distance: 2, azimuth: 0, elevation: 30 },
+    parts: [{ shape: { kind: 'box', at: [0, -0.05, 0], half: [0.6, 0.05, 0.6] }, paint: { kind: 'boards', size: [0.5, 0.1], colors: ['#d2a368', '#c08a3c'], line: '#7a4a1c', axis: axis as 'x' } }],
+  })
+  assert.deepEqual(checkScene(floor()), [])
+  assert.deepEqual(checkScene(floor('z')), [])
+  assert.ok(checkScene(floor('y')).some((e) => e.endsWith(".axis: \"y\" must be 'x' or 'z'") || e.includes('.axis')))
+  // cut, its top shows the seam color and both board colors
+  const built = buildVoxels(compileScene(floor()).spec(0.03))
+  const tops = new Set<string>()
+  for (let i = 0; i < built.blobs.count; i++) if (built.blobs.center[i * 3 + 1] > -0.01) tops.add([0, 1, 2].map((k) => Math.round(built.blobs.color[i * 3 + k] * 8)).join())
+  assert.ok(tops.size >= 3)
+})
+
+test('a light a bone carries goes round with it, and a light on a bone the scene lacks or with baked shadows is refused', () => {
+  const doc = sound()
+  doc.bones!.push({ name: 'carrier', at: [0, 0, 0] })
+  doc.parts.push({ shape: { kind: 'sphere', at: [1, 0.5, 0], r: 0.05 }, paint: '#ffd166', bone: 'carrier' })
+  doc.moves!.push({ kind: 'spin', bone: 'carrier', axis: 'y', times: 1 })
+  doc.lights = [{ at: [1, 0.5, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always', bone: 'carrier' }, { at: [0, 1, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always' }]
+  assert.deepEqual(checkScene(doc), [])
+  const c = compileScene(doc), sk = new Skeleton(c.bones), b = sk.index('carrier')
+  for (const t of [0, 1, 2.5, 5, 7.9]) {
+    const [l, still] = c.lights(t)
+    c.pose(sk, t)
+    const m = sk.matrix, o = b * 16
+    // where the bone has taken the sphere's middle, a quarter turn every 2 s
+    const want = [m[o] + 0.5 * m[o + 4] + m[o + 12], m[o + 1] + 0.5 * m[o + 5] + m[o + 13], m[o + 2] + 0.5 * m[o + 6] + m[o + 14]]
+    l.position.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-5, `carried at ${t} s`))
+    assert.ok(Math.abs(l.position[1] - 0.5) < 1e-5 && Math.abs(Math.hypot(l.position[0], l.position[2]) - 1) < 1e-5)
+    assert.deepEqual(still.position, [0, 1, 0])
+  }
+  assert.ok(Math.abs(c.lights(2)[0].position[2] + 1) < 1e-4 || Math.abs(c.lights(2)[0].position[2] - 1) < 1e-4, 'a quarter of the way round at a quarter of the loop')
+  assert.ok(checkScene({ ...doc, lights: [{ ...doc.lights[0], bone: 'nobody' }] }).some((e) => e.startsWith('lights[0].bone')))
+  assert.ok(checkScene({ ...doc, lights: [{ ...doc.lights[0], shadows: true }] }).some((e) => e.startsWith('lights[0].shadows')))
 })

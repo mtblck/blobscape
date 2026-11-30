@@ -328,6 +328,8 @@
   animation: bs-fade 0.6s ease-out forwards;
 }
 @keyframes bs-fade { from { opacity: 1; } to { opacity: 0; } }
+/* Veggie Slayer's points and words over the view: swell in, float up, fade */
+@keyframes bs-veggie-pop { 0% { transform: translateY(0) scale(0.6); opacity: 0; } 12% { transform: translateY(-4px) scale(1.15); opacity: 1; } 70% { opacity: 1; } 100% { transform: translateY(-38px) scale(1); opacity: 0; } }
 .dungeon-banner { animation: bs-banner 2s ease-out forwards; }
 @keyframes bs-banner {
   0% { opacity: 0; }
@@ -365,5 +367,5 @@
 
 /* A preview that fills the window (Workbench, where the browser has no element full screen) has the screen to itself. */
 html[data-full] .tipjar { display: none; }
-/* The sandbox's workspace fills the screen; the tip button comes back with the footer. */
+/* A workspace (the sandbox, Scene Creator) fills the screen; the tip button comes back with the footer. */
 html[data-workspace] .tipjar { display: none; }

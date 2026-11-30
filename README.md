@@ -10,14 +10,14 @@
 <h3 align="center">Learn 3D Gaussian splats by taking them apart.</h3>
 
 <p align="center">
-  Twenty-four hands-on lessons, a sandbox, and a shelf of experiments on our own animated-splat engine.<br />
+  Twenty-four hands-on lessons, a scene maker, and a shelf of experiments on our own animated-splat engine.<br />
   All of it runs in your browser. Free, no account.
 </p>
 
 <p align="center">
   <a href="https://blobscape.dev/"><b>Website</b></a> ·
   <a href="https://blobscape.dev/lessons/">Lessons</a> ·
-  <a href="https://blobscape.dev/sandbox/">Sandbox</a> ·
+  <a href="https://blobscape.dev/scene-creator/">Scene Creator</a> ·
   <a href="https://blobscape.dev/experiments/">Experiments</a> ·
   <a href="https://blobscape.dev/engine/">Engine</a> ·
   <a href="https://blobscape.dev/engine/rigged-splats/">Rigged-splat spec</a>
@@ -31,9 +31,9 @@
 </p>
 
 <p align="center">
-  <a href="https://blobscape.dev/experiments/pixel-diorama/"><img src=".github/readme/hero.webp" alt="Five Pixel Diorama scenes drawn as pixel art from Gaussian splats: a lighthouse on a small island at night, a red dragon over a lava pool, an owl in a wizard hat beside a cauldron, snowy floating islands with a waterfall, and a scarecrow in a pumpkin patch under a full moon" width="880" /></a>
+  <a href="https://blobscape.dev/experiments/diorama/"><img src=".github/readme/hero.webp" alt="Five Diorama scenes drawn as pixel art from Gaussian splats: a lighthouse on a small island at night, a red dragon over a lava pool, an owl in a wizard hat beside a cauldron, snowy floating islands with a waterfall, and a scarecrow in a pumpkin patch under a full moon" width="880" /></a>
 </p>
-<p align="center"><sub>Every one of these is real 3D, made of blobs and drawn live as pixel art. <a href="https://blobscape.dev/experiments/pixel-diorama/">Turn them in Pixel Diorama</a>.</sub></p>
+<p align="center"><sub>Every one of these is real 3D, made of blobs and drawn live as pixel art. <a href="https://blobscape.dev/experiments/diorama/">Turn them in Diorama</a>.</sub></p>
 
 ## What is a Gaussian splat?
 
@@ -64,9 +64,15 @@ with a hint that points the way without giving it away, and every scene opens in
   <a href="https://blobscape.dev/lessons/one-blob/"><img src=".github/readme/lesson.webp" alt="Lesson 1, One blob: goal cards above a dark display case holding a single orange blob with its axes, and sliders for its size, turn, color and opacity" width="880" /></a>
 </p>
 
-The [**Sandbox**](https://blobscape.dev/sandbox/) is where you make a mess: spray, select, recolor
-and explode blobs, add creatures, or open your own capture (.ply, .spz, .splat, .ksplat, .sog). Files
-stay in your browser.
+[**Scene Creator**](https://blobscape.dev/scene-creator/) makes your own pixel diorama: start from
+one of the scenes or a bare land, set down props from a library cut out of the scenes, arrange and
+light them, pick a style and export the loop. Your scenes are kept in your own browser, or saved as a
+`.blobscape.json` file: a project, which names its land and props from the library and says where
+each stands, rather than a description of its own (see `docs/scene-descriptions.md`).
+
+The [**Sandbox**](https://blobscape.dev/experiments/sandbox/) is where you make a mess: spray, select,
+recolor and explode blobs, add creatures, or open your own capture (.ply, .spz, .splat, .ksplat, .sog).
+Files stay in your browser.
 
 ## Experiments
 
@@ -78,8 +84,8 @@ stay in your browser.
       Creatures made of blobs, moving on bones. Take one away as a rigged .glb or a sprite sheet.
     </td>
     <td width="33%" valign="top">
-      <a href="https://blobscape.dev/experiments/pixel-diorama/"><img src="public/covers/pixel-diorama.webp" alt="A pixel-art lighthouse on a small island at night" /></a><br />
-      <a href="https://blobscape.dev/experiments/pixel-diorama/"><b>Pixel Diorama</b></a><br />
+      <a href="https://blobscape.dev/experiments/diorama/"><img src="public/covers/pixel-diorama.webp" alt="A pixel-art lighthouse on a small island at night" /></a><br />
+      <a href="https://blobscape.dev/experiments/diorama/"><b>Diorama</b></a><br />
       Scenes built from shapes and drawn as moving pixel art. Turn them, or switch the pixels off.
     </td>
     <td width="33%" valign="top">
@@ -150,7 +156,11 @@ stay in your browser.
       <a href="https://blobscape.dev/experiments/four-ways/"><b>One Scene, Four Ways</b></a><br />
       The same scene drawn by a plain shader, three.js meshes, Spark splats and Blobscape, side by side.
     </td>
-    <td valign="top"></td>
+    <td valign="top">
+      <a href="https://blobscape.dev/experiments/seasonal-bouquets/"><img src="public/covers/seasonal-bouquets.webp" alt="An armful of fall flowers in a sage green pumpkin on a round table: red winterberry, plum roses, red zinnias, purple asters and oak leaves" /></a><br />
+      <a href="https://blobscape.dev/experiments/seasonal-bouquets/"><b>Seasonal Bouquets</b></a><br />
+      A florist that grows every flower from a recipe and never arranges the same bouquet twice.
+    </td>
   </tr>
 </table>
 
@@ -201,7 +211,7 @@ npm run dev          # http://localhost:5173/
 | `npm run preview` | Serve the build with the production headers |
 | `npm run verify` | Real Chromium against `dist` under the production CSP, with axe accessibility checks (all of them; `-- --changed` runs only those a change reaches) |
 | `npm run check` | Unit tests, build, then the browser checks the branch's changes reach: run this before merging ([testing](docs/testing.md)) |
-| `npm run loops` | Record Pixel Diorama's gallery loops from the build, several scenes at once (needs ffmpeg) |
+| `npm run loops` | Record Diorama's gallery loops from the build, several scenes at once (needs ffmpeg) |
 
 ## How the repo is laid out
 
@@ -225,11 +235,16 @@ Further reading: [design notes](docs/design-notes.md) ·
 
 ## Thanks
 
-Pixel Diorama was inspired by the pixel-art Gaussian splat scenes that
+Diorama was inspired by the pixel-art Gaussian splat scenes that
 [Silicon Jungle](https://x.com/JungleSilicon) shared: the idea of drawing voxel scenes as small solid
 blobs and cutting them to a palette, and the themes of several scenes. The world-building shapes
 (brick walls, steps and fences, formations, weather that lands, worn rock) follow ideas from their
-Ink Studio kit. The scenes, the engine and the code here are our own.
+Ink Studio kit. Since November 2026 the two projects build on each other's work by agreement: where an
+idea or code comes from [Ink Studio](https://github.com/siliconjungle/shapeshift-labs-ink-studio)
+(MIT, © siliconjungle), the code says so where it is used. Ink Studio also gave us ideas for smaller
+improvements to Diorama's pixel art, such as dither that moves with things and the picture held on
+the art's grid, and to the engine's drawing: leaving off-screen blobs out of the sort, GPU timings, each
+blob's true shape close up, and see-through blobs in the right order where they cross.
 
 The sandbox's One photo to a scene guesses depth with
 [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) Small (Yang et al., 2024, Apache 2.0),
@@ -245,3 +260,5 @@ et al.
 ## License
 
 [MIT](LICENSE) © Matt Black
+
+The code is MIT. The Blobscape name and logos, and everything in [`brand/`](brand/) (and its copies in `public/`, `.github/readme/` and `src/shared/logoPaths.ts`), are not; see [`brand/LICENSE`](brand/LICENSE) and [`brand/TRADEMARKS.md`](brand/TRADEMARKS.md).
