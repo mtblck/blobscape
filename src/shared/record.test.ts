@@ -40,3 +40,30 @@ test('a view a fraction of a pixel off the video\'s shape still fills it', () =>
   const view = { x: 0, y: 0, w: 818.4, h: 613.8 }
   assert.deepEqual(fitInto(view, view, 818, 614), { x: 0, y: 0, w: 818, h: 614 })
 })
+
+test('a radial gradient, stops in pixels and text shadows are read as the browser reports them', async () => {
+  const { placeStops, radialReach, readRadial, readShadows, splitTop } = await import('./record.ts')
+  const image = 'radial-gradient(circle at 18% 12%, rgb(255, 247, 176) 0px, rgb(255, 247, 176) 6%, rgba(0, 0, 0, 0) 7%), radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.35) 2px, rgba(0, 0, 0, 0) 2.5px), linear-gradient(rgb(92, 200, 255) 0%, rgb(155, 231, 255) 45%, rgb(185, 245, 196) 100%)'
+  const layers = splitTop(image)
+  assert.equal(layers.length, 3)
+  const sun = readRadial(layers[0])!
+  assert.equal(sun.circle, true)
+  assert.deepEqual(sun.at, { x: { v: 18, unit: '%' }, y: { v: 12, unit: '%' } })
+  // farthest corner of a 100 by 50 box from (18, 6): the bottom right
+  assert.ok(Math.abs(radialReach(sun, 100, 50, 18, 6)[0] - Math.hypot(82, 44)) < 1e-9)
+  const dots = readRadial(layers[1])!
+  assert.deepEqual(placeStops(dots.parts, 10)!.map((s) => s.at), [0.2, 0.25])
+  assert.deepEqual(readRadial('radial-gradient(red, blue)')!.parts, ['red', 'blue'])
+  assert.equal(readRadial('radial-gradient(ellipse 20px 10px at center, red, blue)')!.circle, false)
+  assert.equal(readRadial('linear-gradient(red, blue)'), undefined)
+  // two places on one stop, and a stop never before the one before it
+  assert.deepEqual(placeStops(['red 10% 20%', 'blue 5%'])!.map((s) => s.at), [0.1, 0.2, 0.2])
+  assert.deepEqual(readShadows('rgb(58, 28, 90) 0px 2px 0px, rgb(58, 28, 90) -2px 0px 0px'), [{ color: 'rgb(58, 28, 90)', x: 0, y: 2 }, { color: 'rgb(58, 28, 90)', x: -2, y: 0 }])
+  assert.deepEqual(readShadows('none'), [])
+})
+
+test('a fade to transparent keeps its color, as CSS blends it', async () => {
+  const { canvasStops } = await import('./record.ts')
+  assert.deepEqual(canvasStops([{ color: 'rgb(255, 247, 176)', at: 0.06 }, { color: 'rgba(0, 0, 0, 0)', at: 0.07 }]).map((s) => s.color), ['rgb(255, 247, 176)', 'rgba(255, 247, 176, 0)'])
+  assert.deepEqual(canvasStops([{ color: 'rgba(0, 0, 0, 0.5)', at: 0 }, { color: 'red', at: 1 }]).map((s) => s.color), ['rgba(0, 0, 0, 0.5)', 'red'])
+})
