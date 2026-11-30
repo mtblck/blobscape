@@ -9,6 +9,8 @@ import { countColors, darkest, type PixelLook, type Rgb } from '../splat-core/pi
 import type { Built } from '../splat-engine/body.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { castBy, glowGain } from './diorama/glow.ts'
+import { Caustics } from '../splat-engine/caustics.ts'
+import type { Actor } from '../splat-engine/engine.ts'
 import { ScenePicker } from './diorama/ScenePicker.tsx'
 import { stepped } from './diorama/pick.ts'
 import { Button, Chip, Field } from '../shared/ui.tsx'
@@ -386,6 +388,16 @@ export function PixelDiorama() {
       if (pond.spray) stage.reshape(pond.spray)
     })
     // it mirrors what stands round it: the scene drawn once more as its mirror image (a second sort and a small draw, so only with WebGPU)
+    // the lamps' light thrown off the moving water onto what stands round it (caustics.ts): kept a cut, since it holds the cut's own colors
+    let glint: Caustics | undefined
+    const plan = pond?.plan
+    if (pond && plan?.caustics && !plan.lava && !plan.potion) {
+      glint = glints.current.get(scene.built)
+      if (!glint) {
+        glint = new Caustics(scene.built.blobs, { level: plan.level, x0: plan.x0, z0: plan.z0, nx: plan.nx, nz: plan.nz, cell: plan.cell, wet: pond.water.wet, ripple: plan.ripple }, plan.caustics, scene.built.glow, scene.built.seen)
+        glints.current.set(scene.built, glint)
+      }
+    }
     stage.setMirror(pond && mirrored && !pond.plan.lava && !pond.plan.potion ? { plane: levelPlane(pond.plan.level), lift: pond.plan.cell * 0.75, seen: (image) => { seen.current = image; wet.current?.() } } : undefined)
     pokes.current = new Pokes(scene.built.skeleton)
     // lights move with the bones (the lamp's beam with its lens, the fire's glow with its flames), so both are set from the same time
@@ -442,7 +454,8 @@ export function PixelDiorama() {
         flames.show(t, eyeOf(stage.orbit)); stage.reshape(flames.actor)
       }
       const lit = d.lights(t, stage.backend === 'webgpu')
-      stage.setLights(castBy([...(flames ? flames.shine(lit, t) : lit), ...(effect?.lights(out) ?? [])], glowGain(glowNow.current, d.finish.glow)), d.ambientAt?.(t) ?? d.ambient ?? 1)
+      const shining = castBy([...(flames ? flames.shine(lit, t) : lit), ...(effect?.lights(out) ?? [])], glowGain(glowNow.current, d.finish.glow)), ambient = d.ambientAt?.(t) ?? d.ambient ?? 1
+      stage.setLights(shining, ambient)
       // a scene whose sky turns as it plays (day to night) hands the pixel pass each moment's sky
       skyNow.current?.(d, t)
       // a scene that asks for it rocks the view gently as it plays, about wherever the view has been turned to;
@@ -451,7 +464,14 @@ export function PixelDiorama() {
       if (d.swing && !calm && rock) stage.orbit = swung(about, d.swing, d.loop, t)
       else if (held.current) stage.orbit = held.current
       wet.current?.()
+      // the water as it stands now throws the lamps' light onto the walls and posts round it
+      if (glint && pond) {
+        glint.cast(pond.water.h, shining, ambient)
+        stage.recolor(scene.built, glint.from, glint.to)
+      }
     }, from)
+    // the cut is kept for another visit: its own colors go back
+    return () => glint?.restore()
   }, [stage, scene, calm, rock, mirrored, dress, offscreen, pileAsked, overhead, skyEffect])
   // one of Brush and Ink's looks in place of pixel art: marks, outlines, characters or cel tones, with their own settings
   // a scene whose sky turns as it plays hands the styles each moment's sky too (their backdrop, cel shading's night,
@@ -514,6 +534,8 @@ export function PixelDiorama() {
   const orbitNow = useRef(orbit)
   /** A scene's water: shapes and colors its surface for the moment and the view, and the last picture of what it mirrors. */
   const wet = useRef<(() => void) | undefined>(undefined)
+  // each cut's caustics, made once a cut (they keep its own colors to lay the light on afresh)
+  const glints = useRef(new WeakMap<Actor, Caustics>())
   const seen = useRef<MirrorImage | null>(null)
   const posed = useRef<Diorama | undefined>(undefined)
   /** Hands the pixel pass, or the style drawn in its place, the sky of the moment, for a scene whose sky turns as it plays. */

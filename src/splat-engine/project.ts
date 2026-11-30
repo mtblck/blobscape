@@ -327,6 +327,10 @@ export class PlacedPoser {
       const o = t.dir(own.offset.subarray(i * 3, i * 3 + 3))
       sk.offset.set(scale(o, t.size), j * 3)
       sk.size[j] = own.size[i]
+      // dissolving (a drift, in units) and rustling (how far, in units, under 0; then its beat) as the prop is sized
+      const g = own.gone[i]
+      sk.gone[j] = g < 0 ? g * t.size : g
+      sk.lift[j] = g > 0 ? own.lift[i] * t.size : own.lift[i]
     }
   }
 

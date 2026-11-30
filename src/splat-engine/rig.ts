@@ -1,5 +1,6 @@
 import type { Quat, Vec3 } from '../splat-core/blobs.ts'
 import { dissolved } from './dissolve.ts'
+import { rustled } from './rustle.ts'
 
 /**
  * A skeleton: bones in a tree, each placed by its head in the rest pose (world
@@ -40,9 +41,12 @@ export class Skeleton {
   rootScale = 1
   /** Where the actor stands: added to every root bone, and kept by `reset()` (a pose isn't a placement). */
   readonly place = new Float32Array(3)
-  /** Pose: how far each bone's own blobs have dissolved, 0 (whole) to 1 (gone); see dissolve.ts. Children don't inherit it. */
+  /**
+   * Pose: how far each bone's own blobs have dissolved, 0 (whole) to 1 (gone); see dissolve.ts. Under 0, how far they
+   * rustle instead, as minus that (rustle.ts). Children don't inherit it.
+   */
   readonly gone: Float32Array
-  /** Pose: how far each bone's blobs drift up as they dissolve, in world units. */
+  /** Pose: how far each bone's blobs drift up as they dissolve, in world units; or, rustling, where in its beat the bone is (0 to 1). */
   readonly lift: Float32Array
 
   /** Output, per bone: skin matrix (16), skin rotation quaternion (4), skin uniform scale (1). */
@@ -344,7 +348,7 @@ export function quatMat3(q: ArrayLike<number>): number[] {
  *   offset into `bones`) in w;
  * - `skin`: two words per blob, four joint bytes then four weight bytes summing to 255;
  * - `bones`: 20 floats per bone, the first 16 its column-major skin matrix, with how far the bone has dissolved
- *   and its drift (dissolve.ts) in the matrix's unused slots 7 and 11.
+ *   and its drift (dissolve.ts) in the matrix's unused slots 7 and 11, or, under 0, how far it rustles and its beat (rustle.ts).
  *
  * Writes xyz into `out` (3 floats per blob). Matches `skinBlob`'s center, plus a dissolving blob's drift.
  */
@@ -363,10 +367,12 @@ export function skinCenters(src: Float32Array, skin: Uint32Array, bones: Float32
       oz += w * (bones[m + 2] * x + bones[m + 6] * y + bones[m + 10] * z + bones[m + 14])
     }
     if (gone > 0) { dissolved(i, gone, lift, DRIFT); ox += DRIFT[1]; oy += DRIFT[2]; oz += DRIFT[3] }
+    else if (gone < 0) { rustled(i, gone, lift, SHOOK); ox += SHOOK[0]; oy += SHOOK[1]; oz += SHOOK[2] }
     out[i * 3] = ox; out[i * 3 + 1] = oy; out[i * 3 + 2] = oz
   }
 }
 const DRIFT = new Float32Array(4)
+const SHOOK = new Float32Array(3)
 
 /** A point carried by bone `bone`'s current pose: where its rest position `p` has moved to. */
 export function posedPoint(sk: { matrix: ArrayLike<number> }, bone: number, p: ArrayLike<number>): [number, number, number] {

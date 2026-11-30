@@ -542,10 +542,25 @@ export class Stage {
 
   /**
    * Takes one actor's colors and opacities again after they were changed in place (the one shown or one of its
-   * `extras`), when nothing moved: a floor that scorches.
+   * `extras`), when nothing moved: a floor that scorches. Given `from` and `to`, only those of its blobs go up (the
+   * light thrown off water, caustics.ts). The shown actor's colors go up through `tint`'s painter while one is on.
    */
-  recolor(actor: Actor) {
-    this.world?.recolor(actor)
+  recolor(actor: Actor, from?: number, to?: number) {
+    const { world, painter } = this
+    if (!world) return
+    if (actor === this.actor && painter) {
+      // the actor shown under `tint`: its changed colors go up painted, and its own stay on the CPU
+      const c = actor.blobs.color, o = actor.blobs.opacity
+      const a = Math.max(0, from ?? 0), b = Math.min(actor.blobs.count, to ?? actor.blobs.count)
+      const own = c.slice(a * 3, b * 3), solid = o.slice(a, b)
+      for (let i = a; i < b; i++) {
+        const k = i - a, p = painter([own[k * 3], own[k * 3 + 1], own[k * 3 + 2]], i)
+        c[i * 3] = p[0]; c[i * 3 + 1] = p[1]; c[i * 3 + 2] = p[2]
+        if (p.length > 3) o[i] = solid[k] * p[3]
+      }
+      world.recolor(actor, from, to)
+      c.set(own, a * 3); o.set(solid, a)
+    } else world.recolor(actor, from, to)
     this.pending = Math.max(this.pending, 2)
   }
 

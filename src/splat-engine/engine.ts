@@ -23,6 +23,7 @@ import { RadixSort } from './radix.ts'
 /** Either depth sort: the counting sort over bins, or the full radix sort. */
 type Sorter = DepthSort | RadixSort
 import { DISSOLVE_ASIDE, DISSOLVE_SOFT, DISSOLVE_TURN, DISSOLVE_WAY, dissolved } from './dissolve.ts'
+import { RUSTLE_BEAT, RUSTLE_BEATS, RUSTLE_UP, RUSTLE_WAY, rustled } from './rustle.ts'
 import { MERGE_BAND, MERGE_PX, levelWeight } from './merge.ts'
 import { FAR_BAND, FAR_SPREAD, detailFor, lodRank, screenRadius, type DetailRule, type FarRule } from './lod.ts'
 import { CLEAN_MARGIN, MAX_EDITS, blobReach, editAt, type ShapeEdit } from './edit.ts'
@@ -661,15 +662,24 @@ export class SplatWorld extends Mesh {
 
   /**
    * Takes one actor's colors and opacities again after they were changed in place, when nothing moved
-   * (a floor that scorches): only the color buffer goes up again.
+   * (a floor that scorches): only the color buffer goes up again. Given `from` and `to`, only those of its blobs
+   * (from its first) are taken, and on WebGPU only that stretch of the buffer goes up.
    */
-  recolor(actor: Actor) {
+  recolor(actor: Actor, from?: number, to?: number) {
     const ai = this.actors.indexOf(actor)
     if (ai < 0) throw new Error('recolor: not an actor of this world')
     let at = 0
     for (let j = 0; j < ai; j++) at += this.actors[j].blobs.count
-    packColors(actor.blobs, this.buf.colorAttr.array as Uint32Array, at)
-    bump(this.buf.colorAttr)
+    if (from === undefined && to === undefined) {
+      packColors(actor.blobs, this.buf.colorAttr.array as Uint32Array, at)
+      bump(this.buf.colorAttr)
+    } else {
+      // only a stretch of its blobs changed (the caustics' receivers): only that stretch goes up
+      const a = Math.max(0, from ?? 0), b = Math.min(actor.blobs.count, to ?? actor.blobs.count)
+      if (b <= a) return
+      packColors(actor.blobs, this.buf.colorAttr.array as Uint32Array, at, a, b)
+      this.part(this.buf.colorAttr, at + a, b - a)
+    }
     this.lightsDirty = true
   }
 
@@ -1116,6 +1126,9 @@ export class SplatWorld extends Mesh {
         for (let j = 0; j < 4; j++) { const bn = skin.joints[k * 4 + j]; gone += w[j] * skeleton.gone[bn]; lift += w[j] * skeleton.lift[bn] }
         const [left, dx, dy, dz] = dissolved(i, gone, lift)
         center[i * 4] += dx; center[i * 4 + 1] += dy; center[i * 4 + 2] += dz
+        // and rustling: trembling where it stands
+        const [rx, ry, rz] = rustled(i, gone, lift)
+        center[i * 4] += rx; center[i * 4 + 1] += ry; center[i * 4 + 2] += rz
         // level of detail, as the GPU does it: left out (no size), or grown to cover for those that are
         let f = (lodRank(i) < drop ? 0 : 1 / Math.max(1 - drop, 1e-4)) * left * left
         // shape edits, as the GPU does them: a cut blob has no size
@@ -1261,9 +1274,9 @@ function packShape(blobs: Blobs, bone0: number, at: number, center: Float32Array
 }
 
 /** A set of blobs' colors (linear) and opacities as one word each, written from blob `at` on. */
-function packColors(blobs: Blobs, color: Uint32Array, at: number) {
+function packColors(blobs: Blobs, color: Uint32Array, at: number, from = 0, to = blobs.count) {
   const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
-  for (let k = 0; k < blobs.count; k++) {
+  for (let k = from; k < to; k++) {
     color[at + k] = (byte(srgbToLinear(blobs.color[k * 3])) | (byte(srgbToLinear(blobs.color[k * 3 + 1])) << 8) |
       (byte(srgbToLinear(blobs.color[k * 3 + 2])) << 16) | (byte(blobs.opacity[k]) << 24)) >>> 0
   }
@@ -1686,6 +1699,12 @@ function deformBlob(buf: ReturnType<typeof makeBuffers>, i: N, mode: SkinMode, M
   const way = lodRankNode(uint(i).bitXor(uint(DISSOLVE_WAY))).mul(Math.PI * 2).toVar()
   const drift = going.mul(lift).toVar()
   world.addAssign(vec3(cos(way).mul(DISSOLVE_ASIDE), turnOf.add(0.5), sin(way).mul(DISSOLVE_ASIDE)).mul(drift))
+  // rustling (rustle.ts `rustled` is the twin): `gone` under 0 is how far each blob trembles, `lift` where in its beat the bone is
+  const shake = max(gone.negate(), 0).toVar()
+  const shakeWay = lodRankNode(uint(i).bitXor(uint(RUSTLE_WAY))).mul(Math.PI * 2).toVar()
+  const shakeAt = lodRankNode(uint(i).bitXor(uint(RUSTLE_BEAT))).toVar()
+  const shook = sin(lift.mul(floor(shakeAt.mul(RUSTLE_BEATS)).add(1)).add(shakeAt).mul(Math.PI * 2)).mul(shake).toVar()
+  world.addAssign(vec3(cos(shakeWay), sin(shakeWay.mul(2)).mul(RUSTLE_UP), sin(shakeWay)).mul(shook))
   f.mulAssign(float(1).sub(going).mul(float(1).sub(going)))
   // shape edits: a cut blob has no size either (with clean cuts, only one well inside the cut: the draw trims the rest)
   f.mulAssign(editsAt(buf.edits, world, buf.edits.clean.mul(CLEAN_MARGIN).mul(sqrt(max(e('x', 'x').add(e('y', 'y')).add(e('z', 'z')), 0)))).keep)
