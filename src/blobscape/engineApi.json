@@ -461,10 +461,10 @@
       },
       {
        "name": "recolor",
-       "doc": "Takes one actor's colors and opacities again after they were changed in place (the one shown or one of its\n`extras`), when nothing moved: a floor that scorches.",
+       "doc": "Takes one actor's colors and opacities again after they were changed in place (the one shown or one of its\n`extras`), when nothing moved: a floor that scorches. Given `from` and `to`, only those of its blobs go up (the\nlight thrown off water, caustics.ts). The shown actor's colors go up through `tint`'s painter while one is on.",
        "signatures": [
         {
-         "code": "recolor(actor: StageActor): void"
+         "code": "recolor(actor: StageActor, from?: number, to?: number): void"
         }
        ]
       },
@@ -1422,10 +1422,10 @@
       },
       {
        "name": "recolor",
-       "doc": "Takes one actor's colors and opacities again after they were changed in place, when nothing moved\n(a floor that scorches): only the color buffer goes up again.",
+       "doc": "Takes one actor's colors and opacities again after they were changed in place, when nothing moved\n(a floor that scorches): only the color buffer goes up again. Given `from` and `to`, only those of its blobs\n(from its first) are taken, and on WebGPU only that stretch of the buffer goes up.",
        "signatures": [
         {
-         "code": "recolor(actor: Actor): void"
+         "code": "recolor(actor: Actor, from?: number, to?: number): void"
         }
        ]
       },
@@ -1847,13 +1847,13 @@
        "name": "gone",
        "readonly": true,
        "type": "Float32Array",
-       "doc": "Pose: how far each bone's own blobs have dissolved, 0 (whole) to 1 (gone); see dissolve.ts. Children don't inherit it."
+       "doc": "Pose: how far each bone's own blobs have dissolved, 0 (whole) to 1 (gone); see dissolve.ts. Under 0, how far they\nrustle instead, as minus that (rustle.ts). Children don't inherit it."
       },
       {
        "name": "lift",
        "readonly": true,
        "type": "Float32Array",
-       "doc": "Pose: how far each bone's blobs drift up as they dissolve, in world units."
+       "doc": "Pose: how far each bone's blobs drift up as they dissolve, in world units; or, rustling, where in its beat the bone is (0 to 1)."
       },
       {
        "name": "matrix",
@@ -2047,7 +2047,7 @@
     {
      "name": "skinCenters",
      "kind": "function",
-     "doc": "Moves only the centers of many blobs, fast: what the sort needs on the CPU\nwhen the GPU does the rest of the skinning. No allocation per blob.\n\n- `src`: rest centers as vec4s, with each blob's first bone (its actor's\n  offset into `bones`) in w;\n- `skin`: two words per blob, four joint bytes then four weight bytes summing to 255;\n- `bones`: 20 floats per bone, the first 16 its column-major skin matrix, with how far the bone has dissolved\n  and its drift (dissolve.ts) in the matrix's unused slots 7 and 11.\n\nWrites xyz into `out` (3 floats per blob). Matches `skinBlob`'s center, plus a dissolving blob's drift.",
+     "doc": "Moves only the centers of many blobs, fast: what the sort needs on the CPU\nwhen the GPU does the rest of the skinning. No allocation per blob.\n\n- `src`: rest centers as vec4s, with each blob's first bone (its actor's\n  offset into `bones`) in w;\n- `skin`: two words per blob, four joint bytes then four weight bytes summing to 255;\n- `bones`: 20 floats per bone, the first 16 its column-major skin matrix, with how far the bone has dissolved\n  and its drift (dissolve.ts) in the matrix's unused slots 7 and 11, or, under 0, how far it rustles and its beat (rustle.ts).\n\nWrites xyz into `out` (3 floats per blob). Matches `skinBlob`'s center, plus a dissolving blob's drift.",
      "signatures": [
       {
        "code": "skinCenters(src: Float32Array, skin: Uint32Array, bones: Float32Array, count: number, out: Float32Array): void"
@@ -4118,6 +4118,12 @@
        "optional": true,
        "type": "number",
        "doc": "Foam where the water strikes what stands in it (a post, a rock, a bank): it gathers where the surge against a\nwall runs up fast, spreads a little and fades over a second or two, and the surface is drawn white under it.\n`foam` is how readily it gathers, 0 (none, when left out) to 4; 1 suits swells against posts."
+      },
+      {
+       "name": "caustics",
+       "optional": true,
+       "type": "true | { strength?: number; reach?: number }",
+       "doc": "Caustics (caustics.ts, a shared recipe): the light the scene's lamps throw off the moving water onto what stands\nround it, a net of bright lines that moves with the ripples on walls, posts and the underside of a bridge. `true`\nfor the usual, or `strength` (0 to 3, 1 when left out) times as bright and `reach` (0.1 to 2, 0.7 when left out)\nhow far above the water and out past it blobs take it. Only lamps over the water throw any; drawn on the blobs'\nown colors, so every style but Blocks shows it."
       }
      ]
     },
@@ -4497,8 +4503,8 @@
     {
      "name": "SpeckKind",
      "kind": "type",
-     "doc": "What a swarm does: `dust` hangs and twinkles, `embers` rise and fade, `rain` falls fast as streaks, `snow` falls\nslowly and sways, `leaves` flutter down, `fireflies` wander and blink, `bubbles` rise and wobble.",
-     "type": "\"dust\" | \"embers\" | \"rain\" | \"snow\" | \"leaves\" | \"fireflies\" | \"bubbles\""
+     "doc": "What a swarm does: `dust` hangs and twinkles, `embers` rise and fade, `rain` falls fast as streaks, `snow` falls\nslowly and sways, `leaves` flutter down, `fireflies` wander and blink, `bubbles` rise and wobble, `smoke` rises in a\ncurling column of puffs that swell as they climb and thin away at its top, leaning downwind in a wind.",
+     "type": "\"dust\" | \"embers\" | \"rain\" | \"snow\" | \"leaves\" | \"fireflies\" | \"bubbles\" | \"smoke\""
     },
     {
      "name": "LitWhen",
@@ -4748,7 +4754,7 @@
      "name": "PaintDoc",
      "kind": "type",
      "doc": "A part's paint: one color, or a pattern of several.",
-     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] }"
+     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] } | { kind: \"weathered\"; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }"
     },
     {
      "name": "During",
@@ -4760,7 +4766,7 @@
      "name": "MoveDoc",
      "kind": "type",
      "doc": "Every move repeats a whole number of `times` in the loop (or in its `during`), so the scene loops.",
-     "type": "{ kind: \"spin\"; bone: string; axis: MoveAxis; times: number; phase?: number; during?: During; wind?: number } | { kind: \"sway\"; bone: string; axis: MoveAxis; degrees: number; times: number; phase?: number; during?: During; wind?: number } | { kind: \"bob\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"drift\"; bone: string; by: Vec3; times: number; grow?: [number, number]; phase?: number; during?: During } | { kind: \"pulse\"; bone: string; size: [number, number]; times: number; phase?: number; during?: During } | { kind: \"sprout\"; bone: string; times: number; phase?: number; during?: During; rise?: number; fall?: number } | { kind: \"pass\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"dissolve\"; bone: string; times: number; by?: number; phase?: number; during?: During; rise?: number; fall?: number }"
+     "type": "{ kind: \"spin\"; bone: string; axis: MoveAxis; times: number; phase?: number; during?: During; wind?: number } | { kind: \"sway\"; bone: string; axis: MoveAxis; degrees: number; times: number; phase?: number; during?: During; wind?: number } | { kind: \"bob\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"drift\"; bone: string; by: Vec3; times: number; grow?: [number, number]; phase?: number; during?: During } | { kind: \"pulse\"; bone: string; size: [number, number]; times: number; phase?: number; during?: During } | { kind: \"sprout\"; bone: string; times: number; phase?: number; during?: During; rise?: number; fall?: number } | { kind: \"pass\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"dissolve\"; bone: string; times: number; by?: number; phase?: number; during?: During; rise?: number; fall?: number } | { kind: \"rustle\"; bone: string; by: number; times: number; phase?: number; during?: During; wind?: number }"
     },
     {
      "name": "FireDoc",
@@ -4909,6 +4915,16 @@
      "signatures": [
       {
        "code": "checkScene(doc: unknown): string[]"
+      }
+     ]
+    },
+    {
+     "name": "stainAt",
+     "kind": "function",
+     "doc": "How much of a weathered paint's stain lies at `q` on a face turned `n` (0 to 1): streaks down from under each\nledge, blotches and a damp line, each a grid `cell` at a time. Pure, for `toPaint` and its test.",
+     "signatures": [
+      {
+       "code": "stainAt(p: { kind: \"weathered\"; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }, q: Vec3, n: Vec3, cell: number): number"
       }
      ]
     },
@@ -5203,6 +5219,12 @@
        "doc": "How readily foam gathers where the water strikes something standing in it: 0 for none."
       },
       {
+       "name": "caustics",
+       "optional": true,
+       "type": "{ strength?: number; reach?: number }",
+       "doc": "How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is."
+      },
+      {
        "name": "lava",
        "optional": true,
        "type": "LavaPlan",
@@ -5307,6 +5329,24 @@
      "kind": "const",
      "doc": "How much further than a falling leaf drifts a gale carries a leaf it shakes loose: off and away.",
      "type": "2"
+    },
+    {
+     "name": "SMOKE_CURL",
+     "kind": "const",
+     "doc": "How far a puff of smoke curls out from its column by the top.",
+     "type": "0.05"
+    },
+    {
+     "name": "SMOKE_GROW",
+     "kind": "const",
+     "doc": "A puff of smoke's size at its source and at the top of its climb, as shares of the swarm's `size`.",
+     "type": "[number, number]"
+    },
+    {
+     "name": "SMOKE_LEAN",
+     "kind": "const",
+     "doc": "How far smoke leans downwind: the wind's carry times this, a unit of climb.",
+     "type": "0.8"
     },
     {
      "name": "sprouted",
