@@ -95,6 +95,7 @@ const parts: PartDoc[] = [
   { shape: { kind: 'sphere', at: [sx - 0.01, sy + 0.4, sz], r: 0.1 }, paint: C.skin, bone: 'head', noShadow: true },
   { shape: { kind: 'ball', at: [sx + 0.05, sy + 0.42, sz], r: [0.075, 0.088, 0.09] }, paint: C.rockLow, bone: 'head', noShadow: true },
   { shape: { kind: 'sphere', at: [sx - 0.075, sy + 0.41, sz + 0.07], r: 0.018 }, paint: C.dark, bone: 'head', noShadow: true },
+  { shape: { kind: 'sphere', at: [sx - 0.075, sy + 0.41, sz - 0.07], r: 0.018 }, paint: C.dark, bone: 'head', noShadow: true },
   { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [sx - 0.01, sy + 0.47, sz], height: 0.025, r: 0.2 }, { kind: 'cylinder', at: [sx - 0.01, sy + 0.48, sz], height: 0.08, r: 0.1, rTop: 0.085 }] }, paint: { kind: 'split', axis: 'y', at: sy + 0.5, below: C.straw, above: { kind: 'split', axis: 'y', at: sy + 0.525, below: C.red, above: C.straw } }, bone: 'head', noShadow: true },
   { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [SHOULDER[0], SHOULDER[1], sz + 0.08], to: [HAND[0], HAND[1], sz + 0.04], r: 0.034 }, { kind: 'cone', from: [SHOULDER[0], SHOULDER[1], sz - 0.08], to: [HAND[0], HAND[1], sz - 0.04], r: 0.034 }] }, paint: { kind: 'split', axis: 'x', at: sx - 0.1, below: C.skin, above: C.red }, bone: 'arms', noShadow: true, touches: true },
   { shape: { kind: 'cone', from: [HAND[0] + 0.07 * Math.sin((ROD_REST * Math.PI) / 180), HAND[1] - 0.07 * Math.cos((ROD_REST * Math.PI) / 180), sz], to: TIP, r: 0.016, rTo: 0.008 }, paint: C.rockMid, bone: 'arms', noShadow: true, touches: true },
