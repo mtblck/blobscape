@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
 import type { PixelLook, Rgb } from '../splat-core/pixel.ts'
@@ -109,7 +110,7 @@ export function LavaLamp() {
         s.onFirstFrame = () => setDrawn(true)
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the lava lamp needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the lava lamp needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen])
 

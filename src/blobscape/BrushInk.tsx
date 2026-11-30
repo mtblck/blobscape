@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
 import { recordClip } from '../splat-engine/glb.ts'
@@ -161,7 +162,7 @@ export function DrawnPage({ def }: { def: DrawnPageDef }) {
         s.onFirstFrame = () => setDrawn(true)
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the engine needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the engine needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen])
 

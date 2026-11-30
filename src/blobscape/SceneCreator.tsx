@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
 import type { Vec3 } from '../splat-core/blobs.ts'
@@ -306,7 +307,7 @@ export function SceneCreator() {
         live = s
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the scene needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the scene needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen, webgl])
 

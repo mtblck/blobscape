@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
@@ -81,7 +82,7 @@ export function StyleMorph() {
         s.onFirstFrame = () => setDrawn(true)
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the engine needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the engine needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen])
 

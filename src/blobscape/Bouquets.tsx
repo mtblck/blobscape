@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
@@ -90,7 +91,7 @@ export function Bouquets() {
         s.onFirstFrame = () => setDrawn(true)
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the bouquet needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the bouquet needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen])
 

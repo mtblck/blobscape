@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Orbit } from '../splat-core/view.ts'
@@ -320,7 +321,7 @@ export function PixelDiorama() {
         const lose = s.renderer.onDeviceLost.bind(s.renderer)
         s.renderer.onDeviceLost = (info) => { lose(info); if (!gone) setLost(true) }
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the scene needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the scene needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen, webgl])
 

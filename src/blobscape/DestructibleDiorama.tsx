@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
 import { Skeleton, emptySkin } from '../splat-engine/rig.ts'
@@ -96,7 +97,7 @@ export function DestructibleDiorama() {
         s.onFirstFrame = () => setDrawn(true)
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which this scene needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('this scene needs')) })
     return () => { gone = true; live?.dispose() }
   }, [offscreen])
 

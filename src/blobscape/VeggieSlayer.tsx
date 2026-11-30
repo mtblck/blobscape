@@ -1,3 +1,4 @@
+import { startFailure } from '../shared/stale.tsx'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Slider, Toggle } from '../shared/ui.tsx'
@@ -129,7 +130,7 @@ export function VeggieSlayer() {
         s.onFirstFrame = () => setDrawn(true)
         s.setFloor(0)
         setStage(s)
-      }, (e: unknown) => { console.warn(e); setFailed('This browser could not start WebGPU or WebGL 2, which the game needs.') })
+      }, (e: unknown) => { console.warn(e); setFailed(startFailure('the game needs')) })
     return () => { gone = true; live?.dispose(); sounds.current.close() }
   }, [offscreen])
 
