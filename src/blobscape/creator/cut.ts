@@ -164,7 +164,8 @@ export function placedBuilt(made: Partial<Built> & Pick<Built, 'blobs' | 'skin' 
     b.quat.set(mulQ(t.q, b.quat.subarray(i * 4, i * 4 + 4)), i * 4)
   }
   const bones = made.skeleton.bones.map((x) => ({ ...x, head: t.point(x.head), tail: x.tail && t.point(x.tail) }))
-  return { blobs: b, skin: made.skin, skeleton: new Skeleton(bones), partOf: made.partOf ?? new Uint16Array(n), seen: made.seen, glow: made.glow, laid: made.laid }
+  // its rows are as much wider as it was sized, which blocks need to know or a creature set down big shows gaps
+  return { blobs: b, skin: made.skin, skeleton: new Skeleton(bones), partOf: made.partOf ?? new Uint16Array(n), seen: made.seen, glow: made.glow, laid: made.laid, grid: made.grid && made.grid * t.size }
 }
 
 /**

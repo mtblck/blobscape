@@ -492,3 +492,19 @@ test('leaves the wind shakes loose stay on the tree in a calm and a breeze, fall
   // windy, nothing carries them aside; a gale carries them a meter and more downwind
   assert.ok(windy.aside < 1e-9 && gale.aside > 1, `${windy.aside} windy, ${gale.aside} in a gale`)
 })
+
+test('floorboards paint checks, and a bad axis is caught', () => {
+  const floor = (axis?: string): SceneDoc => ({
+    name: 'Boards', loop: 4, palette: ['#d2a368', '#c08a3c', '#7a4a1c'],
+    camera: { target: [0, 0, 0], distance: 2, azimuth: 0, elevation: 30 },
+    parts: [{ shape: { kind: 'box', at: [0, -0.05, 0], half: [0.6, 0.05, 0.6] }, paint: { kind: 'boards', size: [0.5, 0.1], colors: ['#d2a368', '#c08a3c'], line: '#7a4a1c', axis: axis as 'x' } }],
+  })
+  assert.deepEqual(checkScene(floor()), [])
+  assert.deepEqual(checkScene(floor('z')), [])
+  assert.ok(checkScene(floor('y')).some((e) => e.endsWith(".axis: \"y\" must be 'x' or 'z'") || e.includes('.axis')))
+  // cut, its top shows the seam color and both board colors
+  const built = buildVoxels(compileScene(floor()).spec(0.03))
+  const tops = new Set<string>()
+  for (let i = 0; i < built.blobs.count; i++) if (built.blobs.center[i * 3 + 1] > -0.01) tops.add([0, 1, 2].map((k) => Math.round(built.blobs.color[i * 3 + k] * 8)).join())
+  assert.ok(tops.size >= 3)
+})

@@ -74,6 +74,8 @@ export interface Actor {
   lies?: boolean
   /** The side of its cubes while the stage draws blocks (`setBlocks`), where it was cut on a grid of its own; left out, the look's `cell`. */
   blockCell?: number
+  /** The side of the grid its blobs stand on (voxel.ts `Built.grid`): blocks finer than that fill each blob's square, so its rows never show as gaps (blocks.ts `BlockSource.grid`). */
+  grid?: number
   /** While the stage draws blocks, the square (x and z, rest units) whose cubes are not drawn, where a finer cut is laid in (blocks.ts `BlockSource.hole`). */
   hole?: BlockHole
   /** Its blobs never change in place, so while the stage draws blocks its cubes are made once and kept (blocks.ts `BlockSource.keepCubes`). */

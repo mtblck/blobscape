@@ -89,13 +89,23 @@ export interface SceneDoc {
    */
   huge?: boolean
   /**
-   * The grid it is cut on, as a share of the detail's own: 0.5 to 1, 1 when left out. A small subject in a scene of
+   * The grid it is cut on, as a share of the detail's own: 0.5 to 1.5, 1 when left out. A small subject in a scene of
    * open water or sky (the lighthouse on its rock) takes a finer grid, so its bricks and windows get as many cells as
-   * a bigger subject's would. It costs blobs: 0.72 is about twice as many.
+   * a bigger subject's would. It costs blobs: 0.72 is about twice as many. A scene of big surfaces seen from both
+   * sides (a room seen as a dollhouse) takes a coarser one, or its finest detail passes what a phone holds.
    */
   grid?: number
-  /** Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop. */
+  /**
+   * Where the view starts. `swing` rocks it gently from side to side by that many degrees, once a loop.
+   */
   camera: Orbit & { swing?: number }
+  /**
+   * For a scene inside a room with a window: the stretch of the outdoors seen through it, a square `at` [x, z] with
+   * `half` its half side, open to the sky up to `top`. The shared weather falls and lies only there, so it rains
+   * outside the window and never in the room, and the scene keeps its time of day and weather though its land is
+   * `indoor`.
+   */
+  outdoors?: { at: [number, number]; half: number; top: number }
   /** Things that move. The land itself needs none: parts with no bone stand still. */
   bones?: BoneDoc[]
   /** Everything in the scene, each a shape with its paint. */
@@ -291,6 +301,12 @@ export interface AirDoc {
   mist?: MistDoc[]
   /** Beams of light, as from a window or a gap in the leaves, at most six: what they land on is lit by them. */
   shafts?: ShaftDoc[]
+  /**
+   * Windows the sun comes in through, at most four: their beams are not written down or baked into what they land on
+   * but worked out from where the sun stands at the moment (a time of day moves them, the dark puts them out), and
+   * drawn as light in dusty air with a pool where they land and dust drifting in them (sunbeams.ts `SceneBeams`).
+   */
+  windows?: WindowDoc[]
   /** Swarms of small things, each moving on its own, at most eight swarms and 300 specks in all. */
   specks?: SpeckDoc[]
 }
@@ -319,6 +335,38 @@ export interface ShaftDoc {
   color: string
   /** How bright, 0 to 1 (0.6 when left out). */
   strength?: number
+  /**
+   * How much the beam is seen in the air itself, as light through dust, 0 to 1 (0, only what it lands on, when left
+   * out): faint blobs along it and a pool of light where it lands, drawn by sunbeams.ts `SceneBeams` beside the scene
+   * (so every style shows them, blocks too), which cloud over the sky puts out.
+   */
+  seen?: number
+  /** When it shines (rule 14): a beam of sunlight is `'day'`. Left out, always. */
+  lit?: LitWhen
+}
+
+/** A window the sun comes in through (`AirDoc.windows`). */
+export interface WindowDoc {
+  /** Its middle. */
+  at: Vec3
+  /** Half its width along the wall and half its height. */
+  half: [number, number]
+  /** The axis the wall runs across: 'z' for a wall facing along z (running along x), 'x' for one facing along x. */
+  facing: 'x' | 'z'
+  /** The beams' color. */
+  color: string
+  /** How bright the pool where they land is, 0 to 1 (0.6 when left out). */
+  strength?: number
+  /** How much they are seen in the air, 0 to 1 (0.5 when left out). */
+  seen?: number
+  /** How many beams side by side across it, 1 to 4 (2): one a pane, say. */
+  across?: number
+  /** The height of the floor they land on (0). */
+  floor?: number
+  /** How many motes of dust drift in each beam, 0 to 60 (24 when left out). */
+  motes?: number
+  /** When the sun comes in (rule 14): `'day'` when left out. */
+  lit?: LitWhen
 }
 
 /**
@@ -385,6 +433,12 @@ export interface BoneDoc {
    * for search, and qualities the shared recipes act on (leafy, evergreen, floats).
    */
   tags?: Tag[]
+  /**
+   * A wall of a room seen from outside, as a dollhouse's (Matt, 2026-11-29): it is taken away (size 0) whenever the
+   * view looks at the room from its side, so the room is open toward the eye however the view turns. Its outside is
+   * the way from the view's target to the bone's place, on the level, so put the bone at the wall's middle.
+   */
+  cutaway?: boolean
 }
 
 /** An axis a bone turns about: 'x', 'y' or 'z', or any way as [x, y, z] (a prop set down turned writes one). */
@@ -426,6 +480,11 @@ export interface PartDoc {
    * each lose the face inside the other and leave a hole (Matt saw black windows by day, 2026-11-21).
    */
   laid?: boolean
+  /**
+   * Never seen from below (a dollhouse's floor slab, a tabletop on legs): cells facing down are left out, as a
+   * cutaway wall's outside is (`AWAY_FACING`). Light and shadows still go by the whole shape.
+   */
+  noUnderside?: boolean
   /** A color that gathers in its corners and cracks, as moss or soot does. */
   grime?: string
   /** Takes none of the scene's `cover`: water, glass, a fresh fire. */
@@ -587,6 +646,11 @@ export type PaintDoc =
   | { kind: 'bands'; axis: 'x' | 'y' | 'z'; size: number; colors: string[] }
   /** Courses of bricks, tiles or planks: `size` is [length, height], `line` the color between them. */
   | { kind: 'bricks'; size: [number, number]; colors: string[]; line: string }
+  /**
+   * Floorboards seen from above: rows `size[1]` wide running along `axis` (x when left out), each board `size[0]`
+   * long and a color of its own, the ends staggered row to row, `line` the seam between. For a floor or a deck.
+   */
+  | { kind: 'boards'; size: [number, number]; colors: string[]; line: string; axis?: 'x' | 'z' }
   /** Six-sided cells `size` across, as honeycomb, scales or paving: each cell picks a color (earlier ones commoner), with `line` between cells and, if given, `deep` in the middle of each, which reads as a hollow. */
   | { kind: 'hex'; size: number; colors: string[]; line: string; deep?: string }
   /** Small flecks: each cell of `size` picks one color; earlier colors are commoner. */
@@ -681,6 +745,8 @@ export interface FireDoc {
   lit?: LitWhen
   /** Another fire of the same size burns differently with another seed. */
   seed?: number
+  /** Under a roof (a hearth, a lantern): rain, snow and wind never reach it, so it burns as it is whatever the weather. */
+  sheltered?: boolean
 }
 
 /** The colors of a fire when a scene names none: deep orange, orange, yellow, white-hot. */
@@ -912,7 +978,7 @@ export function checkScene(doc: unknown): string[] {
   opt(doc.skyReach, 'skyReach', 0.05, 1)
   opt(doc.disc, 'disc', 0.4, 1)
   for (const k of ['trueShell', 'big', 'huge']) if (doc[k] !== undefined && typeof doc[k] !== 'boolean') bad(k, 'must be true or false')
-  opt(doc.grid, 'grid', 0.5, 1)
+  opt(doc.grid, 'grid', 0.5, 1.5)
   if (doc.look !== undefined) {
     if (!obj(doc.look)) bad('look', 'must be an object')
     else {
@@ -938,6 +1004,14 @@ export function checkScene(doc: unknown): string[] {
     num(doc.camera.elevation, 'camera.elevation', -10, 89)
     opt(doc.camera.swing, 'camera.swing', 0, 60)
   }
+  if (doc.outdoors !== undefined) {
+    if (!obj(doc.outdoors)) bad('outdoors', 'must be an object')
+    else {
+      const o = doc.outdoors
+      if (!Array.isArray(o.at) || o.at.length !== 2 || o.at.some((v: unknown) => typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > REACH)) bad('outdoors.at', `must be [x, z] within ${REACH} of the middle`)
+      num(o.half, 'outdoors.half', 0.3, REACH); num(o.top, 'outdoors.top', 0.2, REACH * 2)
+    }
+  }
 
   const names = new Set<string>()
   // bones marked as props, and those riding on them
@@ -957,6 +1031,7 @@ export function checkScene(doc: unknown): string[] {
         else propNames.add(b.prop)
         if (typeof b.parent === 'string' && marked.has(b.parent)) bad(`${at}.prop`, `rides on '${b.parent}', which is a prop already: mark one or the other`)
       }
+      if (b.cutaway !== undefined && typeof b.cutaway !== 'boolean') bad(`${at}.cutaway`, 'must be true or false')
       if (b.tags !== undefined) {
         if (b.prop === undefined) bad(`${at}.tags`, 'only a bone marked as a prop takes tags')
         checkTags(b.tags, `${at}.tags`, bad)
@@ -1174,6 +1249,7 @@ export function checkScene(doc: unknown): string[] {
     switch (p.kind) {
       case 'bands': axis(p.axis, `${at}.axis`); num(p.size, `${at}.size`, 0.005, REACH); hexes(p.colors, `${at}.colors`, 2, 8); break
       case 'bricks': vec(p.size, `${at}.size`, 0.01, REACH, 2); hexes(p.colors, `${at}.colors`, 1, 8); hex(p.line, `${at}.line`); break
+      case 'boards': vec(p.size, `${at}.size`, 0.01, REACH, 2); hexes(p.colors, `${at}.colors`, 1, 8); hex(p.line, `${at}.line`); if (p.axis !== undefined && p.axis !== 'x' && p.axis !== 'z') bad(`${at}.axis`, `${show(p.axis)} must be 'x' or 'z'`); break
       case 'hex': num(p.size, `${at}.size`, 0.03, REACH); hexes(p.colors, `${at}.colors`, 1, 8); hex(p.line, `${at}.line`); if (p.deep !== undefined) hex(p.deep, `${at}.deep`); break
       case 'key':
         if (!obj(p.colors) || !Object.keys(p.colors).length) bad(`${at}.colors`, 'must map letters to colors')
@@ -1226,7 +1302,7 @@ export function checkScene(doc: unknown): string[] {
     }
     if (piecesIn(p.paint) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
     if (p.bone !== undefined) bone(p.bone, `${at}.bone`)
-    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
+    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
     litWhen(p.lit, `${at}.lit`)
     if (p.unlit !== undefined) {
       if (p.lit === undefined) bad(`${at}.unlit`, 'is for a part that says when it is lit (lit)')
@@ -1393,6 +1469,7 @@ export function checkScene(doc: unknown): string[] {
       if (f.colors !== undefined) hexes(f.colors, `${at}.colors`, 4, 4)
       opt(f.sparks, `${at}.sparks`, 0, 8)
       litWhen(f.lit, `${at}.lit`)
+      if (f.sheltered !== undefined && typeof f.sheltered !== 'boolean') bad(`${at}.sheltered`, 'must be true or false')
       if (f.seed !== undefined && (typeof f.seed !== 'number' || !Number.isInteger(f.seed) || f.seed < 0 || f.seed > 9999)) bad(`${at}.seed`, 'must be a whole number from 0 to 9999')
     })
   }
@@ -1467,6 +1544,17 @@ export function checkScene(doc: unknown): string[] {
         if (!m) return
         const at = `air.shafts[${i}]`
         vec(m.from, `${at}.from`); vec(m.to, `${at}.to`); num(m.r, `${at}.r`, 0.02, 1); hex(m.color, `${at}.color`); opt(m.strength, `${at}.strength`, 0, 1)
+        opt(m.seen, `${at}.seen`, 0, 1)
+        litWhen(m.lit, `${at}.lit`)
+      })
+      list(air.windows, 'air.windows', 4).forEach((m, i) => {
+        if (!m) return
+        const at = `air.windows[${i}]`
+        vec(m.at, `${at}.at`); hex(m.color, `${at}.color`)
+        if (!Array.isArray(m.half) || m.half.length !== 2 || m.half.some((v: unknown) => typeof v !== 'number' || !(v >= 0.05 && v <= 3))) bad(`${at}.half`, 'must be [half width, half height], each 0.05 to 3')
+        if (m.facing !== 'x' && m.facing !== 'z') bad(`${at}.facing`, `${show(m.facing)} must be 'x' or 'z'`)
+        opt(m.strength, `${at}.strength`, 0, 1); opt(m.seen, `${at}.seen`, 0, 1); opt(m.across, `${at}.across`, 1, 4); opt(m.floor, `${at}.floor`, -REACH, REACH); opt(m.motes, `${at}.motes`, 0, 60)
+        litWhen(m.lit, `${at}.lit`)
       })
       let specks = 0
       list(air.specks, 'air.specks', 8).forEach((m, i) => {
@@ -1649,6 +1737,18 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
         return cs[Math.floor(hash(row, col, 1) * cs.length)]
       }
     }
+    case 'boards': {
+      const cs = p.colors.map(unit), line = unit(p.line)
+      const long = Math.max(p.size[0], cell * 4), wide = Math.max(p.size[1], cell * 2.5), alongX = p.axis !== 'z'
+      return (q) => {
+        const u = alongX ? q[0] : q[2], v = alongX ? q[2] : q[0]
+        const row = Math.floor(v / wide), fv = v / wide - row
+        // the ends move along by a share of a board that changes row to row, as boards are laid
+        const along = u / long + hash(row, 0, 5), col = Math.floor(along), fu = along - col
+        if (fv < Math.min(0.3, (cell * 0.7) / wide) || fu < Math.min(0.15, (cell * 0.7) / long)) return line
+        return cs[Math.floor(hash(row, col, 6) * cs.length)]
+      }
+    }
     case 'hex': {
       const cs = p.colors.map(unit), line = unit(p.line), deep = p.deep === undefined ? undefined : unit(p.deep)
       // wide enough that the line, the cell and its hollow each get a grid cell
@@ -1767,6 +1867,12 @@ export interface CompiledScene {
    * (`SkyState.wind`); left out, it is told from how far the wind carries.
    */
   blow(sk: Skeleton, t: number, wind: readonly [number, number], wrap?: { at: readonly [number, number]; half: number }, level?: number): void
+  /**
+   * Takes away (size 0) each wall marked `cutaway` that stands between the view and the room: the bone's place lies
+   * the way the eye is from `target` (on the level), so a room seen from outside is open toward the eye as a
+   * dollhouse's is. Call it after posing and before `sk.update()`.
+   */
+  cutAway(sk: Skeleton, eye: readonly [number, number, number], target: readonly [number, number, number]): void
   /** The scene's live lights at a time, in seconds. */
   lights(t: number): PointLight[]
   /** Distance haze, if the scene asks for it: the color (linear) and where it starts and would be total, in units past the view's target. */
@@ -1786,6 +1892,10 @@ export interface CompiledScene {
   water?: WaterPlan
   /** The scene's fires, with their defaults filled in: what `SceneFire` plays. */
   fires: FirePlan[]
+  /** Its beams of light seen in the air (`ShaftDoc.seen`), those shining as it was compiled: what `SceneBeams` draws. */
+  beams: ShaftDoc[]
+  /** Its windows the sun comes in through (`AirDoc.windows`), those shining as it was compiled: `SceneBeams` works their beams out for the sun of the moment. */
+  windows: WindowDoc[]
   /**
    * Raindrops of this scene's that come down on water over one loop (where it, or the `water` it was compiled with,
    * has some): where, when, and the share of its swarm before its speck (0 to 1), so a sky that shows only some of a
@@ -1872,6 +1982,8 @@ export interface FirePlan {
   sparks: number
   /** What tells it from another fire of the same size. */
   seed: number
+  /** Under a roof: the weather never reaches it. */
+  sheltered?: boolean
   /** The scene's lights that are this fire's (their places among `lights`), each with the flicker it falls back on, which the fire's own burning takes the place of. */
   lights: { index: number; flicker?: { by: number; times: number } }[]
 }
@@ -2298,6 +2410,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   const bankBone = (mi: number, k: number) => bones.findIndex((b) => b.name === `~mist${mi}-${k}`)
   const bankBones = banks.map((_, mi) => Array.from({ length: BANK_BONES }, (_, k) => bankBone(mi, k)))
   const haze = doc.air?.haze
+  const cutaways = (doc.bones ?? []).flatMap((b, i) => (b.cutaway ? [i + 1] : []))
+  // a cutaway wall is taken away whenever the view is outside it, so its outside is never seen and is not cut: the way
+  // out is the one `cutAway` tests, from the view's target to the wall's bone, on the level
+  const awayOf = new Map((doc.bones ?? []).flatMap((b): [string, Vec3][] => {
+    if (!b.cutaway) return []
+    const ox = b.at[0] - doc.camera.target[0], oz = b.at[2] - doc.camera.target[2], l = Math.hypot(ox, oz)
+    return l > 1e-6 ? [[b.name, [ox / l, 0, oz / l]]] : []
+  }))
 
   return {
     name: doc.name,
@@ -2306,8 +2426,10 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     swing: doc.camera.swing ?? 0,
     palette,
     bones,
+    beams: (doc.air?.shafts ?? []).filter((m) => (m.seen ?? 0) > 0),
+    windows: doc.air?.windows ?? [],
     fires: (doc.fires ?? []).map((f, i) => ({
-      at: f.at, r: f.r, height: f.height ?? f.r * 3.6, sparks: f.sparks ?? 1.5, seed: f.seed ?? i + 1,
+      at: f.at, r: f.r, height: f.height ?? f.r * 3.6, sparks: f.sparks ?? 1.5, seed: f.seed ?? i + 1, ...(f.sheltered ? { sheltered: true } : {}),
       colors: (f.colors ?? FIRE_COLORS).map((c) => unit(c)) as FirePlan['colors'],
       lights: lights.flatMap((l, index) => (l.fire === i ? [{ index, ...(l.flicker ? { flicker: l.flicker } : {}) }] : [])),
     })),
@@ -2335,7 +2457,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
         return {
         shape, color: t && typeof paint === 'function' ? (q: Vec3, n: Vec3) => paint(t.back(q), t.backDir(n)) : paint, bone: p.bone ?? 'land', glow: p.glow, laid: p.laid, noShadow: p.noShadow,
         grime: p.grime === undefined ? undefined : unit(p.grime), bare: p.bare,
-        glass: p.glass, strokes: p.strokes,
+        glass: p.glass, strokes: p.strokes, away: p.noUnderside ? [0, -1, 0] : awayOf.get(p.bone ?? 'land'),
         ink: p.ink && { kind: p.ink.kind, amount: p.ink.amount, color: p.ink.color === undefined ? undefined : unit(p.ink.color) },
         }
       })
@@ -2360,6 +2482,13 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const seen = new Set<number>()
       for (let i = 0; i < built.partOf.length; i++) seen.add(built.partOf[i])
       return doc.parts.map((_, i) => i).filter((i) => !seen.has(i))
+    },
+    cutAway(sk, eye, target) {
+      for (const k of cutaways) {
+        const at = bones[k].head
+        const ox = at[0] - target[0], oz = at[2] - target[2]
+        if (ox * (eye[0] - at[0]) + oz * (eye[2] - at[2]) > 0) sk.size[k] = 0
+      }
     },
     blow(sk, t, wind, wrap, given) {
       const u = t / doc.loop, carry = Math.hypot(wind[0], wind[1])
@@ -2533,7 +2662,7 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
   // the shared moon and stars wait for the night, and the sun for the day, as parts written out do
   const doc = withHeavens(given)
   const on = (w: LitWhen | undefined) => isLit(w, dark, lamps)
-  if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
+  if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.air?.windows ?? []).every((k) => on(k.lit ?? 'day')) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
   // a fire that is out is not there, and the lights that name the ones still burning follow them to their new places in the list
   const burning = (doc.fires ?? []).map((f) => on(f.lit)), moved = burning.map((_, i) => burning.slice(0, i).filter(Boolean).length)
   const added = new Set<string>()
@@ -2556,6 +2685,6 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
     parts,
     lights: doc.lights?.map((l) => { const { fire, ...rest } = l; const lit = on(l.lit) ? rest : { ...rest, strength: 0 }; return fire !== undefined && burning[fire] ? { ...lit, fire: moved[fire] } : lit }),
     ...(doc.fires ? { fires: doc.fires.filter((_, i) => burning[i]) } : {}),
-    air: doc.air && { ...doc.air, specks: doc.air.specks?.filter((k) => on(k.lit)) },
+    air: doc.air && { ...doc.air, specks: doc.air.specks?.filter((k) => on(k.lit)), shafts: doc.air.shafts?.filter((k) => on(k.lit)), windows: doc.air.windows?.filter((k) => on(k.lit ?? 'day')) },
   }
 }

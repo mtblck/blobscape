@@ -38,6 +38,11 @@ export interface WeatherScene {
   water?: SceneWater
   /** The way to the scene's sun, which shades snow lying on faces turned from it. */
   sun?: readonly [number, number, number]
+  /**
+   * For a room with a window (`SceneDoc.outdoors`): the square outside it, open to the sky up to `top`. Rain and snow
+   * fall over it alone, from that height, and snow lies only there, so nothing falls or lies in the room.
+   */
+  outdoors?: { at: readonly [number, number]; half: number; top: number }
   /** The scene's lights as it starts: snow melts round a warm one. */
   lights?: readonly { position: readonly number[]; color: readonly number[]; range: number }[]
 }
@@ -86,10 +91,12 @@ export class SceneWeather {
   constructor(d: WeatherScene, { overhead = true }: { overhead?: boolean } = {}) {
     const clouds = d.heavens?.clouds
     this.own = ownClouds(d)
-    this.overhead = overhead
-    const view0 = d.view, top = overhead ? cloudBase(view0) : aboveView(view0)
+    const out = d.outdoors
+    // clouds laid over a room would float inside it: seen from a room, only the sky through the window grays
+    this.overhead = overhead && !out
+    const view0 = d.view, top = out ? out.top : overhead ? cloudBase(view0) : aboveView(view0)
     // a scene that asks for clouds of its own colors has every cloud in them, so the few it has and a storm's many match
-    const docs = weatherDocs(view0, d.loop, { colors: clouds?.colors, glow: clouds?.glow }, top)
+    const docs = weatherDocs(view0, d.loop, { colors: clouds?.colors, glow: clouds?.glow }, top, out)
     const ground = d.ground ?? ((_x: number, _z: number, _top: number, bottom: number) => bottom)
     // a scene with water of its own: rain that comes down on it rings it, as the scene's own rain does
     const pond = d.water
@@ -107,7 +114,7 @@ export class SceneWeather {
     // (worked out a slice at a time, so the page carries on meanwhile)
     this.ready = pond ? pond.prepare(this.layers.rain.c.landed, RAIN_BANDS, WIND_WAY) : Promise.resolve()
     // snow lies wherever it lands, over the same stretch it falls on
-    const view = d.view, [tx, ty, tz] = view.target, radius = Math.max(0.8, view.distance * 0.45)
+    const view = d.view, [tx, ty, tz] = out ? [out.at[0], view.target[1], out.at[1]] : view.target, radius = out ? out.half : Math.max(0.8, view.distance * 0.45)
     // the square rain and snow fall over (`falling`): blown out of it, they come in at its other side
     this.square = { at: [tx, tz], half: radius }
     // on what moves too, riding the bone it lies on, where the scene says which that is
