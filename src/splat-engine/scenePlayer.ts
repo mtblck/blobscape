@@ -57,6 +57,8 @@ export interface PlayerOptions {
   /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
   water?: SceneWater | null
   fire?: SceneFire | null
+  /** Its sunbeams, likewise. */
+  beams?: SceneBeams | null
   /** How much cloud the scene has of its own, 0 to 1, where the page knows better than the scene's `heavens`. */
   clouds?: number
   /** Whether what floats rides the water on the scene's own bones (true when left out): false where the water was made for other bones than the ones posed. */
@@ -130,7 +132,7 @@ export class ScenePlayer {
   private fireClock = 0
   private out = 0
 
-  constructor(scene: PlayedScene, built: Built, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, clouds, floats = true, pokes = true, lights = true, steps }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Built, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, beams, clouds, floats = true, pokes = true, lights = true, steps }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
     this.scene = scene
     this.dressed = dressed
@@ -139,7 +141,7 @@ export class ScenePlayer {
     // its fires are blobs of their own too: hot gas carried up off each bed, kept as one loop
     this.fire = fire === undefined ? scene.fire?.() : fire ?? undefined
     // sunbeams seen in the air, and the pool of light each leaves on the floor
-    this.beams = scene.beams?.()
+    this.beams = beams === undefined ? scene.beams?.() : beams ?? undefined
     // rain, snow and clouds are actors of their own beside the scene's, made once a scene and shown by the sky's numbers
     // (a scene with clouds of its own has them drawn this way too, whatever the weather)
     if (weather && weather !== true) this.weather = weather
@@ -222,6 +224,9 @@ export class ScenePlayer {
     }
     if (o.lights) this.light(t, f.glow, host, f.shadows)
   }
+
+  /** The light the sky effect throws just now, for a page that gathers the lights itself. */
+  effectLights(): PointLight[] { return this.effect?.lights(this.out) ?? [] }
 
   /** Sets the scene's lights for a time and a Glow setting: its own, its fires' as bright as they burn, the sky effect's. */
   light(t: number, glow: number, host: PlayerHost, shadows = false) {

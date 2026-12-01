@@ -1,3 +1,4 @@
+import { SKY_EFFECTS, type SkyEffectId } from './skyEffects.ts'
 import type { Quat, Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { oklab } from '../splat-core/pixel.ts'
@@ -118,6 +119,8 @@ export interface ProjectLight {
    * a wind in place of the weather's own, and whether its clouds float over the scene. Nothing is cut again for it.
    */
   recipe?: ProjectWeather
+  /** Something happening in the sky behind the scene (skyEffects.ts: an aurora, a meteor shower), out at night under a clear enough sky. */
+  skyEffect?: SkyEffectId
 }
 
 /** A project's shared weather (`ProjectLight.recipe`). */
@@ -561,6 +564,7 @@ function checkLight(l: unknown, bad: (at: string, what: string) => void) {
   num(l.glow, 'light.glow', 0, 4)
   num(l.haze, 'light.haze', 0, 16)
   if (l.weather !== undefined && !['rain', 'snow', 'leaves'].includes(l.weather as string)) bad('light.weather', 'must be rain, snow or leaves')
+  if (l.skyEffect !== undefined && !SKY_EFFECTS.some((e) => e.id === l.skyEffect)) bad('light.skyEffect', `must be one of ${SKY_EFFECTS.map((e) => e.id).join(', ')}`)
   if (l.recipe !== undefined) {
     const r = l.recipe
     if (!isObj(r)) bad('light.recipe', 'must be { weather, clouds, wind, overhead }')
