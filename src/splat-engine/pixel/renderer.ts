@@ -1,3 +1,4 @@
+import { SCREEN_FRAG, screenFont, screenUniforms, type ScreenLook } from './screens.ts'
 import { FLAG, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
@@ -43,6 +44,11 @@ export interface Finish {
   engraving?: EngravingLook
   /** Paint laid in brush strokes along each surface; left out, paint a pixel at a time. */
   strokes?: StrokeLook
+  /**
+   * A style that is a pass over the finished picture at the screen's own size (screens.ts): the look, the device pixels
+   * an art pixel covers (the canvas is then that many times the art's size), the device pixels a CSS pixel covers, and the time.
+   */
+  screen?: { look: ScreenLook; scale: number; ratio: number; time: number }
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
@@ -972,13 +978,14 @@ precision highp sampler3D;
 uniform sampler2D uLit, uDepthMap, uHaloNear, uHaloFar;
 uniform sampler3D uGrade;
 uniform vec2 uInv;
-uniform float uHalo, uGradeBy;
+uniform float uHalo, uGradeBy, uKeepGlow;
 out vec4 color;
 ${BAYER}
 ${FINISH}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
-  vec3 c = texelFetch(uLit, p, 0).rgb;
+  vec4 lit = texelFetch(uLit, p, 0);
+  vec3 c = lit.rgb;
   if (uHalo > 0.) {
     vec2 uv = gl_FragCoord.xy * uInv;
     vec3 h = clamp((texture(uHaloNear, uv).rgb * 0.7 + texture(uHaloFar, uv).rgb) * uHalo, 0., 1.);
@@ -987,7 +994,8 @@ void main() {
   }
   if (uGradeBy > 0.) c = mix(c, texture(uGrade, c * (31. / 32.) + 0.5 / 32.).rgb, uGradeBy);
   // the backdrop's pattern stays on the screen, the scene's rides with the scene
-  color = vec4(finish(c, texelFetch(uDepthMap, p, 0).r >= 1. ? ivec2(0) : uCell), 1.);
+  // a screen that reads the art wants to know what glows: it rides in the fourth number
+  color = vec4(finish(c, texelFetch(uDepthMap, p, 0).r >= 1. ? ivec2(0) : uCell), uKeepGlow > 0.5 ? lit.a : 1.);
 }`
 
 function program(gl: WebGL2RenderingContext, vert: string, frag: string): WebGLProgram {
@@ -1030,6 +1038,10 @@ export class SurfelView {
   private halo: Target[] = []
   /** The lit picture with the water drawn over it, when the scene has water. */
   private wetLit: Target | undefined
+  /** The finished art, where a screen reads it; the screens compiled so far; the font a text screen reads. */
+  private shown: Target | undefined
+  private readonly screens = new Map<string, WebGLProgram>()
+  private font: WebGLTexture | undefined
   /** The two layers the glass surfels are drawn into: the nearest glass at each pixel, and the nearest behind that. */
   private readonly glassPass: WebGLProgram
   private readonly ink: WebGLProgram
@@ -1172,7 +1184,8 @@ export class SurfelView {
   private sized(width: number, height: number) {
     const gl = this.gl, a = this.art
     if (a.width === width && a.height === height) return
-    for (const t of [this.lit, this.wetLit, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
+    for (const t of [this.lit, this.wetLit, this.shown, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
+    this.shown = this.target(width, height)
     this.lit = this.target(width, height)
     this.wetLit = this.target(width, height)
     const half = [Math.ceil(width / 2), Math.ceil(height / 2)], quarter = [Math.ceil(width / 4), Math.ceil(height / 4)]
@@ -1409,7 +1422,8 @@ export class SurfelView {
    */
   draw(width: number, height: number, origin: Vec3, b: Basis, unit: number, f: Finish, cell: readonly [number, number] = [0, 0], lighting?: Lighting) {
     const gl = this.gl, p = this.light
-    if (this.canvas.width !== width || this.canvas.height !== height) { this.canvas.width = width; this.canvas.height = height }
+    const sc = f.screen, across = width * (sc ? sc.scale : 1), down = height * (sc ? sc.scale : 1)
+    if (this.canvas.width !== across || this.canvas.height !== down) { this.canvas.width = across; this.canvas.height = down }
     this.sized(width, height)
     // everything lies within the cut's reach of the world's origin
     const far = this.reach * 1.5 + 1
@@ -1739,7 +1753,7 @@ export class SurfelView {
     }
 
     const l = this.last
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sc ? this.shown!.fbo : null)
     gl.viewport(0, 0, width, height)
     gl.useProgram(l)
     for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth], [2, 'uHaloNear', this.halo[1].tex], [3, 'uHaloFar', this.halo[3].tex]] as const) {
@@ -1756,10 +1770,42 @@ export class SurfelView {
     gl.uniform1f(this.u(l, 'uLevels'), f.levels)
     gl.uniform1f(this.u(l, 'uDither'), f.dither)
     gl.uniform2i(this.u(l, 'uCell'), corner[0], corner[1])
+    gl.uniform1f(this.u(l, 'uKeepGlow'), sc ? 1 : 0)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    if (!sc) return
+
+    // a screen: one more pass, at the canvas's own size, that reads the finished art
+    let sp = this.screens.get(sc.look.kind)
+    if (!sp) this.screens.set(sc.look.kind, sp = program(gl, FULL_VERT, SCREEN_FRAG[sc.look.kind]))
+    if (!this.font) {
+      const a = screenFont()
+      this.font = this.texture()
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.width, a.height, 0, gl.RED, gl.UNSIGNED_BYTE, a.data)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, across, down)
+    gl.useProgram(sp)
+    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uFont', this.font]] as const) {
+      gl.activeTexture(gl.TEXTURE0 + i)
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      gl.uniform1i(this.u(sp, name), i)
+    }
+    const su = screenUniforms(sc.look)
+    gl.uniform2f(this.u(sp, 'uSize'), across, down)
+    gl.uniform1f(this.u(sp, 'uScale'), sc.scale)
+    gl.uniform1f(this.u(sp, 'uRatio'), sc.ratio)
+    gl.uniform1f(this.u(sp, 'uTime'), sc.time)
+    gl.uniform4fv(this.u(sp, 'uA'), su.a)
+    gl.uniform4fv(this.u(sp, 'uB'), su.b)
+    gl.uniform3fv(this.u(sp, 'uC0'), su.c0)
+    gl.uniform3fv(this.u(sp, 'uC1'), su.c1)
+    gl.uniform1i(this.u(sp, 'uMode'), su.mode)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
-  /** The art as it was last drawn: RGBA bytes, rows from the bottom. */
+  /** The canvas as it was last drawn (the art, or under a screen the art times its scale): RGBA bytes, rows from the bottom. */
   read(): Uint8Array {
     const gl = this.gl, out = new Uint8Array(this.canvas.width * this.canvas.height * 4)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)

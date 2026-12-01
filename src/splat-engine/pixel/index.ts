@@ -19,3 +19,5 @@ export { basisOf, eyeOf, panned, pixelOf, snapped, turnStep, type Basis, type Is
 export { ENGRAVINGS } from './renderer.ts'
 export type { CutoutLook, EngravingLook, GlassLook, StrokeLook, Lamp, LineLook, WaterLook, WindowBeam } from './renderer.ts'
 export type { Rgb } from './grade.ts'
+export { SCREENS } from './screens.ts'
+export type { BlueprintScreen, CrtScreen, HalftoneScreen, MosaicScreen, ScreenLook, TextScreen, ThermalScreen } from './screens.ts'

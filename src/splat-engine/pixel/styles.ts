@@ -60,6 +60,47 @@ export const PIXEL_STYLES: PixelStyle[] = [
     id: 'inked', label: 'Inked', about: 'The pixel art picture drawn over in one dark ink: outlines, creases, where things meet and the edges of shadows.',
     look: { lines: { outline: 1, creases: 0.8, parts: 0.7, shadows: 0.6, ink: [0.08, 0.07, 0.1] } },
   },
+  {
+    id: 'halftone', label: 'Halftone print', about: 'Printed in dots of four inks on paper, each ink on a screen at its own angle, the plates a little off true.',
+    light: { steps: 0, corners: 0.5 },
+    look: { dither: 0, levels: 256, halo: 0.4, screen: { kind: 'halftone', dot: 3.5, inks: 'cmyk', ink: [0.1, 0.1, 0.14], paper: [0.96, 0.95, 0.9], shift: 0.6 } },
+  },
+  {
+    id: 'newsprint', label: 'Newsprint', about: 'One black ink in dots on gray paper, as a newspaper prints a photograph.',
+    light: { steps: 0, corners: 0.5 },
+    look: { dither: 0, levels: 256, halo: 0.4, screen: { kind: 'halftone', dot: 3, inks: 'mono', ink: [0.12, 0.12, 0.13], paper: [0.87, 0.86, 0.82], shift: 0 } },
+  },
+  {
+    id: 'text', label: 'Text', about: 'The picture typed in rows of characters, each chosen by how much ink it lays down, in the colors of what it stands for.',
+    look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'ascii', size: 1, color: 1, ink: [0.85, 0.9, 0.85], ground: [0.04, 0.05, 0.07] } },
+  },
+  {
+    id: 'braille', label: 'Text: braille', about: 'Braille cells, eight dots each, a dot on wherever its own part of the picture is light.',
+    look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'braille', size: 1, color: 0.6, ink: [0.9, 0.92, 0.88], ground: [0.04, 0.05, 0.07] } },
+  },
+  {
+    id: 'boxart', label: 'Box art', about: 'Quarter blocks and even patterns of them, the squarest characters a terminal has.',
+    look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'blocks', size: 1, color: 1, ink: [0.85, 0.9, 0.85], ground: [0.04, 0.05, 0.07] } },
+  },
+  {
+    id: 'mosaic', label: 'Mosaic', about: 'Small tiles set in grout, each one color, a little uneven and beveled.',
+    light: { steps: 4, stepDither: 0, corners: 0.4 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0.2, screen: { kind: 'mosaic', tile: 6, grout: 1, groutColor: [0.84, 0.82, 0.77], vary: 0.6, bevel: 0.7, brick: false } },
+  },
+  {
+    id: 'crt', label: 'CRT', about: 'Pixel art on an old picture tube: curved glass, scanlines, smeared color, noise and a band of bad tracking rolling by.',
+    look: { halo: 1, screen: { kind: 'crt', curve: 1, scan: 0.6, bleed: 0.7, noise: 0.5, wobble: 0.4 } },
+  },
+  {
+    id: 'thermal', label: 'Thermal camera', about: 'A heat camera: what the light falls on is warm, what gives its own light is hot, the sky is cold.',
+    light: { steps: 0, shift: 0, corners: 0.3 },
+    look: { dither: 0, levels: 256, halo: 0, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, screen: { kind: 'thermal', ramp: 'iron', spread: 3, noise: 0.6 } },
+  },
+  {
+    id: 'blueprint', label: 'Blueprint', about: 'A drawing on blueprint paper: white lines where things end and meet, over a ruled grid.',
+    light: { steps: 0, shift: 0, corners: 0.6 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'blueprint', paper: [0.11, 0.29, 0.56], ink: [0.93, 0.96, 1], grid: 12, fill: 0.6 } },
+  },
 ]
 
 /** The style called `id`, or the first. */
