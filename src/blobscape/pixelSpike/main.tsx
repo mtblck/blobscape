@@ -68,7 +68,7 @@ function waiting(c: { density: number; seconds: number }): string {
 function Spike() {
   const box = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [density, setDensity] = useState(() => num('density', 2))
+  const [density, setDensity] = useState(() => num('density', typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches ? 1 : 2))
   const [size, setSize] = useState(() => num('px', 2))
   const [zoom, setZoom] = useState(() => num('zoom', 1))
   const [levels, setLevels] = useState(() => num('levels', 32))
@@ -263,6 +263,7 @@ function Spike() {
         onWheel={(e) => zoomBy(e.deltaY < 0 ? 1 : -1)}
       >
         <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} />
+        {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw: {failed}</p>}
         {cutting && <LoadingMark testid="spike-loading" />}
         {cutting && (
           <p aria-hidden className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-sm">

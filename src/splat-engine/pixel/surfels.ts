@@ -256,6 +256,8 @@ export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
       [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
     ]
     const s = [scale[i * 3], scale[i * 3 + 1], scale[i * 3 + 2]]
+    // sized to nothing (snow not lying yet): the renderer would draw anything under a pixel as one whole pixel
+    if (Math.max(s[0], s[1], s[2]) < 1e-6) continue
     const thin = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
     let u = (thin + 1) % 3, v = (thin + 2) % 3
     if (s[v] > s[u]) [u, v] = [v, u]
