@@ -28,6 +28,10 @@ export interface Finish {
   sky: [Vec3, Vec3]
   /** Lines where one thing ends in front of another or of the backdrop: how dark, 0 (none) to 1. */
   lines?: number
+  /** How strong the halo round what glows is, 0 (none) and up. */
+  halo?: number
+  /** How much of the palette's grade (`setGrade`) is laid on, 0 to 1. */
+  grade?: number
 }
 
 /** A lamp: where, its color times its strength (linear), and its reach (the engine's `PointLight`). */
@@ -49,21 +53,32 @@ export interface Lighting {
   lampShadow: number
   /** How dark corners and creases go, 0 to 1. */
   corners: number
+  /** Steps the light's strength is moved onto (2 and up); under 2 it is smooth. */
+  steps: number
+  /** How much of a step the ordered pattern mixes between two steps, 0 to 1. */
+  stepDither: number
+  /** How far shade leans cool and full light warm, 0 to 1. */
+  shift: number
 }
 
 export const MAX_LAMPS = 16
 const SHADOW_SIZE = 2048
 
-const FINISH = `
-uniform float uLevels, uDither;
+const BAYER = `
 uniform ivec2 uCell;
 const float BAYER[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+// the ordered pattern, laid on the world's grid of pixels (\`cell\` is the picture's corner on it), not the screen's, so
+// it rides with the scene as the view slides
+float bayerAt(ivec2 cell) {
+  ivec2 p = (ivec2(gl_FragCoord.xy) + cell) & 3;
+  return (BAYER[p.y * 4 + p.x] + 0.5) / 16. - 0.5;
+}`
+
+const FINISH = `
+uniform float uLevels, uDither;
 vec3 finish(vec3 c, ivec2 cell) {
   if (uLevels < 2.) return c;
-  // the pattern is laid on the world's grid of pixels, not the screen's, so it rides with the scene as the view slides
-  ivec2 p = (ivec2(gl_FragCoord.xy) + cell) & 3;
-  float b = (BAYER[p.y * 4 + p.x] + 0.5) / 16. - 0.5;
-  return clamp(floor(c * (uLevels - 1.) + b * uDither + 0.5) / (uLevels - 1.), 0., 1.);
+  return clamp(floor(c * (uLevels - 1.) + bayerAt(cell) * uDither + 0.5) / (uLevels - 1.), 0., 1.);
 }`
 
 const VERT = `#version 300 es
@@ -158,8 +173,9 @@ uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
 uniform vec3 uTop, uBottom;
+uniform float uSteps, uStepDither, uShift;
 out vec4 color;
-${FINISH}
+${BAYER}
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 toDisplay(vec3 c) { return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
 // strong light rolls off toward full instead of stopping dead at it, by the brightest channel, so a thing lit hard
@@ -242,10 +258,10 @@ float edge(ivec2 p, float depth) {
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(uDepthMap, p, 0).r;
-  if (depth >= 1.) { color = vec4(finish(mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.)), ivec2(0)), 1.); return; }
+  if (depth >= 1.) { color = vec4(mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.)), 0.); return; }
   vec4 paint = texelFetch(uPaint, p, 0);
   float line = uLines > 0. ? 1. - uLines * edge(p, depth) : 1.;
-  if (uLive < 0.5) { color = vec4(finish(paint.rgb * line, uCell), 1.); return; }
+  if (uLive < 0.5) { color = vec4(paint.rgb * line, paint.a); return; }
   vec3 n = normalize(texelFetch(uFacing, p, 0).xyz * 2. - 1.);
   vec3 w = placeOf(p, depth);
   float open = uCorners > 0. ? 1. - uCorners * min(1., shutIn(p, w, n) * 2.2) : 1.;
@@ -262,11 +278,64 @@ void main() {
     if (got > 0.004 && uLampShadow > 0.) got *= mix(1., lampReaches(w, n, uLampAt[i].xyz), uLampShadow);
     light += uLampColor[i] * got * mix(1., open, 0.5);
   }
+  // light in steps: its strength is moved onto one of a few even steps (even to the eye, so by its root), with the
+  // pattern between two steps if asked; and shade leans cool while full light leans warm, as a painted ramp does
+  float level = dot(light, vec3(0.2126, 0.7152, 0.0722)), seen = sqrt(max(level, 0.));
+  if (uSteps >= 2.) {
+    float to = max(floor(seen * uSteps / 1.2 + 0.5 + bayerAt(uCell) * uStepDither), 0.6) * 1.2 / uSteps;
+    light *= to * to / max(level, 1e-4);
+    seen = to;
+  }
+  light *= mix(vec3(1.), mix(vec3(0.84, 0.92, 1.12), vec3(1.07, 1., 0.9), clamp(seen, 0., 1.)), uShift);
   vec3 base = toLinear(paint.rgb);
   vec3 lit = base * light;
   // what glows gives its own light whatever falls on it
   lit = mix(lit, max(lit, base * uGlow), paint.a);
-  color = vec4(finish(toDisplay(rolledOff(lit)) * line, uCell), 1.);
+  color = vec4(toDisplay(rolledOff(lit)) * line, paint.a);
+}`
+
+// A blur one way, nine looks: with \`uGlowOnly\` it reads only what glows (the lit picture's color times its glow)
+const BLUR_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc;
+uniform vec2 uInv, uWay;
+uniform float uGlowOnly;
+out vec4 color;
+vec3 take(vec2 uv) { vec4 t = texture(uSrc, uv); return uGlowOnly > 0.5 ? t.rgb * t.a : t.rgb; }
+void main() {
+  vec2 uv = gl_FragCoord.xy * uInv;
+  vec3 sum = take(uv) * 0.227;
+  sum += (take(uv + uWay * 1.) + take(uv - uWay * 1.)) * 0.194;
+  sum += (take(uv + uWay * 2.) + take(uv - uWay * 2.)) * 0.121;
+  sum += (take(uv + uWay * 3.) + take(uv - uWay * 3.)) * 0.054;
+  sum += (take(uv + uWay * 4.) + take(uv - uWay * 4.)) * 0.016;
+  color = vec4(sum, 1.);
+}`
+
+// The last pass: the lit picture, the halo of what glows laid over it, the palette's grade, then each channel rounded
+const LAST_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+precision highp sampler3D;
+uniform sampler2D uLit, uDepthMap, uHaloNear, uHaloFar;
+uniform sampler3D uGrade;
+uniform vec2 uInv;
+uniform float uHalo, uGradeBy;
+out vec4 color;
+${BAYER}
+${FINISH}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec3 c = texelFetch(uLit, p, 0).rgb;
+  if (uHalo > 0.) {
+    vec2 uv = gl_FragCoord.xy * uInv;
+    vec3 h = clamp((texture(uHaloNear, uv).rgb * 0.7 + texture(uHaloFar, uv).rgb) * uHalo, 0., 1.);
+    // laid over as light is: it only ever brightens
+    c = 1. - (1. - c) * (1. - h);
+  }
+  if (uGradeBy > 0.) c = mix(c, texture(uGrade, c * (31. / 32.) + 0.5 / 32.).rgb, uGradeBy);
+  // the backdrop's pattern stays on the screen, the scene's rides with the scene
+  color = vec4(finish(c, texelFetch(uDepthMap, p, 0).r >= 1. ? ivec2(0) : uCell), 1.);
 }`
 
 function program(gl: WebGL2RenderingContext, vert: string, frag: string): WebGLProgram {
@@ -293,10 +362,18 @@ export function sunBasis(sun: readonly number[]): Basis {
   return { right, up: cross(fwd, right), fwd }
 }
 
+interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; width: number; height: number }
+
 export class SurfelView {
   private readonly gl: WebGL2RenderingContext
   private readonly surfel: WebGLProgram
   private readonly light: WebGLProgram
+  private readonly blur: WebGLProgram
+  private readonly last: WebGLProgram
+  private readonly grade: WebGLTexture
+  /** The lit picture and the halo's blurs at a half and a quarter of the art's size, two each to blur across then up. */
+  private lit: Target | undefined
+  private halo: Target[] = []
   private readonly vao: WebGLVertexArrayObject
   private readonly table: WebGLTexture
   private readonly field: WebGLTexture
@@ -316,6 +393,8 @@ export class SurfelView {
     this.gl = gl
     this.surfel = program(gl, VERT, FRAG)
     this.light = program(gl, FULL_VERT, LIGHT_FRAG)
+    this.blur = program(gl, FULL_VERT, BLUR_FRAG)
+    this.last = program(gl, FULL_VERT, LAST_FRAG)
     this.vao = gl.createVertexArray()!
     gl.bindVertexArray(this.vao)
     const quad = gl.createBuffer()!
@@ -333,6 +412,11 @@ export class SurfelView {
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
     gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([255]))
+    this.grade = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_3D, this.grade)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_3D, k, gl.LINEAR)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE)
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
     this.art = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture(), width: 0, height: 0 }
     this.shadow = { fbo: gl.createFramebuffer()!, depth: this.texture() }
     gl.bindTexture(gl.TEXTURE_2D, this.shadow.depth)
@@ -359,9 +443,26 @@ export class SurfelView {
     return of.get(name)!
   }
 
+  /** A smoothed color target to draw into and read from. */
+  private target(width: number, height: number): Target {
+    const gl = this.gl, tex = gl.createTexture()!, fbo = gl.createFramebuffer()!
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    return { fbo, tex, width, height }
+  }
+
   private sized(width: number, height: number) {
     const gl = this.gl, a = this.art
     if (a.width === width && a.height === height) return
+    for (const t of [this.lit, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
+    this.lit = this.target(width, height)
+    const half = [Math.ceil(width / 2), Math.ceil(height / 2)], quarter = [Math.ceil(width / 4), Math.ceil(height / 4)]
+    this.halo = [this.target(half[0], half[1]), this.target(half[0], half[1]), this.target(quarter[0], quarter[1]), this.target(quarter[0], quarter[1])]
     a.width = width; a.height = height
     for (const t of [a.paint, a.facing, a.ids]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null) }
     gl.bindTexture(gl.TEXTURE_2D, a.depth)
@@ -398,6 +499,14 @@ export class SurfelView {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, x * 4, Math.floor(at / this.perRow), run * 4, 1, gl.RGBA, gl.FLOAT, data, done * SURFEL_FLOATS)
       done += run
     }
+  }
+
+  /** Takes a palette's grade as a cube 32 a side (grade.ts `gradeLut`); `Finish.grade` says how much of it is laid on. */
+  setGrade(lut: Uint8Array) {
+    const gl = this.gl
+    gl.bindTexture(gl.TEXTURE_3D, this.grade)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 32, 32, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut)
   }
 
   /** Takes the scene's distance field, or none: lamps then cast no shadows. */
@@ -472,7 +581,7 @@ export class SurfelView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.art.fbo)
     this.surfels(width, height, origin, b, unit, depth, f.reach)
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.lit!.fbo)
     gl.viewport(0, 0, width, height)
     gl.disable(gl.DEPTH_TEST)
     gl.depthMask(false)
@@ -491,10 +600,12 @@ export class SurfelView {
     gl.uniform2f(this.u(p, 'uHalf'), width / 2, height / 2)
     gl.uniform3fv(this.u(p, 'uTop'), f.sky[0])
     gl.uniform3fv(this.u(p, 'uBottom'), f.sky[1])
-    gl.uniform1f(this.u(p, 'uLevels'), f.levels)
-    gl.uniform1f(this.u(p, 'uDither'), f.dither)
     // whole pixels from the world's grid to this picture's corner (the picture's middle is the origin)
-    gl.uniform2i(this.u(p, 'uCell'), ((cell[0] - Math.floor(width / 2)) % 4 + 4) % 4, ((cell[1] - Math.floor(height / 2)) % 4 + 4) % 4)
+    const corner = [((cell[0] - Math.floor(width / 2)) % 4 + 4) % 4, ((cell[1] - Math.floor(height / 2)) % 4 + 4) % 4]
+    gl.uniform2i(this.u(p, 'uCell'), corner[0], corner[1])
+    gl.uniform1f(this.u(p, 'uSteps'), lighting?.steps ?? 0)
+    gl.uniform1f(this.u(p, 'uStepDither'), lighting?.stepDither ?? 0)
+    gl.uniform1f(this.u(p, 'uShift'), lighting?.shift ?? 0)
     gl.uniform1f(this.u(p, 'uLive'), lighting ? 1 : 0)
     gl.uniform1f(this.u(p, 'uLines'), f.lines ?? 0)
     gl.activeTexture(gl.TEXTURE5)
@@ -528,6 +639,47 @@ export class SurfelView {
         gl.uniform3fv(this.u(p, 'uLampColor'), lamps.flatMap((l) => [l.color[0], l.color[1], l.color[2]]))
       }
     }
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+
+    // the halo: what glows, blurred across then up at a half of the art's size, and again at a quarter for its reach
+    const haloOn = (f.halo ?? 0) > 0
+    if (haloOn) {
+      const b = this.blur
+      gl.useProgram(b)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.uniform1i(this.u(b, 'uSrc'), 0)
+      const pass = (from: Target, to: Target, across: boolean, glowOnly: boolean) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+        gl.viewport(0, 0, to.width, to.height)
+        gl.bindTexture(gl.TEXTURE_2D, from.tex)
+        gl.uniform2f(this.u(b, 'uInv'), 1 / to.width, 1 / to.height)
+        gl.uniform2f(this.u(b, 'uWay'), across ? 1 / to.width : 0, across ? 0 : 1 / to.height)
+        gl.uniform1f(this.u(b, 'uGlowOnly'), glowOnly ? 1 : 0)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+      }
+      const [h0, h1, q0, q1] = this.halo
+      pass(this.lit!, h0, true, true); pass(h0, h1, false, false)
+      pass(h1, q0, true, false); pass(q0, q1, false, false)
+    }
+
+    const l = this.last
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, width, height)
+    gl.useProgram(l)
+    for (const [i, name, t] of [[0, 'uLit', this.lit!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uHaloNear', this.halo[1].tex], [3, 'uHaloFar', this.halo[3].tex]] as const) {
+      gl.activeTexture(gl.TEXTURE0 + i)
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      gl.uniform1i(this.u(l, name), i)
+    }
+    gl.activeTexture(gl.TEXTURE4)
+    gl.bindTexture(gl.TEXTURE_3D, this.grade)
+    gl.uniform1i(this.u(l, 'uGrade'), 4)
+    gl.uniform2f(this.u(l, 'uInv'), 1 / width, 1 / height)
+    gl.uniform1f(this.u(l, 'uHalo'), haloOn ? f.halo! : 0)
+    gl.uniform1f(this.u(l, 'uGradeBy'), f.grade ?? 0)
+    gl.uniform1f(this.u(l, 'uLevels'), f.levels)
+    gl.uniform1f(this.u(l, 'uDither'), f.dither)
+    gl.uniform2i(this.u(l, 'uCell'), corner[0], corner[1])
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 
