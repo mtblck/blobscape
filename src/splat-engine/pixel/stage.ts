@@ -1,9 +1,10 @@
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
-import { SurfelView, type GlassLook, type Lamp, type Lighting, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
+import { SurfelView, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
+import type { PixelStyle } from './styles.ts'
 
 /**
  * The pixel renderer's front door: a canvas, a cut scene and whatever plays it, a view, a light and a look. Everything
@@ -50,6 +51,8 @@ export interface PixelLight {
   corners: number
   /** Steps the light's strength is moved onto (2 and up); 0 for smooth light. */
   steps: number
+  /** How much of a step the ordered pattern mixes between two steps of light, 0 (hard steps) to 1. */
+  stepDither: number
   /** How far shade leans cool and full light warm, 0 to 1. */
   shift: number
   /** How far a part with a ramp of its own leans to its shade and light colors instead, 0 to 1. */
@@ -76,14 +79,16 @@ export interface PixelLook {
   size: number
   /** Paint worked out a pixel at a time where a part's paint allows it (true), or every surfel in the one color it was cut with. */
   paint: boolean
+  /** Flat paint: each pattern drawn as its commonest color alone, as a cel painter fills a shape. */
+  flat: boolean
   /** Steps each color channel is rounded to (2 to 256). */
   levels: number
   /** How much of a step the ordered pattern moves a color, 0 to 1. */
   dither: number
   /** How far a surfel's disc reaches, in its standard deviations. */
   reach: number
-  /** Lines where one thing ends in front of another: how dark, 0 to 1. */
-  lines: number
+  /** The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`). */
+  lines: LineLook
   /** How strong the halo round what glows is. */
   halo: number
   /** How the scene's water and glass are drawn. */
@@ -118,17 +123,17 @@ export interface PixelInfo {
 }
 
 /** The light a stage starts with. */
-export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
+export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, stepDither: 0.5, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
 export const DEFAULT_LOOK: PixelLook = {
-  size: 2, paint: true, levels: 32, dither: 0.5, reach: 1.4, lines: 0, halo: 0.8,
+  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 1.4, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
   glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
   weather: undefined,
 }
 
-/** How many times its own color a glowing thing is drawn, and how much of a step the pattern mixes when light is in steps. */
-const GLOW = 1.6, STEP_DITHER = 0.5
+/** How many times its own color a glowing thing is drawn. */
+const GLOW = 1.6
 /** Raindrops a second that ring the water when the most rain falls, and the most streaks and flakes in the air. */
 const RINGS = 30, STREAKS = 700, FLAKES = 900
 
@@ -202,6 +207,17 @@ export class PixelStage {
   /** The light, any of its settings; `null` draws the cut's own baked colors with no light worked out. */
   setLight(light: Partial<PixelLight> | null) {
     this.light = light ? { ...DEFAULT_LIGHT, ...this.light, ...light } : undefined
+    this.dirty = true
+  }
+
+  /**
+   * Puts a style on: the light and the finish go back to how a stage starts and the style's own settings are laid over
+   * them (styles.ts `PIXEL_STYLES`, or one of a page's own). A style is settings and nothing more, so `setLight` and
+   * `setLook` after it adjust it.
+   */
+  setStyle(style: PixelStyle) {
+    this.light = style.light === null ? undefined : { ...DEFAULT_LIGHT, ...style.light }
+    this.look = { ...DEFAULT_LOOK, size: this.look.size, weather: this.look.weather, ...style.look }
     this.dirty = true
   }
 
@@ -321,7 +337,7 @@ export class PixelStage {
       ambient: sky.map((c) => c * l.skyLight) as Vec3,
       shadow: l.shadows,
       lamps: l.lamps > 0 ? (p.lights?.(t) ?? []).map((x) => ({ ...x, color: x.color.map((c) => c * l.lamps) })) : [],
-      glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: STEP_DITHER, shift: l.shift, ramps: l.ramps,
+      glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
     }
   }
@@ -360,7 +376,7 @@ export class PixelStage {
     }
     this.lastDrawn = now
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass,
+      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)
     const c = this.canvas

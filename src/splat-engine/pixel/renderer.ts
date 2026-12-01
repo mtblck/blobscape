@@ -27,14 +27,16 @@ export interface Finish {
   reach: number
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
-  /** Lines where one thing ends in front of another or of the backdrop: how dark, 0 (none) to 1. */
-  lines?: number
+  /** The lines drawn on the picture, of four kinds; left out, none. */
+  lines?: LineLook
   /** How strong the halo round what glows is, 0 (none) and up. */
   halo?: number
   /** How much of the palette's grade (`setGrade`) is laid on, 0 to 1. */
   grade?: number
   /** False draws every surfel in the one color it was cut with; otherwise parts whose paint the table holds are painted a pixel at a time. */
   paint?: boolean
+  /** Flat paint: each pattern drawn as its commonest color alone (it needs paint worked out a pixel at a time). */
+  flat?: boolean
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
@@ -92,6 +94,25 @@ export interface WaterLook {
   foam: number
   /** How strongly ripples gather the sun on the bed. */
   caustics: number
+}
+
+/**
+ * The lines every style draws through: four kinds found from the picture's own buffers, each with its own strength
+ * (0 for none, 1 for a full line), a pixel wide on the art's grid, so they ride with the scene as the view slides.
+ */
+export interface LineLook {
+  /** Where a thing ends in front of something further off, or of the backdrop: drawn on the near thing's last pixel. */
+  outline: number
+  /** Where a surface turns sharply (two neighbors' facings further apart than `creaseAngle`). */
+  creases: number
+  /** Where two parts meet at one depth: drawn on the lower-numbered part's side, so the line keeps its side. */
+  parts: number
+  /** Along the edge of a shadow, on its dark side. */
+  shadows: number
+  /** Degrees two facings must differ by for a crease: 40 when left out. */
+  creaseAngle?: number
+  /** The ink, sRGB 0 to 1; left out, each line is a darker shade of what it is drawn on. */
+  ink?: readonly number[]
 }
 
 /** How glass is drawn; every amount is 0 for none. */
@@ -255,7 +276,7 @@ uniform float uRamps;
 uniform float uGlassShade;
 uniform sampler3D uField;
 uniform vec3 uFieldMin, uFieldSpan;
-uniform float uFieldReach, uFieldCell, uLampShadow, uCorners, uLines;
+uniform float uFieldReach, uFieldCell, uLampShadow, uCorners;
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uUnit, uDepth;
 uniform vec2 uHalf;
@@ -404,19 +425,6 @@ float shutIn(ivec2 p, vec3 w, vec3 n) {
   }
   return sum / 8.;
 }
-// a line where this pixel's thing ends in front of another, or of the backdrop
-float edge(ivec2 p, float depth) {
-  ivec2 most = ivec2(uHalf * 2.) - 1;
-  vec4 me = texelFetch(uIds, p, 0);
-  for (int i = 0; i < 4; i++) {
-    ivec2 q = clamp(p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), ivec2(0), most);
-    float z = texelFetch(uDepthMap, q, 0).r;
-    if (z >= 1.) return 1.;
-    vec4 other = texelFetch(uIds, q, 0);
-    if ((other.r != me.r || other.g != me.g) && z > depth + 4. * uUnit * uDepth) return 1.;
-  }
-  return 0.;
-}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(uDepthMap, p, 0).r;
@@ -428,7 +436,7 @@ void main() {
   // a beam is seen against the backdrop too, where a line of sight passes through it and out the other side
   if (depth >= 1.) { color = vec4(1. - (1. - mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.))) * (1. - clamp(beams, 0., 1.)), 0.); return; }
   vec4 paint = texelFetch(uPaint, p, 0);
-  float line = uLines > 0. ? 1. - uLines * edge(p, depth) : 1.;
+  const float line = 1.;
   if (uLive < 0.5) { color = vec4(paint.rgb * line, paint.a); return; }
   vec3 n = normalize(texelFetch(uFacing, p, 0).xyz * 2. - 1.);
   vec3 w = placeOf(p, depth);
@@ -623,6 +631,57 @@ void main() {
   }
   // what glows under the water is seen through it: little of its halo comes up
   color = vec4(toDisplay(c), lit.a * keep * 0.25);
+}`
+
+// The lines: one pass over the lit picture that reads the depths, facings and ids round each pixel and decides which
+// of four kinds of line, if any, runs through it. A depth jump is judged against the slope the surface already has
+// (the pixel on the other side says how fast depth was changing), so a floor running away from the eye is not an edge.
+// A surfel flagged as taking no lines, and anything that glows, is left clean.
+const INK_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uLit, uPaint, uFacing, uIds, uDepthMap;
+uniform float uUnit, uDepth, uCreaseCos, uOwn;
+uniform vec4 uStrength;
+uniform vec3 uInk;
+uniform vec2 uHalf;
+out vec4 color;
+vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
+float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// how much light a pixel stands in: its lit color over its paint
+float lightAt(ivec2 q) { return lum(toLinear(texelFetch(uLit, q, 0).rgb)) / max(lum(toLinear(texelFetch(uPaint, q, 0).rgb)), 0.02); }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), most = ivec2(uHalf * 2.) - 1;
+  vec4 lit = texelFetch(uLit, p, 0);
+  color = lit;
+  float z = texelFetch(uDepthMap, p, 0).r;
+  if (z >= 1. || lit.a > 0.5) return;
+  vec4 id = texelFetch(uIds, p, 0);
+  int flags = (int(id.a * 255. + 0.5) >> 1) & 15;
+  if ((flags & ${FLAG.noOutline}) != 0) return;
+  int part = int(id.r * 255. + 0.5) | (int(id.g * 255. + 0.5) << 8);
+  vec3 n = normalize(texelFetch(uFacing, p, 0).xyz * 2. - 1.);
+  float step = 4. * uUnit * uDepth, mine = uStrength.w > 0. ? lightAt(p) : 0., line = 0.;
+  for (int i = 0; i < 4; i++) {
+    ivec2 d = ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
+    ivec2 q = p + d, o = clamp(p - d, ivec2(0), most);
+    if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y) continue;
+    float zq = texelFetch(uDepthMap, q, 0).r, zo = texelFetch(uDepthMap, o, 0).r;
+    // further off than this surface's own slope carries it: this thing ends here
+    float slope = zo < 1. ? clamp(z - zo, -step, step) : 0.;
+    if (zq >= 1. || zq - z - slope > step) { line = max(line, uStrength.x); continue; }
+    // nearer by as much: the neighbor is the one in front, and the line is its
+    if (z - zq + slope > step) continue;
+    vec4 idq = texelFetch(uIds, q, 0);
+    int other = int(idq.r * 255. + 0.5) | (int(idq.g * 255. + 0.5) << 8);
+    if (other != part) { if (part < other) line = max(line, uStrength.z); continue; }
+    // on one surface: a crease is looked for to the right and above only, so it is one pixel wide
+    if ((i == 0 || i == 2) && uStrength.y > 0. && dot(n, normalize(texelFetch(uFacing, q, 0).xyz * 2. - 1.)) < uCreaseCos) line = max(line, uStrength.y);
+    // a shadow's edge, on the dark side: a clear step down in light where the paint and the facing are the same
+    if (uStrength.w > 0.) { float there = lightAt(q); if (mine < there * 0.72 && there - mine > 0.12 && dot(n, normalize(texelFetch(uFacing, q, 0).xyz * 2. - 1.)) > 0.9) line = max(line, uStrength.w); }
+  }
+  if (line <= 0.) return;
+  color = vec4(mix(lit.rgb, uOwn > 0.5 ? lit.rgb * vec3(0.3, 0.28, 0.36) : uInk, line), lit.a);
 }`
 
 // Glass, drawn over the lit picture a pixel at a time, from the layer the glass surfels were drawn into (the nearest
@@ -831,6 +890,7 @@ export class SurfelView {
   private wetLit: Target | undefined
   /** The two layers the glass surfels are drawn into: the nearest glass at each pixel, and the nearest behind that. */
   private readonly glassPass: WebGLProgram
+  private readonly ink: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
   private readonly pane2: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
   private solid = 0
@@ -848,6 +908,7 @@ export class SurfelView {
   private readonly table: WebGLTexture
   private readonly paints: WebGLTexture
   private hasPaints = false
+  private flat = false
   private readonly field: WebGLTexture
   private perRow = 512
   private hasField: DistanceField | undefined
@@ -883,6 +944,7 @@ export class SurfelView {
     gl.bindVertexArray(null)
     this.waterPass = program(gl, FULL_VERT, WATER_FRAG)
     this.glassPass = program(gl, FULL_VERT, GLASS_FRAG)
+    this.ink = program(gl, FULL_VERT, INK_FRAG)
     this.wet = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
     this.vao = gl.createVertexArray()!
@@ -1172,6 +1234,7 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.paints)
     gl.uniform1i(this.u(p, 'uPaints'), 4)
     gl.uniform1f(this.u(p, 'uPaintCell'), this.hasPaints ? paintCell : 0)
+    gl.uniform1f(this.u(p, 'uPaintFlat'), this.flat ? 1 : 0)
     gl.uniform3fv(this.u(p, 'uRight'), b.right)
     gl.uniform3fv(this.u(p, 'uUp'), b.up)
     gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
@@ -1210,6 +1273,7 @@ export class SurfelView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.art.fbo)
     // paint is worked out a pixel at a time wherever the picture itself is drawn (the sun's maps need no paint, bar the glass's)
     const paintCell = f.paint === false ? 0 : unit
+    this.flat = !!f.flat
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
     if (glass) {
@@ -1276,7 +1340,6 @@ export class SurfelView {
     gl.uniform1f(this.u(p, 'uStepDither'), lighting?.stepDither ?? 0)
     gl.uniform1f(this.u(p, 'uShift'), lighting?.shift ?? 0)
     gl.uniform1f(this.u(p, 'uLive'), lighting ? 1 : 0)
-    gl.uniform1f(this.u(p, 'uLines'), f.lines ?? 0)
     gl.activeTexture(gl.TEXTURE5)
     gl.bindTexture(gl.TEXTURE_3D, this.field)
     gl.uniform1i(this.u(p, 'uField'), 5)
@@ -1361,6 +1424,29 @@ export class SurfelView {
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         lit = to
       }
+    }
+    // the lines, on the scene itself: before the water and the glass, which are then seen over them
+    const ln = f.lines
+    if (ln && (ln.outline > 0 || ln.creases > 0 || ln.parts > 0 || ln.shadows > 0)) {
+      const ip = this.ink, to = other()
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(ip)
+      for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uPaint', this.art.paint], [2, 'uFacing', this.art.facing], [3, 'uIds', this.art.ids], [4, 'uDepthMap', this.art.depth]] as const) {
+        gl.activeTexture(gl.TEXTURE0 + i)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.uniform1i(this.u(ip, name), i)
+      }
+      gl.uniform1f(this.u(ip, 'uUnit'), unit)
+      gl.uniform1f(this.u(ip, 'uDepth'), depth)
+      gl.uniform2f(this.u(ip, 'uHalf'), width / 2, height / 2)
+      gl.uniform4f(this.u(ip, 'uStrength'), ln.outline, ln.creases, ln.parts, lighting ? ln.shadows : 0)
+      gl.uniform1f(this.u(ip, 'uCreaseCos'), Math.cos(((ln.creaseAngle ?? 40) * Math.PI) / 180))
+      gl.uniform1f(this.u(ip, 'uOwn'), ln.ink ? 0 : 1)
+      gl.uniform3fv(this.u(ip, 'uInk'), ln.ink ? ln.ink.slice(0, 3) : [0, 0, 0])
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      lit = to
     }
     const wet = !!(w && look)
     if (wet) layGlass(-1)

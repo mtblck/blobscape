@@ -143,7 +143,7 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
  */
 export const PAINT_GLSL = `
 uniform sampler2D uPaints;
-uniform float uPaintCell;
+uniform float uPaintCell, uPaintFlat;
 vec4 px(int i) { return texelFetch(uPaints, ivec2(i & ${PAINT_WIDTH - 1}, i / ${PAINT_WIDTH}), 0); }
 float hash3(int a, int b, int c) {
   uint h = uint(a) * 0x8da6b343u ^ uint(b) * 0xd8163841u ^ uint(c) * 0xcb1ab31fu;
@@ -172,6 +172,8 @@ vec3 paintAt(int m, vec3 w, vec3 facing, float near) {
     if (kind == ${PAINT.faces}) { node = int(n.y > a.y ? b.y : n.y < -a.y ? b.w : b.z); continue; }
     if (kind == ${PAINT.split}) { int ax = int(a.y); node = int((ax == 0 ? q.x : ax == 1 ? q.y : q.z) < a.z ? b.y : b.z); continue; }
     if (kind == ${PAINT.near}) { node = int(near > 0.5 ? b.y : b.z); continue; }
+    // flat paint: a pattern is its commonest color alone (a clump paint's is its base), as a cel painter fills a shape
+    if (uPaintFlat > 0.5) return px(int(kind == ${PAINT.clumps} ? c.z : c.x)).rgb;
     if (kind == ${PAINT.patches}) {
       float k = 0.5 / max(a.y, cell * 2.);
       vec3 s = q * k;

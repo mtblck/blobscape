@@ -13,7 +13,7 @@ import { DIORAMAS } from '../diorama/scenes.ts'
 import { SPIKE_SCENES } from './scenes.ts'
 import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
-import { PixelStage, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
+import { DEFAULT_LIGHT, DEFAULT_LOOK, PIXEL_STYLES, PixelStage, pixelStyle, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
 import { PALETTES } from '../diorama/scene.ts'
 import type { SpikeCut, SpikeJob } from './cut.worker.ts'
 
@@ -85,6 +85,23 @@ function Spike() {
   const [lampShadow, setLampShadow] = useState(() => num('lampshadow', 1))
   const [corners, setCorners] = useState(() => num('corners', 0.6))
   const [lines, setLines] = useState(() => num('lines', 0))
+  const [creases, setCreases] = useState(() => num('creases', 0))
+  const [partLines, setPartLines] = useState(() => num('partlines', 0))
+  const [shadowLines, setShadowLines] = useState(() => num('shadowlines', 0))
+  const [inked, setInked] = useState(() => params.get('ink') === '1')
+  const [flat, setFlat] = useState(() => params.get('flat') === '1')
+  const [stepDither, setStepDither] = useState(() => num('stepdither', 0.5))
+  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('look')).id)
+  /** A style is settings: picking one lays its light and finish over the stage's own, through the same controls as below. */
+  const pickStyle = (id: string) => {
+    const st = pixelStyle(id), l = { ...DEFAULT_LIGHT, ...(st.light ?? {}) }, k = { ...DEFAULT_LOOK, ...st.look }
+    setStyleId(st.id)
+    setSteps(l.steps); setStepDither(l.stepDither); setCorners(l.corners); setShift(l.shift); setLampShadow(l.lampShadow)
+    setFlat(k.flat); setDither(k.dither); setLevels(k.levels); setHalo(k.halo)
+    setLines(k.lines.outline); setCreases(k.lines.creases); setPartLines(k.lines.parts); setShadowLines(k.lines.shadows); setInked(!!k.lines.ink)
+  }
+  // a style named in the address is put on as the page starts
+  useEffect(() => { if (params.get('look')) pickStyle(params.get('look')!) }, [])
   const [halo, setHalo] = useState(() => num('halo', 0.8))
   const [steps, setSteps] = useState(() => num('steps', 0))
   const [shift, setShift] = useState(() => num('shift', 0.5))
@@ -155,11 +172,11 @@ function Spike() {
   useEffect(() => { if (!OFFSCREEN) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom])
   useEffect(() => {
-    stage.current?.setLook({ size, paint: perPixel, levels, dither, reach, lines, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
-  }, [size, levels, dither, reach, lines, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
+    stage.current?.setLook({ size, paint: perPixel, flat, levels, dither, reach, lines: { outline: lines, creases, parts: partLines, shadows: shadowLines, ink: inked ? [0.08, 0.07, 0.1] : undefined }, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
+  }, [size, levels, dither, reach, lines, creases, partLines, shadowLines, inked, flat, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
   // the stage lights the cut on show itself only when that cut was made with no light in it
-  const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, ramps, beams: shafts, mist, mistTop } : null)
-  useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, ramps, shafts, mist, mistTop])
+  const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, stepDither, shift, ramps, beams: shafts, mist, mistTop } : null)
+  useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, stepDither, shift, ramps, shafts, mist, mistTop])
   // a themed palette is a grade
   useEffect(() => {
     const pal = PALETTES.find((x) => x.id === theme)
@@ -329,7 +346,18 @@ function Spike() {
       </div>
       {theme !== 'none' && <Slider label="Palette strength" value={themeBy} min={0} max={1} step={0.05} onChange={setThemeBy} format={(v) => `${Math.round(v * 100)}%`} hint="A themed palette here is a grade, not a limit: the picture takes its hues, with as many steps between its colors as it needs." />}
       <Slider label="Glow round lights" value={halo} min={0} max={2} step={0.05} onChange={setHalo} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} />
-      <Slider label="Lines between things" value={lines} min={0} max={1} step={0.05} onChange={setLines} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Drawn from a buffer that says which part each pixel is: a line where one thing ends in front of another." />
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Style">
+        <span className="text-sm text-ink-soft">Style</span>
+        {PIXEL_STYLES.map((st) => <Chip key={st.id} small active={styleId === st.id} onClick={() => pickStyle(st.id)}>{st.label}</Chip>)}
+      </div>
+      <p className="text-xs text-ink-faint">{pixelStyle(styleId).about} A style is settings of the light and the finish, so every control below still adjusts it.</p>
+      <Toggle label="Flat paint (each pattern as its commonest color)" checked={flat} onChange={setFlat} />
+      <p className="text-xs text-ink-faint">Lines, a pixel wide on the art's own grid: every style draws its lines through these four.</p>
+      <Slider label="Outlines" value={lines} min={0} max={1} step={0.05} onChange={setLines} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Where a thing ends in front of something further off." />
+      <Slider label="Creases" value={creases} min={0} max={1} step={0.05} onChange={setCreases} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Where a surface turns sharply." />
+      <Slider label="Where parts meet" value={partLines} min={0} max={1} step={0.05} onChange={setPartLines} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} />
+      <Slider label="Shadow edges" value={shadowLines} min={0} max={1} step={0.05} onChange={setShadowLines} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Along the dark side of a shadow's edge." />
+      <Toggle label="One ink color for every line" checked={inked} onChange={setInked} />
       <Slider label="Colors a channel" value={levels} min={1} max={64} step={1} onChange={setLevels} format={(v) => (v < 2 ? 'All of them' : `${v} steps`)} />
       <Slider label="Dither" value={dither} min={0} max={1} step={0.05} onChange={setDither} format={(v) => `${Math.round(v * 100)}%`} />
       <Slider label="Disc reach" value={reach} min={0.8} max={2.4} step={0.05} onChange={setReach} format={(v) => `${v.toFixed(2)} σ`} hint="How far each hard disc reaches. Too small leaves holes at Finest; it stops mattering once discs are smaller than a pixel." />
