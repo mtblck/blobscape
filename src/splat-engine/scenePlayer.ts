@@ -8,6 +8,7 @@ import type { MirrorImage } from './reflect.ts'
 import type { Skeleton } from './rig.ts'
 import type { SceneFire } from './sceneFire.ts'
 import type { SceneWater } from './sceneWater.ts'
+import type { SceneWeather } from './sceneWeather.ts'
 import { effectOut, type SkyEffectId } from './skyEffects.ts'
 import { windAt, type SkyState } from './skyRecipes.ts'
 import { pileStep } from './snowCover.ts'
@@ -25,6 +26,12 @@ import type { SceneBeams } from './sunbeams.ts'
  *   stage.setActor(built, undefined, player.extras)
  *   stage.setPoser((sk, t) => player.frame(sk, t, { sky, target, eye, wall: performance.now() / 1000, glow }))
  *
+ * A page or an experiment adds to the routine through `steps`, never by copying it: `posed` runs once the scene and the
+ * wind have set the bones' turns and sizes and before they are worked out, `worked` once they are (pieces of the scene
+ * that are actors of their own are posed there, as Scene Creator's props are). A step that proves its worth becomes a
+ * part of `frame` itself. Whatever a page already holds (water or weather made for a composed scene) is handed in
+ * through the options in place of what the player would make.
+ *
  * It keeps two clocks of its own, both the wall's: how deep snow lies, and how the fires burn under the weather. No
  * loop of the scene knows how long it has been snowing.
  */
@@ -41,12 +48,36 @@ export interface PlayerHost {
 export interface PlayerOptions {
   /** The scene as it stands under the sky of the moment (`underSky`), where weather is on: its pose, wind, lights and sky are asked of this one. The scene itself when left out. */
   dressed?: PlayedScene
-  /** Whether weather is wanted at all; a scene with clouds of its own has them either way. */
-  weather?: boolean
+  /** Whether weather is wanted at all (a scene with clouds of its own has them either way); or the weather itself where the page has made it for a scene put together from pieces, `null` for none. */
+  weather?: boolean | SceneWeather | null
   /** Whether clouds stand over the scene (true when left out) or only what falls is drawn. */
   overhead?: boolean
   /** The sky effect behind the scene, if any. */
   skyEffect?: SkyEffectId
+  /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
+  water?: SceneWater | null
+  fire?: SceneFire | null
+  /** How much cloud the scene has of its own, 0 to 1, where the page knows better than the scene's `heavens`. */
+  clouds?: number
+  /** Whether what floats rides the water on the scene's own bones (true when left out): false where the water was made for other bones than the ones posed. */
+  floats?: boolean
+  /** Whether taps poke the scene (true when left out). */
+  pokes?: boolean
+  /** Whether the player sets the lights (true when left out): false where the page gathers them from several pieces itself. */
+  lights?: boolean
+  /** More to do each frame, at two moments of the routine. */
+  steps?: PlayerSteps
+}
+
+/** What a step is told: the moment's wind as it carries what falls, its level, the cloud over the scene (0 to 1) and the frame's own facts. */
+export interface StepFacts { wind: readonly [number, number]; level: number; cover: number; frame: PlayerFrame }
+
+/** Steps a page or an experiment adds to the routine. */
+export interface PlayerSteps {
+  /** After the scene's pose and the wind, before the bones are worked out: turn or size the scene's own bones here. */
+  posed?(sk: Skeleton, t: number, facts: StepFacts): void
+  /** After the bones are worked out: pose what stands beside the scene (other actors), read where bones are. */
+  worked?(sk: Skeleton, t: number, facts: StepFacts): void
 }
 
 /** The facts of one frame. */
@@ -67,6 +98,10 @@ export interface PlayerFrame {
   /** Off screen, for a check: nothing eases, and snow lies `pile` deep at once while it falls. */
   offscreen?: boolean
   pile?: number
+  /** False holds the scene's own bones as they are (a cut that does not match the scene yet); everything else still plays. */
+  pose?: boolean
+  /** The bones snow lying rides, where they are not the scene's own (a composed scene posed beside its pieces): asked each frame. */
+  carrier?: (facts: StepFacts) => Skeleton | undefined
 }
 
 const weathers = new WeakMap<PlayedScene, Map<boolean, PlayedWeather>>()
@@ -82,7 +117,7 @@ export class ScenePlayer {
   readonly water: SceneWater | undefined
   readonly fire: SceneFire | undefined
   readonly beams: SceneBeams | undefined
-  readonly weather: PlayedWeather | undefined
+  readonly weather: SceneWeather | undefined
   readonly effect: SceneSkyEffect | undefined
   /** Every actor to draw beside the scene's own, in the order they are drawn. */
   readonly extras: Actor[]
@@ -90,22 +125,25 @@ export class ScenePlayer {
   readonly pokes: Pokes
   private readonly heavens: ReturnType<typeof heavenBones>
   private readonly own: number
+  private readonly opts: { floats: boolean; pokes: boolean; lights: boolean; steps?: PlayerSteps }
   private pileClock = 0
   private fireClock = 0
   private out = 0
 
-  constructor(scene: PlayedScene, built: Built, { dressed = scene, weather = false, overhead = true, skyEffect }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Built, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, clouds, floats = true, pokes = true, lights = true, steps }: PlayerOptions = {}) {
+    this.opts = { floats, pokes, lights, steps }
     this.scene = scene
     this.dressed = dressed
     // a scene's water is drawn by blobs of its own, in the same world: they move with the water, not with a bone
-    this.water = scene.water?.()
+    this.water = water === undefined ? scene.water?.() : water ?? undefined
     // its fires are blobs of their own too: hot gas carried up off each bed, kept as one loop
-    this.fire = scene.fire?.()
+    this.fire = fire === undefined ? scene.fire?.() : fire ?? undefined
     // sunbeams seen in the air, and the pool of light each leaves on the floor
     this.beams = scene.beams?.()
     // rain, snow and clouds are actors of their own beside the scene's, made once a scene and shown by the sky's numbers
     // (a scene with clouds of its own has them drawn this way too, whatever the weather)
-    if (weather || scene.heavens?.clouds) {
+    if (weather && weather !== true) this.weather = weather
+    else if (weather !== null && (weather || scene.heavens?.clouds)) {
       let made = weathers.get(scene)
       if (!made) weathers.set(scene, (made = new Map()))
       this.weather = made.get(overhead)
@@ -120,7 +158,7 @@ export class ScenePlayer {
     }
     // the shared moon, sun and stars, which cloud cover puts out
     this.heavens = heavenBones(built.skeleton.bones.map((b) => b.name))
-    this.own = ownClouds(scene)
+    this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
     this.extras = [...(w ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []), ...(this.effect ? [this.effect.actor] : [])]
@@ -133,8 +171,9 @@ export class ScenePlayer {
    * effect, sunbeams, cut-away walls, the bones worked out, floats, pokes, snow riding what moves, fires, lights.
    */
   frame(sk: Skeleton, t: number, f: PlayerFrame, host: PlayerHost) {
-    const d = this.dressed, now = f.sky, fall = this.weather, pond = this.water, flames = this.fire, effect = this.effect
-    d.pose(sk, t)
+    const d = this.dressed, now = f.sky, fall = this.weather, pond = this.water, flames = this.fire, effect = this.effect, o = this.opts
+    const posing = f.pose !== false
+    if (posing) d.pose(sk, t)
     fall?.pose(t, now)
     // snow lying builds up while snow falls and melts after, by the wall clock. An export holds it as it stands; off
     // screen it is all there at once (or none)
@@ -151,23 +190,27 @@ export class ScenePlayer {
     if (pond) { pond.rain = now.rain; pond.waves = now.wind }
     // the scene's own rain, snow and leaves are blown by the same wind, and its sails turn by it (in a calm too, so
     // they carry on from where the wind left them)
-    d.blow?.(sk, t, windAt(now, t, d.loop), undefined, now.wind)
+    const wind = windAt(now, t, d.loop)
+    if (posing) d.blow?.(sk, t, wind, undefined, now.wind)
     const cover = Math.max(now.clouds, this.own)
+    const facts: StepFacts = { wind, level: now.wind, cover, frame: f }
     showHeavens(sk.size, this.heavens, cover)
     // the sky effect is out at night under a clear enough sky, and goes with the stars as cloud comes over
     this.out = effect ? effectOut(nightOf(d.skyAt?.(t) ?? [d.sky[0], d.sky[1]]), cover) : 0
     effect?.pose(t, this.out)
     this.beams?.show(cover, t)
     // a room's walls on the side the view looks in from are taken away, as a dollhouse's are
-    d.cutAway?.(sk, f.eye)
+    if (posing) d.cutAway?.(sk, f.eye)
+    o.steps?.posed?.(sk, t, facts)
     // the wind's turns and the sky's sizes come after the scene's pose worked the bones out
-    sk.update()
+    if (posing) sk.update()
     // what floats rides the water as it stands at this moment: a boat or a buoy rocks on the waves that pass
-    pond?.ride(sk, t)
+    if (o.floats && posing) pond?.ride(sk, t)
     // an export is the scene's own loop: no pokes
-    if (!f.held) this.pokes.apply(sk, f.wall)
+    if (o.pokes && !f.held) this.pokes.apply(sk, f.wall)
+    o.steps?.worked?.(sk, t, facts)
     // snow lying rides what it lies on: a swaying crown, a turning sail, a boat on the waves
-    fall?.follow(sk)
+    if (fall) { const on = f.carrier ? f.carrier(facts) : sk; if (on) fall.follow(on) }
     // each fire as it stands at this moment, and its light as bright as it burns (wind leans it and blows it out, rain
     // damps it and puts it out: by the wall clock, as snow lies; all at once off screen and in an export)
     if (flames) {
@@ -177,7 +220,7 @@ export class ScenePlayer {
       flames.show(t, f.eye as [number, number, number])
       host.reshape(flames.actor)
     }
-    this.light(t, f.glow, host, f.shadows)
+    if (o.lights) this.light(t, f.glow, host, f.shadows)
   }
 
   /** Sets the scene's lights for a time and a Glow setting: its own, its fires' as bright as they burn, the sky effect's. */
