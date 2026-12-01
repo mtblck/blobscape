@@ -8,7 +8,6 @@ import type { CelLook } from '../splat-core/cel.ts'
 import { countColors, darkest, type PixelLook, type Rgb } from '../splat-core/pixel.ts'
 import type { Built } from '../splat-engine/body.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
-import { castBy, glowGain } from './diorama/glow.ts'
 import { ScenePicker } from './diorama/ScenePicker.tsx'
 import { stepped } from './diorama/pick.ts'
 import { Button, Chip, Field } from '../shared/ui.tsx'
@@ -21,7 +20,9 @@ import { DETAIL, FULL_COLOR, PALETTES } from './diorama/scene.ts'
 import { DIORAMAS, described, sceneOf, type Diorama } from './diorama/scenes.ts'
 import { SceneDetails, kilobytes, type SceneFacts } from './diorama/SceneDetails.tsx'
 import type { Skeleton } from '../splat-engine/rig.ts'
-import { Pokes } from '../splat-engine/poke.ts'
+import type { Pokes } from '../splat-engine/poke.ts'
+import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
+import { eyeOf, swung } from '../splat-engine/playedScene.ts'
 import { levelPlane, type MirrorImage } from '../splat-engine/reflect.ts'
 import type { SceneWater } from '../splat-engine/sceneWater.ts'
 import { toPng, useExport } from './diorama/useExport.tsx'
@@ -40,14 +41,10 @@ import { ShareDialog } from './diorama/ShareDialog.tsx'
 import { choiceEntries, choiceFrom, linkWith, orbitFrom, orbitText, type Entry } from './diorama/shareLink.ts'
 import { useDrawnLook, useHeld, wantsPlain } from './drawnLook.tsx'
 import { timeOf, type TimeId } from './timeOfDay.ts'
-import { SkyEase, gloomy, isClear, skyState, windAt, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { SceneWeather, paletteUnder, underSky } from './diorama/weather.ts'
-import { SceneSkyEffect } from './diorama/skyEffect.ts'
-import { SKY_EFFECTS, effectColors, effectOut, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
+import { SkyEase, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
+import { paletteUnder, underSky } from './diorama/weather.ts'
+import { SKY_EFFECTS, effectColors, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { joinPalettes } from '../splat-engine/project.ts'
-import { nightOf } from './celLooks.ts'
-import { pileStep } from '../splat-engine/snowCover.ts'
-import { heavenBones, ownClouds, showHeavens } from '../splat-engine/heavens.ts'
 import { download } from './files.ts'
 import { blocksToMesh } from '../splat-engine/blockMesh.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
@@ -62,8 +59,6 @@ declare global {
   interface Window { __diorama?: { stage: CreatureStage; blobs: () => number; bones: () => number; look: () => PixelLook; style: Style; water: () => SceneWater | undefined; mirrored: boolean; finish: (set: { bands?: number; heat?: number; selout?: boolean; exact?: boolean }) => void; picture: (w: number, h: number) => ImageData | undefined } }
 }
 
-/** The view `orbit`, rocked `swing` degrees to either side once every `loop` seconds, as it is at `t`. */
-const swung = (orbit: Orbit, swing: number, loop: number, t: number): Orbit => (swing ? { ...orbit, azimuth: orbit.azimuth + Math.sin((t / loop) * Math.PI * 2) * swing } : orbit)
 
 
 /**
@@ -83,8 +78,6 @@ const DRAWN_KEYS = (Object.keys(CATALOG) as (keyof typeof CATALOG)[]).filter((k)
 /** Every short address the catalog reads (`?px=`, `?block=`, `?tones=` …), which a shared link drops for the full forms. */
 const SHORT_KEYS = [...new Set(Object.values(CATALOG).flatMap((d) => (d.settings as readonly { address?: string }[]).flatMap((x) => (x.address ? [x.address] : []))))]
 
-/** Where the eye is for a view. */
-const eyeOf = (o: Orbit): [number, number, number] => { const a = (o.azimuth * Math.PI) / 180, e = (o.elevation * Math.PI) / 180; return [o.target[0] + o.distance * Math.sin(a) * Math.cos(e), o.target[1] + o.distance * Math.sin(e), o.target[2] + o.distance * Math.cos(a) * Math.cos(e)] }
 
 export function PixelDiorama() {
   const h1 = useFocusHeading()
@@ -243,14 +236,8 @@ export function PixelDiorama() {
   /** Whether weather has been asked for yet: until then nothing of it is made or drawn. */
   const [weathered, setWeathered] = useState(() => !isClear(skyState(weather, clouds, wind)))
   const skies = useRef(new WeakMap<Diorama, Diorama>())
-  /** How deep the snow lying is, 0 to 1, and the wall clock it was last moved on by. */
-  const pile = useRef(0)
-  const pileClock = useRef(0)
-  const fireClock = useRef(0)
   /** Off screen, how deep snow lies while it falls (`?pile=`, all of it unless asked). */
   const [pileAsked] = useState(() => { const v = Number(new URLSearchParams(location.search).get('pile') ?? 1); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1 })
-  const falls = useRef(new WeakMap<Diorama, Map<boolean, SceneWeather>>())
-  const effects = useRef(new WeakMap<Diorama, Map<SkyEffectId, SceneSkyEffect>>())
   /** A scene as it stands under the sky of the moment. */
   const dress = useCallback((d: Diorama) => {
     if (!weathered) return d
@@ -345,34 +332,13 @@ export function PixelDiorama() {
   useEffect(() => {
     if (!stage || !scene) return
     const from = stage.time
-    // a scene's water is drawn by blobs of its own, in the same world: they move with the water, not with a bone
-    const pond = scene.of.water?.()
-    // a scene's fires are blobs of their own too: hot gas carried up off each bed, kept as one loop
-    const flames = scene.of.fire?.()
-    // sunbeams seen in the air, and the pool of light each leaves on the floor: an actor of their own too, so every style shows them
-    const rays = scene.of.beams?.()
-    // rain, snow and clouds are actors of their own beside the scene's, made once a scene and shown by the sky's numbers
-    // (a scene with clouds of its own has them drawn this way too, whatever the weather)
-    let fall: SceneWeather | undefined
-    if (weathered || scene.of.heavens?.clouds) {
-      const of = scene.of
-      let made = falls.current.get(of)
-      if (!made) falls.current.set(of, (made = new Map()))
-      fall = made.get(overhead)
-      if (!fall) made.set(overhead, (fall = new SceneWeather(of, { overhead })))
-    }
-    // the sky effect behind it (an aurora, a meteor shower): an actor of its own, made once a scene and effect
-    let effect: SceneSkyEffect | undefined
-    if (skyEffect) {
-      let made = effects.current.get(scene.of)
-      if (!made) effects.current.set(scene.of, (made = new Map()))
-      effect = made.get(skyEffect)
-      if (!effect) made.set(skyEffect, (effect = new SceneSkyEffect(scene.of, skyEffect)))
-    }
-    // the shared moon, sun and stars, which cloud cover puts out
-    const heavens = heavenBones(scene.built.skeleton.bones.map((b) => b.name))
-    const own = ownClouds(scene.of)
-    stage.setActor(scene.built, undefined, [...(pond ? [pond.surface] : []), ...(pond?.spray ? [pond.spray] : []), ...(flames ? [flames.actor] : []), ...(rays ? [rays.actor] : []), ...(fall?.actors ?? []), ...(effect ? [effect.actor] : [])])
+    // everything that plays with the scene (its water, fires and sunbeams, the weather over it, the sky effect behind
+    // it, the shared moon and stars, snow lying, pokes) is the engine's scene player's, made for this cut
+    const d = dress(scene.of)
+    const player = new ScenePlayer(scene.of, scene.built, { dressed: d, weather: weathered, overhead, skyEffect: skyEffect || undefined })
+    playing_.current = player
+    const pond = player.water
+    stage.setActor(scene.built, undefined, player.extras)
     // a new cut is not on screen until a frame holding it is through the GPU: the waiting mark stays up until then
     if (given.current !== scene.built) {
       const mine = given.current = scene.built
@@ -380,16 +346,11 @@ export function PixelDiorama() {
     }
     seen.current = null
     // the surface as it stands at the stage's time, for the eye as it stands: after a pose, a turn of the view or a new picture in the mirror
-    wet.current = pond && (() => {
-      pond.show(stage.time, eyeOf(stage.orbit), { mirror: seen.current })
-      stage.reshape(pond.surface)
-      if (pond.spray) stage.reshape(pond.spray)
-    })
+    wet.current = pond && (() => player.wet(stage.time, eyeOf(stage.orbit), stage, seen.current))
     // it mirrors what stands round it: the scene drawn once more as its mirror image (a second sort and a small draw, so only with WebGPU)
     stage.setMirror(pond && mirrored && !pond.plan.lava && !pond.plan.potion ? { plane: levelPlane(pond.plan.level), lift: pond.plan.cell * 0.75, seen: (image) => { seen.current = image; wet.current?.() } } : undefined)
-    pokes.current = new Pokes(scene.built.skeleton)
+    pokes.current = player.pokes
     // lights move with the bones (the lamp's beam with its lens, the fire's glow with its flames), so both are set from the same time
-    const d = dress(scene.of)
     posed.current = d
     stage.setShadowDensity(d.shadowDensity)
     // a new scene brings its own palette, finish and view, now that it is the one in the view
@@ -400,49 +361,11 @@ export function PixelDiorama() {
       arrive.current()
     }
     stage.setPoser((sk: Skeleton, t: number) => {
-      d.pose(sk, t)
-      const now = skyEase.current.at(skyClock.current())
-      fall?.pose(t, now)
-      // snow lying builds up while snow falls and melts after, by the wall clock: no loop of the scene knows how long
-      // it has been snowing. An export holds it as it stands; off screen it is all there at once (or none)
-      if (fall) {
-        const wall = performance.now() / 1000, dt = Math.min(0.25, Math.max(0, wall - pileClock.current))
-        pileClock.current = wall
-        if (!held.current) pile.current = offscreen ? (now.snow > 0.01 ? pileAsked : 0) : pileStep(pile.current, now.snow, dt)
-        if (fall.pile(pile.current)) stage.reshape(fall.cover)
-        // the clouds gray with the sky they are in
-        if (fall.shade(now)) stage.reshape(fall.actors[0])
-      }
-      // the weather's rain on the scene's water (its rings as the share of the swarm that falls) and its wind's waves
-      if (pond) { pond.rain = now.rain; pond.waves = now.wind }
-      // the scene's own rain, snow and leaves are blown by the same wind, and its sails turn by it (in a calm too, so they
-      // carry on from where the wind left them)
-      d.blow?.(sk, t, windAt(now, t, d.loop), undefined, now.wind)
-      showHeavens(sk.size, heavens, Math.max(now.clouds, own))
-      // the sky effect is out at night under a clear enough sky, and goes with the stars as cloud comes over
-      const out = effect ? effectOut(nightOf(d.skyAt?.(t) ?? [d.sky[0], d.sky[1]]), Math.max(now.clouds, own)) : 0
-      effect?.pose(t, out)
-      rays?.show(Math.max(now.clouds, own), t)
-      // a room's walls on the side the view looks in from are taken away, as a dollhouse's are
-      d.cutAway?.(sk, eyeOf(stage.orbit))
-      // the wind's turns and the sky's sizes come after the scene's pose worked the bones out
-      sk.update()
-      // what floats rides the water as it stands at this moment: a boat or a buoy rocks on the waves that pass
-      pond?.ride(sk, t)
-      // an export is the scene's own loop: no pokes, and the view as it stood when it began
-      if (!held.current) pokes.current?.apply(sk, performance.now() / 1000)
-      // snow lying rides what it lies on: a swaying crown, a turning sail, a boat on the waves
-      fall?.follow(sk)
-      // each fire as it stands at this moment, and its light as bright as it burns
-      // (wind leans it and blows it out, rain damps it and puts it out: by the wall clock, as snow lies; all at once off screen and in an export)
-      if (flames) {
-        const wall = performance.now() / 1000, dt = Math.min(0.25, Math.max(0, wall - fireClock.current))
-        fireClock.current = wall
-        flames.under(skyEase.current.target, offscreen || held.current ? Infinity : dt)
-        flames.show(t, eyeOf(stage.orbit)); stage.reshape(flames.actor)
-      }
-      const lit = d.lights(t, stage.backend === 'webgpu')
-      stage.setLights(castBy([...(flames ? flames.shine(lit, t) : lit), ...(effect?.lights(out) ?? [])], glowGain(glowNow.current, d.finish.glow)), d.ambientAt?.(t) ?? d.ambient ?? 1)
+      // the frame itself is the player's: the page hands it the sky of the moment, the eye and the clock
+      player.frame(sk, t, {
+        sky: skyEase.current.at(skyClock.current()), target: skyEase.current.target, eye: eyeOf(stage.orbit), wall: performance.now() / 1000,
+        glow: glowNow.current, shadows: stage.backend === 'webgpu', held: !!held.current, offscreen, pile: pileAsked,
+      }, stage)
       // a scene whose sky turns as it plays (day to night) hands the pixel pass each moment's sky
       skyNow.current?.(d, t)
       // a scene that asks for it rocks the view gently as it plays, about wherever the view has been turned to;
@@ -516,6 +439,8 @@ export function PixelDiorama() {
   const wet = useRef<(() => void) | undefined>(undefined)
   const seen = useRef<MirrorImage | null>(null)
   const posed = useRef<Diorama | undefined>(undefined)
+  /** The engine's player for the cut on the stage. */
+  const playing_ = useRef<ScenePlayer | undefined>(undefined)
   /** Hands the pixel pass, or the style drawn in its place, the sky of the moment, for a scene whose sky turns as it plays. */
   const skyNow = useRef<((d: Diorama, t: number) => void) | undefined>(undefined)
   /** Taps on the scene: a part leans and wobbles, the land throws sparkles. */
@@ -524,7 +449,7 @@ export function PixelDiorama() {
   // Glow turns the scene's own lights up and down, so a paused scene is lit again for the moment it shows
   useEffect(() => {
     const d = posed.current
-    if (stage && d) stage.setLights(castBy(d.lights(stage.time, stage.backend === 'webgpu'), glowGain(glow, d.finish.glow)), d.ambientAt?.(stage.time) ?? d.ambient ?? 1)
+    if (stage && d) playing_.current?.light(stage.time, glow, stage, stage.backend === 'webgpu')
   }, [stage, glow])
   // the scene being posed, which is the one whose swing applies: a scene just picked is not in the view until it is cut
   useEffect(() => {
