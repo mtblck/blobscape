@@ -88,6 +88,7 @@ function Spike() {
   const [halo, setHalo] = useState(() => num('halo', 0.8))
   const [steps, setSteps] = useState(() => num('steps', 0))
   const [shift, setShift] = useState(() => num('shift', 0.5))
+  const [ramps, setRamps] = useState(() => num('ramps', 1))
   const [theme, setTheme] = useState(() => params.get('theme') ?? 'none')
   const [themeBy, setThemeBy] = useState(() => num('themeby', 1))
   const [shafts, setShafts] = useState(() => num('shafts', 1))
@@ -157,8 +158,8 @@ function Spike() {
     stage.current?.setLook({ size, paint: perPixel, levels, dither, reach, lines, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
   }, [size, levels, dither, reach, lines, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
   // the stage lights the cut on show itself only when that cut was made with no light in it
-  const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, beams: shafts, mist, mistTop } : null)
-  useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, shafts, mist, mistTop])
+  const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, ramps, beams: shafts, mist, mistTop } : null)
+  useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, ramps, shafts, mist, mistTop])
   // a themed palette is a grade
   useEffect(() => {
     const pal = PALETTES.find((x) => x.id === theme)
@@ -287,6 +288,7 @@ function Spike() {
           {mist > 0 && <Slider label="Mist reaches up to" value={mistTop} min={-0.5} max={2} step={0.05} onChange={setMistTop} format={(v) => v.toFixed(2)} />}
           <Slider label="Sky light" value={skyLight} min={0} max={1} step={0.05} onChange={setSkyLight} format={(v) => `${Math.round(v * 100)}%`} hint="The light from all round. The sun has the rest, so less sky is deeper shadows." />
           <Slider label="Lamps and fire" value={lamps} min={0} max={2} step={0.05} onChange={setLamps} format={(v) => `${Math.round(v * 100)}%`} hint="The scene's own lamps, lighting each art pixel by distance and facing. Shadows from them are found by a march through the scene's own shapes." />
+          <Slider label="Parts' own ramps" value={ramps} min={0} max={1} step={0.05} onChange={setRamps} format={(v) => `${Math.round(v * 100)}%`} hint="Where a part's description gives a shade color and a light color, how far its shading leans to them." />
           <Slider label="Lamp shadows" value={lampShadow} min={0} max={1} step={0.05} onChange={setLampShadow} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Dark corners" value={corners} min={0} max={1} step={0.05} onChange={setCorners} format={(v) => `${Math.round(v * 100)}%`} hint="Less of the sky's light where a pixel is shut in by what is drawn round it." />
         </>

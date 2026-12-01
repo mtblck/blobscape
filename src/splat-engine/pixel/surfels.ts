@@ -11,7 +11,8 @@ import type { Shape } from '../voxel.ts'
  *   4–6  its long half-axis (a σ long)           7   its paint, sRGB, as one whole number (`packColor`)
  *   8–10 its short half-axis                     11  its part and its material (`packIds`)
  *   12   its kind and flags (`packKind`)         13  how much it glows, 0 to 1
- *   14, 15  two numbers for its kind: glass's `see` and `mirror`; motion numbers later
+ *   14, 15  two numbers for its kind: glass's `see` and `mirror`; for a solid surfel how much of its own color is kept
+ *           over its part's paint (`dress`) and which side of a `near` paint it is on
  *
  * Whole numbers ride in floats, which hold 24 bits exactly. Its facing is not kept: it is the cross of its two axes,
  * and the renderer turns it to face the eye, since what is seen faces the eye.
@@ -60,8 +61,11 @@ export interface GlassPart {
   sdf?: (x: number, y: number, z: number) => number
 }
 
-/** `glass` says which parts are glass, by part number. */
-export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[]): Surfels {
+/** What a solid surfel carries for its part's paint: how much of its own color is kept over it, and whether it is on the near side of a `near` paint. */
+export type Dressing = (part: number, center: [number, number, number], facing: [number, number, number], color: [number, number, number]) => { dress: number; near: boolean }
+
+/** `glass` says which parts are glass, `materialOf` each part's paint in the table (0 for none), `dressing` what rides on each painted surfel. */
+export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[], dressing?: Dressing): Surfels {
   const n = b.blobs.count
   const { center, scale, quat, color, opacity } = b.blobs
   const { joints, weights } = b.skin
@@ -119,6 +123,11 @@ export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, mate
     }
     f[o + 12] = packKind(KIND.surface, flags)
     f[o + 13] = b.glow ? b.glow[i] / 255 : 0
+    if (!through && dressing && materialOf?.[b.partOf[i]]) {
+      const d = dressing(b.partOf[i], [center[i * 3], center[i * 3 + 1], center[i * 3 + 2]], cols[thin] as [number, number, number], [color[i * 3], color[i * 3 + 1], color[i * 3 + 2]])
+      f[o + 14] = d.dress
+      f[o + 15] = d.near ? 1 : 0
+    }
     if (through) {
       // a faint blob that no part calls glass shows through by as much as it is faint, and mirrors nothing
       f[o + 14] = g ? g.see : 1 - opacity[i]

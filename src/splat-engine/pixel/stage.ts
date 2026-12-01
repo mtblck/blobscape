@@ -52,6 +52,8 @@ export interface PixelLight {
   steps: number
   /** How far shade leans cool and full light warm, 0 to 1. */
   shift: number
+  /** How far a part with a ramp of its own leans to its shade and light colors instead, 0 to 1. */
+  ramps: number
   /** How strongly the sun's beams show in the air behind the scene's windows. */
   beams: number
   /** Ground mist: how thick (0 for none) and the height of its top. */
@@ -116,7 +118,7 @@ export interface PixelInfo {
 }
 
 /** The light a stage starts with. */
-export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, shift: 0.5, beams: 1, mist: 0, mistTop: 0.25 }
+export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
 export const DEFAULT_LOOK: PixelLook = {
   size: 2, paint: true, levels: 32, dither: 0.5, reach: 1.4, lines: 0, halo: 0.8,
@@ -319,7 +321,7 @@ export class PixelStage {
       ambient: sky.map((c) => c * l.skyLight) as Vec3,
       shadow: l.shadows,
       lamps: l.lamps > 0 ? (p.lights?.(t) ?? []).map((x) => ({ ...x, color: x.color.map((c) => c * l.lamps) })) : [],
-      glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: STEP_DITHER, shift: l.shift,
+      glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: STEP_DITHER, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
     }
   }

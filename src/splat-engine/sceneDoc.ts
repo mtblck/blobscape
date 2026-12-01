@@ -504,6 +504,13 @@ export interface PartDoc {
    * to upturned faces, for a pond cut as one slab with earth sides.
    */
   glass?: { see?: number; mirror?: number; top?: boolean }
+  /**
+   * The part's ramp, for a renderer that lights the scene itself (the pixel renderer): the color its paint leans to in
+   * shade, then the color it leans to in full light, as a painter picks a darker color of another hue rather than the
+   * same color with less light on it. Grass might go to a deep teal in shade and a yellow green in sun. Left out, shade
+   * leans a little cool and light a little warm. Today's renderer takes no notice.
+   */
+  ramp?: [string, string]
   /** Dabs that follow the form: 0 to 1, how far each cell is drawn as a stroke along the level line round the shape. Shows as brushwork in the Blobs view. */
   strokes?: number
   /**
@@ -1334,6 +1341,7 @@ export function checkScene(doc: unknown): string[] {
         if (p.ink.color !== undefined) hex(p.ink.color, `${at}.ink.color`)
       }
     }
+    if (p.ramp !== undefined) hexes(p.ramp, `${at}.ramp`, 2, 2)
   })
 
   if (shapes > (huge ? MAX_SHAPES * 10 : MAX_SHAPES)) bad('parts', `hold ${shapes} shapes between them; the most is ${huge ? MAX_SHAPES * 10 : MAX_SHAPES}`)
@@ -1862,9 +1870,10 @@ export interface CompiledScene {
    * Each part's paint as it was written, in the order of the spec's first parts: for a renderer that works paint out
    * itself rather than reading it off each blob. `back` takes a point (or with `backDir` a direction) of the scene to
    * where the paint was written, for a placed part. `dressed` says the blobs carry more than the paint (ink, strokes,
-   * grime or the scene's cover), which only the cutter lays on.
+   * or the scene's cover), which only the cutter lays on. `near` answers, for a point of the scene, the first `near`
+   * paint in the part's paint: whether the point is within its shape's reach.
    */
-  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean }[]
+  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean; near?: (p: Vec3) => boolean; ramp?: [string, string] }[]
   /** The parts (by their place in the list) that came out with no blobs at all, such as a shape whose hole swallows it: `checkScene` can't see those. */
   empty(built: { partOf: ArrayLike<number> }): number[]
   /** Poses the bones for `t` seconds. */
@@ -2468,7 +2477,15 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     touching: doc.parts.map((p, i) => (p.touches ? i : -1)).filter((i) => i >= 0),
     paints: doc.parts.map((p, i) => ({
       paint: p.paint, back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
-      dressed: !!(p.ink || p.strokes || p.grime !== undefined || (doc.cover && !p.bare && !p.glow)),
+      dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp,
+      near: (() => {
+        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
+        const n = first(p.paint)
+        if (!n) return undefined
+        let sh: Shape | undefined
+        const back = placers[i]?.same === false ? placers[i]!.back : undefined
+        return (at: Vec3) => { sh ??= toShape(n.shape, 0); const q = back ? back(at) : at; return sh.sdf(q[0], n.at ?? q[1], q[2]) < n.within }
+      })(),
     })),
     spec(detail, steps) {
       const spacing = detail * (doc.grid ?? 1)

@@ -2,7 +2,7 @@ import type { Built } from '../body.ts'
 import { Skeleton, type Bone } from '../rig.ts'
 import type { CompiledScene } from '../sceneDoc.ts'
 import { clearGlass, unlit, type Shape } from '../voxel.ts'
-import { distanceField, surfelsOf, type DistanceField, type GlassPart, type WaterInfo } from './surfels.ts'
+import { distanceField, surfelsOf, type DistanceField, type Dressing, type GlassPart, type WaterInfo } from './surfels.ts'
 import type { WindowBeam } from './renderer.ts'
 import { paintTable, type PaintTable } from './paint.ts'
 
@@ -51,6 +51,8 @@ export interface PixelCutOptions {
   live?: boolean
 }
 
+/** How far a surfel's color must lie from its part's paint (the largest of the three channels, 0 to 1) to count as dressed at all, and to be kept whole. */
+const DRESS_FROM = 0.03, DRESS_FULL = 0.12
 /** Moments of the loop a bone is looked at to see whether it ever moves. */
 const LOOKS = 12
 const hexLinear = (h: string): [number, number, number] => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as [number, number, number]
@@ -105,8 +107,23 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
   const glass = new Map<number, GlassPart>()
   c?.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3, sdf: p.shape.sdf }) })
   const built = clearGlass(() => (live ? unlit(() => src.make(spacing)) : src.make(spacing)))
-  const paints = c ? paintTable(c.paints) : undefined
-  const s = surfelsOf(built, glass, paints?.materialOf)
+  // paint is worked out a pixel at a time only where the stage lights the scene: baked colors are paint and light together
+  const paints = c && live ? paintTable(c.paints) : undefined
+  // what rides on each painted surfel: where the cutter dressed it (ink, the scene's cover), its own color differs from
+  // its part's paint there and is kept; and which side of a `near` paint it lies on
+  const parts = c?.spec(spacing).parts
+  const dressing: Dressing | undefined = c && parts && ((part, at, facing, color) => {
+    const src = c.paints[part], p = parts[part]
+    let dress = 0
+    if (src?.dressed && p) {
+      const own = typeof p.color === 'function' ? p.color(at, facing) : p.color
+      const off = Math.max(Math.abs(own[0] - color[0]), Math.abs(own[1] - color[1]), Math.abs(own[2] - color[2]))
+      const t = Math.max(0, Math.min(1, (off - DRESS_FROM) / (DRESS_FULL - DRESS_FROM)))
+      dress = t * t * (3 - 2 * t)
+    }
+    return { dress, near: !!src?.near?.(at) }
+  })
+  const s = surfelsOf(built, glass, paints?.materialOf, dressing)
   const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
   return {
     count: s.count, solid: s.solid, data: s.data, reach: s.reach, bones,

@@ -34,8 +34,8 @@ export const FISH_TANK: SceneDoc = {
   ],
   parts: [
     // the room: a floor and a back wall
-    { shape: { kind: 'box', at: [0, -0.1, 0], half: [1.7, 0.1, 1.2] }, paint: { kind: 'bands', axis: 'x', size: 0.22, colors: [P.wood, P.woodDark, P.wood, P.woodLight] } },
-    { shape: { kind: 'box', at: [0, 1, -1.12], half: [1.7, 1, 0.08] }, paint: { kind: 'bands', axis: 'y', size: 0.12, colors: [P.wall, P.wall, P.wallLight, P.wall, P.dusk] } },
+    { shape: { kind: 'box', at: [0, -0.1, 0], half: [1.7, 0.1, 1.2] }, paint: { kind: 'bands', axis: 'x', size: 0.22, colors: [P.wood, P.woodDark, P.wood, P.woodLight] }, ramp: ['#3a1c3c', '#ffc070'] },
+    { shape: { kind: 'box', at: [0, 1, -1.12], half: [1.7, 1, 0.08] }, paint: { kind: 'bands', axis: 'y', size: 0.12, colors: [P.wall, P.wall, P.wallLight, P.wall, P.dusk] }, ramp: ['#141a44', '#b8c4e8'] },
     // the stand and the tank on it
     { shape: { kind: 'box', at: [0, 0.26, 0], half: [0.92, 0.26, 0.4] }, paint: { kind: 'faces', top: P.woodLight, side: { kind: 'bands', axis: 'x', size: 0.3, colors: [P.wood, P.woodDark] }, under: P.woodDark } },
     { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 0.9, 0], half: [0.82, 0.38, 0.33] }, hole: { kind: 'box', at: [0, 0.95, 0], half: [0.78, 0.4, 0.29] } }, paint: P.tank, glass: { see: 0.72, mirror: 0.45 }, noShadow: true, bare: true },

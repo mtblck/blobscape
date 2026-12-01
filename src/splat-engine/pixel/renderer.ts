@@ -68,6 +68,8 @@ export interface Lighting {
   stepDither: number
   /** How far shade leans cool and full light warm, 0 to 1. */
   shift: number
+  /** How far a part with a ramp of its own leans to its shade and light colors, 0 to 1: 1 when left out. */
+  ramps?: number
   /** How strongly the sun's beams through the scene's windows show in the air: 0 for none. */
   shafts: number
   /** Ground mist: how thick (0 for none), and the height of its top. */
@@ -152,6 +154,7 @@ out vec3 vNormal;
 flat out float vWhole, vBack;
 flat out vec4 vIds;
 flat out int vMaterial;
+flat out vec2 vDress;
 flat out vec3 vRestFacing;
 out vec3 vRest;
 mat4 bone(int j) { return mat4(texelFetch(uBones, ivec2(0, j), 0), texelFetch(uBones, ivec2(1, j), 0), texelFetch(uBones, ivec2(2, j), 0), texelFetch(uBones, ivec2(3, j), 0)); }
@@ -197,11 +200,13 @@ void main() {
   vColor = vec4(vec3(float(paint & 255), float((paint >> 8) & 255), float(paint >> 16)) / 255., uGlass > 0.5 ? d.z : d.y);
   vBack = uGlass > 0.5 ? d.w : 1.;
   int part = ids % ${MAX_IDS}, material = ids / ${MAX_IDS};
-  // part in two bytes, the material's low byte, and the flags over a 1 that says something is here
+  // part in two bytes, the material's low byte, and the flags over a 1 that says something is here, under the material's three high bits
   // (for glass the third is how much it glows, since its paint's fourth number says how much shows through)
-  vIds = vec4(float(part & 255), float(part >> 8), uGlass > 0.5 ? d.y * 255. : float(material & 255), float(((kind >> 4) << 1) | 1)) / 255.;
+  vIds = vec4(float(part & 255), float(part >> 8), uGlass > 0.5 ? d.y * 255. : float(material & 255), float(((kind >> 4) << 1) | 1 | (((material >> 8) & 7) << 5))) / 255.;
   vWhole = whole;
   vMaterial = material;
+  // a solid surfel's own color kept over its paint, and its side of a near paint (a glass surfel's two numbers are its see and mirror)
+  vDress = uGlass > 0.5 ? vec2(0.) : d.zw;
   vRestFacing = normalize(cross(b.xyz, c4.xyz));
   vRest = a.xyz + ru * corner.x + rv * corner.y;
   gl_Position = vec4((sc + su * corner.x + sv * corner.y) / uHalf, (dot(c, uFwd) + zu * corner.x + zv * corner.y) * uDepth, 1.);
@@ -218,6 +223,7 @@ in vec3 vNormal;
 flat in float vWhole, vBack;
 flat in vec4 vIds;
 flat in int vMaterial;
+flat in vec2 vDress;
 flat in vec3 vRestFacing;
 in vec3 vRest;
 ${PAINT_GLSL}
@@ -232,7 +238,7 @@ void main() {
   if (uPeelGap > 0. && gl_FragCoord.z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
   oPaint = vColor;
   // a part whose paint the table holds is painted here, a pixel at a time; the rest keep their surfels' own colors
-  if (uPaintCell > 0. && vMaterial > 0) oPaint.rgb = paintAt(vMaterial, vRest, vRestFacing);
+  if (uPaintCell > 0. && vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.) oPaint.rgb = mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x);
   oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, vBack);
   oIds = vIds;
 }`
@@ -244,7 +250,8 @@ const LIGHT_FRAG = `#version 300 es
 precision highp float;
 precision highp sampler2D;
 precision highp sampler3D;
-uniform sampler2D uPaint, uFacing, uDepthMap, uShadow, uIds, uSunGlass, uSunGlassDepth;
+uniform sampler2D uPaint, uFacing, uDepthMap, uShadow, uIds, uSunGlass, uSunGlassDepth, uPaints;
+uniform float uRamps;
 uniform float uGlassShade;
 uniform sampler3D uField;
 uniform vec3 uFieldMin, uFieldSpan;
@@ -462,9 +469,23 @@ void main() {
     light *= to * to / max(level, 1e-4);
     seen = to;
   }
-  light *= mix(vec3(1.), mix(vec3(0.84, 0.92, 1.12), vec3(1.07, 1., 0.9), clamp(seen, 0., 1.)), uShift);
+  // the part's own ramp, if its description gave it one: its material's first texel in the paints' table
+  vec4 ids = texelFetch(uIds, p, 0);
+  int material = int(ids.b * 255. + 0.5) | ((int(ids.a * 255. + 0.5) >> 5) << 8);
+  vec4 ramp = uRamps > 0. && material > 0 ? texelFetch(uPaints, ivec2((material * 4) & ${PAINT_WIDTH - 1}, (material * 4) / ${PAINT_WIDTH}), 0) : vec4(0.);
+  bool ramped = ramp.w > 0.5;
+  if (!ramped) light *= mix(vec3(1.), mix(vec3(0.84, 0.92, 1.12), vec3(1.07, 1., 0.9), clamp(seen, 0., 1.)), uShift);
   vec3 base = toLinear(paint.rgb);
   vec3 lit = base * light;
+  if (ramped && paint.a < 0.5) {
+    // the light says how bright the pixel is; the ramp says what color that brightness is, in shade and in full light
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    int si = int(ramp.y), hi = int(ramp.z);
+    vec3 shade = toLinear(vec3(float(si & 255), float((si >> 8) & 255), float(si >> 16)) / 255.), high = toLinear(vec3(float(hi & 255), float((hi >> 8) & 255), float(hi >> 16)) / 255.);
+    float lum = dot(lit, LUMA);
+    lit = mix(lit, shade * (lum / max(dot(shade, LUMA), 1e-3)), uRamps * (1. - smoothstep(0.15, 0.55, seen)));
+    lit = mix(lit, high * (lum / max(dot(high, LUMA), 1e-3)), uRamps * 0.8 * smoothstep(0.8, 1.15, seen));
+  }
   // what glows gives its own light whatever falls on it
   lit = mix(lit, max(lit, base * uGlow), paint.a);
   lit += beams;
@@ -1237,6 +1258,10 @@ export class SurfelView {
       gl.uniform1i(this.u(p, name), i)
     }
     gl.uniform1f(this.u(p, 'uGlassShade'), lighting && this.count > this.solid ? (f.glass?.shade ?? 1) : 0)
+    gl.activeTexture(gl.TEXTURE9)
+    gl.bindTexture(gl.TEXTURE_2D, this.paints)
+    gl.uniform1i(this.u(p, 'uPaints'), 9)
+    gl.uniform1f(this.u(p, 'uRamps'), this.hasPaints && lighting ? (lighting.ramps ?? 1) : 0)
     gl.uniform1f(this.u(p, 'uSteps'), lighting?.steps ?? 0)
     gl.uniform1f(this.u(p, 'uShafts'), lighting?.shafts ?? 0)
     gl.uniform1f(this.u(p, 'uMist'), lighting?.mist ?? 0)

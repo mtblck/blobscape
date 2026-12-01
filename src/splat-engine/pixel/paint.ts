@@ -9,20 +9,22 @@ import type { PaintDoc } from '../sceneDoc.ts'
  * The table is texels of four floats, `PAINT_WIDTH` a row, addressed by one running number:
  *
  *   material m (1 and up; 0 is "the surfel's own color"): four texels from 4m
- *     [its first node, -, -, -] and three rows of the map from the scene to where the paint was written (x y z, shift)
+ *     [its first node (-1: the surfel's own color), its ramp's shade and light colors each as one whole number, 1 if it has a ramp] and three rows of the map from the scene to where the paint was written (x y z, shift)
  *   a node: three texels
  *     [kind, a, b, c]  [d, child, child, child]  [first color, how many, the line's color, the deep color]  (colors by number, -1 for none)
  *   a color: one texel, sRGB 0 to 1
  *
- * `PAINT_GLSL` is the reader. Kinds the reader does not know (pieces, key, near, waves, clumps, patches) and parts whose
- * blobs carry more than paint (ink, strokes, grime, the scene's cover) keep material 0.
+ * `PAINT_GLSL` is the reader. Kinds it does not know (pieces and key, which ask the part's shape which piece a point is
+ * in) keep material 0. Two things ride on each surfel instead of in the table (surfels.ts, slots 14 and 15): how much
+ * of the surfel's own color is kept (`dress`: where the cutter laid ink or the scene's cover on it, the surfel's color
+ * differs from its paint and is shown instead), and which side of a `near` paint it is on, since that asks a shape.
  */
 export const PAINT_WIDTH = 256
 /** A node's kind. */
-export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8 } as const
+export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12 } as const
 
 /** A part's paint and how to get from the scene to where it was written. */
-export interface PaintSource { paint: PaintDoc; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean }
+export interface PaintSource { paint: PaintDoc; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean; ramp?: [string, string] }
 
 /** The table, and each part's material in it. @internal */
 export interface PaintTable { data: Float32Array; rows: number; materialOf: number[]; materials: number }
@@ -30,12 +32,32 @@ export interface PaintTable { data: Float32Array; rows: number; materialOf: numb
 const AXIS = { x: 0, y: 1, z: 2 } as const
 const rgb = (h: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number]
 
+/** The reader's whole-number hash, 0 to 1: the same arithmetic as `hash3` in `PAINT_GLSL`. */
+export function hash3(a: number, b: number, c: number): number {
+  let h = (Math.imul(a, 0x8da6b343) ^ Math.imul(b, 0xd8163841) ^ Math.imul(c, 0xcb1ab31f)) >>> 0
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0; h ^= h >>> 12; h = Math.imul(h, 0x297a2d39) >>> 0; h ^= h >>> 15
+  return (h >>> 8) / 16777216
+}
+/** Smooth noise on a unit grid from `hash3`, 0 to 1: the twin of `vnoise` in `PAINT_GLSL`. */
+function vnoise(x: number, z: number): number {
+  const fx = Math.floor(x), fz = Math.floor(z), s = (t: number) => t * t * (3 - 2 * t), a = s(x - fx), b = s(z - fz)
+  return (hash3(fx, fz, 11) * (1 - a) + hash3(fx + 1, fz, 11) * a) * (1 - b) + (hash3(fx, fz + 1, 11) * (1 - a) + hash3(fx + 1, fz + 1, 11) * a) * b
+}
+/** Where clumps are, in clump sizes: two octaves of noise, as the reader's `clumpsAt`. */
+export const clumpsAt = (x: number, z: number, seed: number) => { const s = seed * 7.31; return vnoise(x + s, z - s) * 0.7 + vnoise(x * 2.7 - s, z * 2.7 + 3.1) * 0.3 }
+/** The level of `clumpsAt` over which `amount` of the ground lies: found by sampling, since the noise's spread is not even. */
+function clumpCut(seed: number, amount: number): number {
+  const tries = Array.from({ length: 2048 }, (_, i) => clumpsAt(hash3(i, 1, 9) * 97, hash3(i, 2, 9) * 97, seed)).sort((a, b) => a - b)
+  return tries[Math.floor((1 - amount) * (tries.length - 1))]
+}
+
 /** Whether the reader can work a paint out. */
 export function paintable(p: PaintDoc, depth = 0): boolean {
   if (typeof p === 'string') return true
   if (depth > 5) return false
   switch (p.kind) {
-    case 'bands': case 'bricks': case 'boards': case 'speckle': case 'hex': return true
+    case 'bands': case 'bricks': case 'boards': case 'speckle': case 'hex': case 'patches': case 'clumps': case 'waves': return true
+    case 'near': return paintable(p.near, depth + 1) && paintable(p.far, depth + 1)
     case 'faces': return paintable(p.side, depth + 1) && (p.top === undefined || paintable(p.top, depth + 1)) && (p.under === undefined || paintable(p.under, depth + 1))
     case 'split': return paintable(p.below, depth + 1) && paintable(p.above, depth + 1)
     default: return false
@@ -58,24 +80,35 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
       case 'boards': { const c = colors(p.colors), l = color(p.line); return body.push([PAINT.boards, p.size[0], p.size[1], p.axis === 'z' ? 0 : 1], [0, -1, -1, -1], [c, p.colors.length, l, -1]) - 3 }
       case 'speckle': { const c = colors(p.colors); return body.push([PAINT.speckle, p.size, 0, 0], [0, -1, -1, -1], [c, p.colors.length, -1, -1]) - 3 }
       case 'hex': { const c = colors(p.colors), l = color(p.line), d = p.deep === undefined ? -1 : color(p.deep); return body.push([PAINT.hex, p.size, 0, 0], [0, -1, -1, -1], [c, p.colors.length, l, d]) - 3 }
+      case 'patches': { const c = colors(p.colors); return body.push([PAINT.patches, p.size, 0, 0], [0, -1, -1, -1], [c, p.colors.length, -1, -1]) - 3 }
+      case 'waves': { const c = colors(p.colors); return body.push([PAINT.waves, p.size, 0, 0], [0, -1, -1, -1], [c, 3, -1, -1]) - 3 }
+      case 'clumps': {
+        const c = colors(p.colors), base = color(p.base), seed = (p.seed ?? 0) % 9973
+        return body.push([PAINT.clumps, p.size, seed, clumpCut(seed, p.amount ?? 0.3)], [0, -1, -1, -1], [c, p.colors.length, base, -1]) - 3
+      }
+      case 'near': { const near = node(p.near), far = node(p.far); return body.push([PAINT.near, 0, 0, 0], [0, near, far, -1], [-1, 0, -1, -1]) - 3 }
       case 'faces': { const side = node(p.side), top = p.top === undefined ? side : node(p.top), under = p.under === undefined ? side : node(p.under); return body.push([PAINT.faces, p.up ?? 0.6, 0, 0], [0, top, side, under], [-1, 0, -1, -1]) - 3 }
       case 'split': { const below = node(p.below), above = node(p.above); return body.push([PAINT.split, AXIS[p.axis], p.at, 0], [0, below, above, -1], [-1, 0, -1, -1]) - 3 }
       default: throw new Error(`a ${p.kind} paint is not worked out a pixel at a time`)
     }
   }
-  const roots: number[] = []
+  const roots: number[] = [], ramps: ([string, string] | undefined)[] = []
+  const packed = (h: string) => { const c = rgb(h).map((v) => Math.round(v * 255)); return c[0] + c[1] * 256 + c[2] * 65536 }
   for (const s of sources) {
-    if (s.dressed || !paintable(s.paint)) { materialOf.push(0); continue }
+    // a paint the reader does not know still gets a material when the part has a ramp, with no program: the surfel's own color, lit along the ramp
+    const known = paintable(s.paint)
+    if (!known && !s.ramp) { materialOf.push(0); continue }
     // the map back to where the paint was written, as three rows and a shift (the identity where the part was not placed)
     const o = s.back?.([0, 0, 0]) ?? [0, 0, 0]
     const cols = [0, 1, 2].map((k) => { const e: [number, number, number] = [0, 0, 0]; e[k] = 1; const b = s.back?.(e) ?? e; return [b[0] - o[0], b[1] - o[1], b[2] - o[2]] })
     const map = [0, 1, 2].map((r) => [cols[0][r], cols[1][r], cols[2][r], o[r]])
-    const key = JSON.stringify([s.paint, map.map((r) => r.map((v) => +v.toFixed(5)))])
+    const key = JSON.stringify([known ? s.paint : null, s.ramp, map.map((r) => r.map((v) => +v.toFixed(5)))])
     let m = seen.get(key)
     if (m === undefined) {
       m = roots.length + 1
       seen.set(key, m)
-      roots.push(node(s.paint))
+      roots.push(known ? node(s.paint) : -1)
+      ramps.push(s.ramp)
       headers.push(...map)
     }
     materialOf.push(m)
@@ -84,7 +117,7 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
   const start = (roots.length + 1) * 4
   const move = (i: number) => (i < 0 ? -1 : i + start)
   const texels: number[][] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
-  roots.forEach((r, k) => texels.push([move(r), 0, 0, 0], headers[k * 3], headers[k * 3 + 1], headers[k * 3 + 2]))
+  roots.forEach((r, k) => texels.push([move(r), ramps[k] ? packed(ramps[k]![0]) : 0, ramps[k] ? packed(ramps[k]![1]) : 0, ramps[k] ? 1 : 0], headers[k * 3], headers[k * 3 + 1], headers[k * 3 + 2]))
   // a node's second and third texels hold numbers of other texels; its first and a color's texel do not. Nodes are
   // told from colors by walking from the roots.
   const moved = body.map((t) => [...t])
@@ -95,7 +128,7 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
     for (const k of [1, 2, 3]) if (body[i + 1][k] >= 0) { walk(body[i + 1][k]); b[k] = move(body[i + 1][k]) }
     for (const k of [0, 2, 3]) c[k] = move(body[i + 2][k])
   }
-  for (const r of roots) walk(r)
+  for (const r of roots) if (r >= 0) walk(r)
   for (let i = 0; i < moved.length; i++) texels.push(moved[i])
   const rows = Math.max(1, Math.ceil(texels.length / PAINT_WIDTH))
   const data = new Float32Array(rows * PAINT_WIDTH * 4)
@@ -118,7 +151,15 @@ float hash3(int a, int b, int c) {
   return float(h >> 8) / 16777216.;
 }
 vec3 pick(vec4 c, float r) { int n = int(c.y); return px(int(c.x) + min(int(r * float(n)), n - 1)).rgb; }
-vec3 paintAt(int m, vec3 w, vec3 facing) {
+float vnoise(vec2 p) {
+  vec2 f = floor(p), u = p - f;
+  u = u * u * (3. - 2. * u);
+  ivec2 i = ivec2(f);
+  return mix(mix(hash3(i.x, i.y, 11), hash3(i.x + 1, i.y, 11), u.x), mix(hash3(i.x, i.y + 1, 11), hash3(i.x + 1, i.y + 1, 11), u.x), u.y);
+}
+float clumpsAt(vec2 p, float seed) { float s = seed * 7.31; return vnoise(vec2(p.x + s, p.y - s)) * 0.7 + vnoise(vec2(p.x * 2.7 - s, p.y * 2.7 + 3.1)) * 0.3; }
+// \`near\` is which side of a near paint the surfel lies on, worked out when the scene was cut
+vec3 paintAt(int m, vec3 w, vec3 facing, float near) {
   vec4 r0 = px(m * 4 + 1), r1 = px(m * 4 + 2), r2 = px(m * 4 + 3);
   vec3 q = vec3(dot(r0.xyz, w) + r0.w, dot(r1.xyz, w) + r1.w, dot(r2.xyz, w) + r2.w);
   vec3 n = normalize(vec3(dot(r0.xyz, facing), dot(r1.xyz, facing), dot(r2.xyz, facing)));
@@ -130,6 +171,36 @@ vec3 paintAt(int m, vec3 w, vec3 facing) {
     int kind = int(a.x);
     if (kind == ${PAINT.faces}) { node = int(n.y > a.y ? b.y : n.y < -a.y ? b.w : b.z); continue; }
     if (kind == ${PAINT.split}) { int ax = int(a.y); node = int((ax == 0 ? q.x : ax == 1 ? q.y : q.z) < a.z ? b.y : b.z); continue; }
+    if (kind == ${PAINT.near}) { node = int(near > 0.5 ? b.y : b.z); continue; }
+    if (kind == ${PAINT.patches}) {
+      float k = 0.5 / max(a.y, cell * 2.);
+      vec3 s = q * k;
+      float wob = (sin(s.x * 7.3 + s.z * 3.1 + s.y * 1.7) + sin(s.z * 8.7 - s.x * 2.3 + s.y * 5.1) + sin((s.x + s.z) * 13.1 + s.y * 9.7) * 0.5) / 2.5;
+      int count = int(c.y);
+      return px(int(c.x) + clamp(int(floor((wob + 1.) / 2. * float(count))), 0, count - 1)).rgb;
+    }
+    if (kind == ${PAINT.clumps}) {
+      float size = max(a.y, cell * 3.);
+      if (clumpsAt(vec2(q.x + q.y * 0.3, q.z - q.y * 0.3) / size, a.z) <= a.w) return px(int(c.z)).rgb;
+      // which color a clump takes: the nearest of points on a jittered grid a clump and a half apart
+      float g = size * 1.5, best = 1e9, r = 0.;
+      ivec2 at = ivec2(floor(q.xz / g));
+      int seed = int(a.z);
+      for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+        ivec2 p = at + ivec2(i, j);
+        vec2 d = (vec2(p) + vec2(hash3(p.x, p.y, seed + 5), hash3(p.x, p.y, seed + 6))) * g - q.xz;
+        float dd = dot(d, d);
+        if (dd < best) { best = dd; r = pow(hash3(p.x, p.y, seed + 7), 1.6); }
+      }
+      return pick(c, r);
+    }
+    if (kind == ${PAINT.waves}) {
+      float k = 6.2831853 / a.y, mm = a.y / (6.2831853 / 40.);
+      float top = cos(min(0.9, 20. * cell * (0.157 / a.y)));
+      float line = sin(q.z * k + sin(q.x * 5. / mm) * 2.2);
+      float run = hash3(int(floor((q.x * 3. + q.z * 9.) / mm)), int(floor(q.z * 6.4 / mm)), 4);
+      return px(int(c.x) + (line > top && run > 0.5 ? 1 : line < -0.8 && run < 0.6 ? 2 : 0)).rgb;
+    }
     if (kind == ${PAINT.bands}) {
       int ax = int(a.y), count = int(c.y);
       float size = max(a.z, cell);
