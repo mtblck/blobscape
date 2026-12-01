@@ -34,6 +34,8 @@ export interface Finish {
   grade?: number
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
+  /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
+  glass?: GlassLook
   /** What falls: rain or snow, how many of them, the wind's push across x and z as a share of the fall, and the time in seconds. */
   fall?: { kind: 'rain' | 'snow'; count: number; wind: [number, number]; time: number }
 }
@@ -87,6 +89,18 @@ export interface WaterLook {
   caustics: number
 }
 
+/** How glass is drawn; every amount is 0 for none. */
+export interface GlassLook {
+  /** How far a tilted pane bends what is seen through it, in art pixels. */
+  bend: number
+  /** How much of its own color the glass lays on what is behind it: 1 as its parts say. */
+  tint: number
+  /** How bright the sun's and the lamps' glints on it are. */
+  shine: number
+  /** How bright the line along its edges is. */
+  rim: number
+}
+
 /** A ball pressing on the water: where its ring cuts the surface (x, z), the ring's radius and how far it stands over it. */
 export interface WaterBody { x: number; z: number; r: number; over: number }
 /** A drop landing: where, its half width and its depth. */
@@ -121,19 +135,20 @@ precision highp float;
 precision highp sampler2D;
 layout(location = 0) in vec2 corner;
 uniform sampler2D uSurfels, uBones;
-uniform int uPerRow;
+uniform int uPerRow, uFirst;
 uniform vec3 uRight, uUp, uFwd, uOrigin;
-uniform float uInvUnit, uDepth, uReach;
+uniform float uInvUnit, uDepth, uReach, uGlass;
 uniform vec2 uHalf;
 out vec2 vQ;
 out vec4 vColor;
 out vec3 vNormal;
-flat out float vWhole;
+flat out float vWhole, vBack;
 flat out vec4 vIds;
 mat4 bone(int j) { return mat4(texelFetch(uBones, ivec2(0, j), 0), texelFetch(uBones, ivec2(1, j), 0), texelFetch(uBones, ivec2(2, j), 0), texelFetch(uBones, ivec2(3, j), 0)); }
 void main() {
   // a surfel is four texels of the table (surfelData.ts)
-  ivec2 at = ivec2((gl_InstanceID % uPerRow) * 4, gl_InstanceID / uPerRow);
+  int id = gl_InstanceID + uFirst;
+  ivec2 at = ivec2((id % uPerRow) * 4, id / uPerRow);
   vec4 a = texelFetch(uSurfels, at, 0), b = texelFetch(uSurfels, at + ivec2(1, 0), 0), c4 = texelFetch(uSurfels, at + ivec2(2, 0), 0), d = texelFetch(uSurfels, at + ivec2(3, 0), 0);
   // whole numbers, exact in a float: nothing is added before the cast, since half added to a number this size rounds to its even neighbor
   int bones = int(a.w), paint = int(b.w), ids = int(c4.w), kind = int(d.x);
@@ -163,7 +178,9 @@ void main() {
   vec3 n = normalize(cross(u0, v0));
   vNormal = dot(n, uFwd) > 0. ? -n : n;
   vQ = corner;
-  vColor = vec4(float(paint & 255), float((paint >> 8) & 255), float(paint >> 16), d.y * 255.) / 255.;
+  // beside its paint a solid surfel says how much it glows; a glass one how much shows through it, and how much it mirrors
+  vColor = vec4(vec3(float(paint & 255), float((paint >> 8) & 255), float(paint >> 16)) / 255., uGlass > 0.5 ? d.z : d.y);
+  vBack = uGlass > 0.5 ? d.w : 1.;
   int part = ids % ${MAX_IDS}, material = ids / ${MAX_IDS};
   // part in two bytes, the material's low byte, and the flags over a 1 that says something is here
   vIds = vec4(float(part & 255), float(part >> 8), float(material & 255), float(((kind >> 4) << 1) | 1)) / 255.;
@@ -173,18 +190,23 @@ void main() {
 
 const FRAG = `#version 300 es
 precision highp float;
+precision highp sampler2D;
+uniform sampler2D uSolid;
+uniform float uGlass;
 in vec2 vQ;
 in vec4 vColor;
 in vec3 vNormal;
-flat in float vWhole;
+flat in float vWhole, vBack;
 flat in vec4 vIds;
 layout(location = 0) out vec4 oPaint;
 layout(location = 1) out vec4 oFacing;
 layout(location = 2) out vec4 oIds;
 void main() {
   if (vWhole < 0.5 && dot(vQ, vQ) > 1.) discard;
+  // glass is drawn into a layer of its own, and only where nothing solid stands in front of it
+  if (uGlass > 0.5 && gl_FragCoord.z >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
   oPaint = vColor;
-  oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, 1.);
+  oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, vBack);
   oIds = vIds;
 }`
 
@@ -511,6 +533,72 @@ void main() {
   color = vec4(toDisplay(c), lit.a * keep * 0.25);
 }`
 
+// Glass, drawn over the lit picture a pixel at a time, from the layer the glass surfels were drawn into (the nearest
+// glass at each pixel: its paint, how much shows through, its facing, how much it mirrors). What is behind is read a
+// whole number of pixels aside, as a curved or tilted pane bends it, and takes the glass's color, more of it where the
+// line of sight runs through the glass at a slant. Over that: the sky mirrored (more at a glancing look), the sun's and
+// the lamps' glints, and a lighter line where the glass ends, since an edge of glass catches the light.
+const GLASS_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uLit, uPaint, uFacing, uGlassDepth, uDepthMap;
+uniform vec3 uRight, uUp, uFwd, uOrigin, uTop, uBottom, uSunWay, uSunColor, uAmbient;
+uniform float uUnit, uDepth, uBend, uRim, uShine, uTint;
+uniform vec2 uHalf;
+uniform int uLamps;
+uniform vec4 uLampAt[${MAX_LAMPS}];
+uniform vec3 uLampColor[${MAX_LAMPS}];
+out vec4 color;
+vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
+vec3 toDisplay(vec3 c) { return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), most = ivec2(uHalf * 2.) - 1;
+  vec4 lit = texelFetch(uLit, p, 0);
+  color = lit;
+  float z = texelFetch(uGlassDepth, p, 0).r;
+  if (z >= 1.) return;
+  vec4 paint = texelFetch(uPaint, p, 0), facing = texelFetch(uFacing, p, 0);
+  vec3 n = normalize(facing.xyz * 2. - 1.), tint = toLinear(paint.rgb);
+  float see = paint.a, cosv = max(dot(n, -uFwd), 0.), glance = 1. - cosv;
+  vec2 s = vec2(p) + 0.5 - uHalf;
+  vec3 w = uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((z * 2. - 1.) / uDepth);
+  // what is behind, read aside by how the glass is tilted; never from something that stands in front of the glass
+  ivec2 aside = clamp(p + ivec2(round(vec2(dot(n, uRight), dot(n, uUp)) * uBend)), ivec2(0), most);
+  if (texelFetch(uDepthMap, aside, 0).r < z) aside = p;
+  vec4 behind = texelFetch(uLit, aside, 0);
+  // the glass's own color: the line runs through more of it at a slant
+  float body = clamp((1. - see) * (1. + glance * 1.5) * uTint, 0., 1.);
+  vec3 light = uAmbient * (0.75 + 0.25 * n.y) + uSunColor * max(dot(n, uSunWay), 0.) * 0.6;
+  vec3 r = reflect(uFwd, n);
+  vec3 glint = uSunColor * pow(max(dot(r, uSunWay), 0.), 90.) * 1.5;
+  for (int i = 0; i < uLamps; i++) {
+    vec3 to = uLampAt[i].xyz - w;
+    float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w, fade = max(1. - d2 / (r2 * 4.), 0.);
+    float got = fade * fade / (1. + d2 / r2);
+    vec3 way = to * inversesqrt(max(d2, 1e-6));
+    light += uLampColor[i] * got * max(dot(n, way) * 0.8 + 0.2, 0.);
+    glint += uLampColor[i] * min(got * 3., 1.5) * pow(max(dot(r, way), 0.), 40.);
+  }
+  // seen through colored glass a thing keeps only the glass's share of each color
+  vec3 c = toLinear(behind.rgb) * mix(vec3(1.), tint * 1.6, clamp(body * 1.4, 0., 1.)) * (1. - body * 0.45) + tint * light * body * 0.45;
+  float mirror = clamp(facing.a * (0.25 + 0.75 * glance * glance * glance), 0., 0.9);
+  c = mix(c, mix(uBottom, uTop, clamp(r.y * 0.5 + 0.5, 0., 1.)) + uAmbient * 0.15, mirror);
+  c += glint * uShine;
+  // the edge of the glass: beside a pixel with no glass, or with glass a step nearer or further
+  if (uRim > 0.) {
+    float edge = 0.;
+    for (int i = 0; i < 4; i++) {
+      ivec2 q = p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
+      if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y) continue;
+      float there = texelFetch(uGlassDepth, q, 0).r;
+      if (there >= 1. || there > z + 5. * uUnit * uDepth) edge = 1.;
+    }
+    c += (tint * 0.5 + 0.2) * light * edge * uRim;
+  }
+  // what glows behind glass still glows, a little less
+  color = vec4(toDisplay(c), behind.a * (1. - body * 0.5));
+}`
+
 // What falls: rain as streaks and snow as flakes, a line or a dot an instance, placed from the time alone (a hash of
 // its number says where over the scene it comes down, how fast and when), so nothing is kept between frames. Drawn over
 // the lit picture and hidden by whatever is nearer, by the scene's own depths.
@@ -634,6 +722,11 @@ export class SurfelView {
   private halo: Target[] = []
   /** The lit picture with the water drawn over it, when the scene has water. */
   private wetLit: Target | undefined
+  /** The picture with the glass drawn over it, and the layer the glass surfels are drawn into. */
+  private glassLit: Target | undefined
+  private readonly glassPass: WebGLProgram
+  private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
+  private solid = 0
   private readonly sim: WebGLProgram
   private readonly fall: WebGLProgram
   private readonly quad: WebGLVertexArrayObject
@@ -650,6 +743,8 @@ export class SurfelView {
   private perRow = 512
   private hasField: DistanceField | undefined
   private readonly bones: WebGLTexture
+  private readonly bonesWhole: WebGLTexture
+  private hasWhole = false
   private readonly at = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>()
   private readonly art: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture; width: number; height: number }
   private readonly shadow: { fbo: WebGLFramebuffer; depth: WebGLTexture }
@@ -675,6 +770,7 @@ export class SurfelView {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.bindVertexArray(null)
     this.waterPass = program(gl, FULL_VERT, WATER_FRAG)
+    this.glassPass = program(gl, FULL_VERT, GLASS_FRAG)
     this.wet = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
     this.vao = gl.createVertexArray()!
@@ -686,6 +782,7 @@ export class SurfelView {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.bindVertexArray(null)
     this.bones = this.texture()
+    this.bonesWhole = this.texture()
     this.table = this.texture()
     // the distance field is read between cells, so it is the one texture here that is smoothed
     this.field = gl.createTexture()!
@@ -700,6 +797,7 @@ export class SurfelView {
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE)
     gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]))
     this.art = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture(), width: 0, height: 0 }
+    this.pane = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture() }
     this.shadow = { fbo: gl.createFramebuffer()!, depth: this.texture() }
     gl.bindTexture(gl.TEXTURE_2D, this.shadow.depth)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
@@ -742,26 +840,33 @@ export class SurfelView {
   private sized(width: number, height: number) {
     const gl = this.gl, a = this.art
     if (a.width === width && a.height === height) return
-    for (const t of [this.lit, this.wetLit, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
+    for (const t of [this.lit, this.wetLit, this.glassLit, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
     this.lit = this.target(width, height)
     this.wetLit = this.target(width, height)
+    this.glassLit = this.target(width, height)
     const half = [Math.ceil(width / 2), Math.ceil(height / 2)], quarter = [Math.ceil(width / 4), Math.ceil(height / 4)]
     this.halo = [this.target(half[0], half[1]), this.target(half[0], half[1]), this.target(quarter[0], quarter[1]), this.target(quarter[0], quarter[1])]
     a.width = width; a.height = height
-    for (const t of [a.paint, a.facing, a.ids]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null) }
-    gl.bindTexture(gl.TEXTURE_2D, a.depth)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, a.paint, 0)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, a.facing, 0)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, a.ids, 0)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, a.depth, 0)
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2])
+    // the picture's own buffers, and the same again for the glass layer
+    for (const g of [a, this.pane]) {
+      for (const t of [g.paint, g.facing, g.ids]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null) }
+      gl.bindTexture(gl.TEXTURE_2D, g.depth)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, g.fbo)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, g.paint, 0)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, g.facing, 0)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, g.ids, 0)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, g.depth, 0)
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2])
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
 
-  /** Takes a cut's surfels (`count` × `SURFEL_FLOATS` floats) and how far they reach from the origin. */
-  setSurfels(data: Float32Array, count: number, reach: number) {
+  /**
+   * Takes a cut's surfels (`count` × `SURFEL_FLOATS` floats) and how far they reach from the origin. The first `solid`
+   * of them are solid and the rest glass (all solid when left out).
+   */
+  setSurfels(data: Float32Array, count: number, reach: number, solid = count) {
     const gl = this.gl
     // four texels a surfel, as many surfels a row as the widest texture here allows (up to 1024)
     this.perRow = Math.min(1024, Math.floor(gl.getParameter(gl.MAX_TEXTURE_SIZE) / 4))
@@ -771,8 +876,12 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.table)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 4, rows, 0, gl.RGBA, gl.FLOAT, whole)
     this.count = count
+    this.solid = Math.min(solid, count)
     this.reach = Math.max(1, reach)
   }
+
+  /** How many of the surfels on show are glass. */
+  get glassCount() { return this.count - this.solid }
 
   /** Sends rows of the table up again: `data` holds whole surfels from surfel `first` on. For edits and streaming. */
   updateSurfels(first: number, data: Float32Array) {
@@ -873,18 +982,28 @@ export class SurfelView {
     gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, f.size[0], f.size[1], f.size[2], 0, gl.RED, gl.UNSIGNED_BYTE, f.data)
   }
 
-  /** Takes the posed skeleton's skin matrices: sixteen floats a bone, by columns. */
-  setBones(matrix: Float32Array, count: number) {
+  /**
+   * Takes the posed skeleton's skin matrices: sixteen floats a bone, by columns. `whole` is the same pose with nothing
+   * taken away for the view's sake (a room's cut-away walls): the sun's depth map is drawn with it, so a wall the view
+   * hides still keeps the sun out. Left out, the sun sees what the view sees.
+   */
+  setBones(matrix: Float32Array, count: number, whole?: Float32Array) {
     const gl = this.gl
-    gl.bindTexture(gl.TEXTURE_2D, this.bones)
-    if (count !== this.boneCount) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, count, 0, gl.RGBA, gl.FLOAT, matrix, 0)
-      this.boneCount = count
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, count, gl.RGBA, gl.FLOAT, matrix, 0)
+    for (const [t, m] of [[this.bones, matrix], [this.bonesWhole, whole]] as const) {
+      if (!m) continue
+      gl.bindTexture(gl.TEXTURE_2D, t)
+      if (count !== this.boneCount || (t === this.bonesWhole && !this.hasWhole)) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, count, 0, gl.RGBA, gl.FLOAT, m, 0)
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, count, gl.RGBA, gl.FLOAT, m, 0)
+    }
+    this.boneCount = count
+    this.hasWhole = !!whole
   }
 
-  /** The surfels drawn into whatever is bound, seen along `b` about `origin`. */
-  private surfels(width: number, height: number, origin: readonly number[], b: Basis, unit: number, depth: number, reach: number) {
+  /**
+   * The surfels drawn into whatever is bound, seen along `b` about `origin`: the solid ones, or with `behind` (the solid
+   * ones' depths) the glass ones that nothing solid hides.
+   */
+  private surfels(width: number, height: number, origin: readonly number[], b: Basis, unit: number, depth: number, reach: number, behind?: WebGLTexture, whole = false) {
     const gl = this.gl, p = this.surfel
     gl.viewport(0, 0, width, height)
     gl.disable(gl.BLEND)
@@ -894,10 +1013,16 @@ export class SurfelView {
     gl.clearDepth(1)
     gl.clearColor(0, 0, 0, 0)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
-    if (!this.count || !this.boneCount) return
+    const first = behind ? this.solid : 0, n = behind ? this.count - this.solid : this.solid
+    if (!n || !this.boneCount) return
     gl.useProgram(p)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, behind ?? this.wet)
+    gl.uniform1i(this.u(p, 'uSolid'), 2)
+    gl.uniform1f(this.u(p, 'uGlass'), behind ? 1 : 0)
+    gl.uniform1i(this.u(p, 'uFirst'), first)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, this.bones)
+    gl.bindTexture(gl.TEXTURE_2D, whole && this.hasWhole ? this.bonesWhole : this.bones)
     gl.uniform1i(this.u(p, 'uBones'), 0)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, this.table)
@@ -912,7 +1037,7 @@ export class SurfelView {
     gl.uniform1f(this.u(p, 'uReach'), reach)
     gl.uniform2f(this.u(p, 'uHalf'), width / 2, height / 2)
     gl.bindVertexArray(this.vao)
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
     gl.bindVertexArray(null)
   }
 
@@ -930,10 +1055,15 @@ export class SurfelView {
     const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunUnit = (this.reach * 2.1) / SHADOW_SIZE, sunDepth = 1 / far
     if (lighting) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo)
-      this.surfels(SHADOW_SIZE, SHADOW_SIZE, [0, 0, 0], sun, sunUnit, sunDepth, f.reach)
+      this.surfels(SHADOW_SIZE, SHADOW_SIZE, [0, 0, 0], sun, sunUnit, sunDepth, f.reach, undefined, true)
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.art.fbo)
     this.surfels(width, height, origin, b, unit, depth, f.reach)
+    const glass = f.glass && this.count > this.solid ? f.glass : undefined
+    if (glass) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.pane.fbo)
+      this.surfels(width, height, origin, b, unit, depth, f.reach, this.art.depth)
+    }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lit!.fbo)
     gl.viewport(0, 0, width, height)
@@ -1050,6 +1180,45 @@ export class SurfelView {
       gl.uniform3fv(this.u(wp, 'uSunColor'), lighting ? lighting.sunColor : [0, 0, 0])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       lit = this.wetLit!
+    }
+
+    // the glass, over the lit picture and the water
+    if (glass) {
+      const gp = this.glassPass
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.glassLit!.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(gp)
+      for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uPaint', this.pane.paint], [2, 'uFacing', this.pane.facing], [3, 'uGlassDepth', this.pane.depth], [4, 'uDepthMap', this.art.depth]] as const) {
+        gl.activeTexture(gl.TEXTURE0 + i)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.uniform1i(this.u(gp, name), i)
+      }
+      gl.uniform3fv(this.u(gp, 'uRight'), b.right)
+      gl.uniform3fv(this.u(gp, 'uUp'), b.up)
+      gl.uniform3fv(this.u(gp, 'uFwd'), b.fwd)
+      gl.uniform3fv(this.u(gp, 'uOrigin'), origin)
+      gl.uniform1f(this.u(gp, 'uUnit'), unit)
+      gl.uniform1f(this.u(gp, 'uDepth'), depth)
+      gl.uniform2f(this.u(gp, 'uHalf'), width / 2, height / 2)
+      gl.uniform3fv(this.u(gp, 'uTop'), f.sky[0])
+      gl.uniform3fv(this.u(gp, 'uBottom'), f.sky[1])
+      gl.uniform1f(this.u(gp, 'uBend'), glass.bend)
+      gl.uniform1f(this.u(gp, 'uRim'), glass.rim)
+      gl.uniform1f(this.u(gp, 'uShine'), glass.shine)
+      gl.uniform1f(this.u(gp, 'uTint'), glass.tint)
+      // with no light of the view's own, the glass stands in an even light
+      gl.uniform3fv(this.u(gp, 'uSunWay'), norm(lighting?.sun ?? [0, 1, 0]))
+      gl.uniform3fv(this.u(gp, 'uSunColor'), lighting ? lighting.sunColor : [0, 0, 0])
+      gl.uniform3fv(this.u(gp, 'uAmbient'), lighting ? lighting.ambient : [0.8, 0.8, 0.8])
+      const lamps = lighting ? lighting.lamps.slice(0, MAX_LAMPS) : []
+      gl.uniform1i(this.u(gp, 'uLamps'), lamps.length)
+      if (lamps.length) {
+        gl.uniform4fv(this.u(gp, 'uLampAt'), lamps.flatMap((l) => [l.position[0], l.position[1], l.position[2], Math.max(1e-3, l.range)]))
+        gl.uniform3fv(this.u(gp, 'uLampColor'), lamps.flatMap((l) => [l.color[0], l.color[1], l.color[2]]))
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      lit = this.glassLit!
     }
 
     // what falls, over the lit picture and the water

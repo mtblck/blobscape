@@ -1,12 +1,14 @@
 import { DIORAMAS } from '../diorama/scenes.ts'
+import { SPIKE_SCENES } from './scenes.ts'
 import { Skeleton, type Bone } from '../../splat-engine/rig.ts'
 import { compileScene, litFor } from '../../splat-engine/sceneDoc.ts'
-import { unlit, type Shape } from '../../splat-engine/voxel.ts'
-import { distanceField, surfelsOf, type DistanceField, type WaterInfo } from './surfelData.ts'
+import { clearGlass, unlit, type Shape } from '../../splat-engine/voxel.ts'
+import { distanceField, surfelsOf, type DistanceField, type GlassPart, type WaterInfo } from './surfelData.ts'
 
 /** `plain` cuts the scene with no light baked into its colors, for the view to light itself. */
 export interface SpikeJob { id: number; scene: string; spacing: number; plain?: boolean }
-export interface SpikeCut { id: number; count: number; data: Float32Array; reach: number; bones: Bone[]; seconds: number; field?: DistanceField; water?: WaterInfo; windows?: { at: number[]; half: [number, number]; facing: 'x' | 'z'; floor: number; color: string; seen: number }[] }
+/** `solid` surfels come first; the rest are glass. */
+export interface SpikeCut { id: number; count: number; solid: number; data: Float32Array; reach: number; bones: Bone[]; seconds: number; field?: DistanceField; water?: WaterInfo; windows?: { at: number[]; half: [number, number]; facing: 'x' | 'z'; floor: number; color: string; seen: number }[] }
 
 /** Moments of the loop a bone is looked at to see whether it ever moves. */
 const LOOKS = 12
@@ -30,7 +32,7 @@ function stillShapes(d: (typeof DIORAMAS)[number], c: Compiled, spacing: number,
     }
   }
   const at = new Map(bones.map((b, i) => [b.name, i]))
-  return parts.filter((p) => !p.glow && !p.noShadow && (p.opacity ?? 1) >= 0.9 && !moves[at.get(p.bone) ?? 0]).map((p) => p.shape)
+  return parts.filter((p) => !p.glow && !p.noShadow && !p.glass && (p.opacity ?? 1) >= 0.9 && !moves[at.get(p.bone) ?? 0]).map((p) => p.shape)
 }
 
 /** The scene's water for the renderer: its plan with the wet cells asked once each. Lava and potions are not water. */
@@ -50,18 +52,21 @@ function waterOf(c: Compiled): WaterInfo | undefined {
 self.onmessage = (ev: MessageEvent<SpikeJob>) => {
   const { id, scene, spacing, plain } = ev.data
   try {
-    const d = DIORAMAS.find((x) => x.id === scene)
+    const d = [...SPIKE_SCENES, ...DIORAMAS].find((x) => x.id === scene)
     if (!d) throw new Error(`no scene called ${scene}`)
     const from = performance.now()
-    const built = plain ? unlit(() => d.make(spacing)) : d.make(spacing)
-    const s = surfelsOf(built)
-    const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
-    // only a scene written as a description has its shapes and its water's plan to hand
+    // only a scene written as a description has its shapes, its glass and its water's plan to hand
     const c = d.doc ? compileScene(d.byDay ? litFor(d.doc, false, 'always') : d.doc) : undefined
+    // lit by the view, glass is drawn see-through by the view too: its parts keep their own paint
+    const glass = new Map<number, GlassPart>()
+    if (plain && c) c.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3 }) })
+    const built = plain ? unlit(() => clearGlass(() => d.make(spacing))) : d.make(spacing)
+    const s = surfelsOf(built, glass)
+    const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
     const field = plain && c ? distanceField(stillShapes(d, c, spacing, bones)) : undefined
     const water = c ? waterOf(c) : undefined
     const windows = c?.windows.map((w) => ({ at: [...w.at], half: [...w.half] as [number, number], facing: w.facing, floor: w.floor ?? 0, color: w.color, seen: w.seen ?? 0.5 }))
-    const out: SpikeCut = { id, count: s.count, data: s.data, reach: s.reach, bones, seconds: (performance.now() - from) / 1000, field, water, windows }
+    const out: SpikeCut = { id, count: s.count, solid: s.solid, data: s.data, reach: s.reach, bones, seconds: (performance.now() - from) / 1000, field, water, windows }
     ;(self as unknown as Worker).postMessage(out, [s.data.buffer as ArrayBuffer, ...(field ? [field.data.buffer as ArrayBuffer] : []), ...(water ? [water.wet.buffer as ArrayBuffer] : [])])
   } catch (e) {
     ;(self as unknown as Worker).postMessage({ id, error: e instanceof Error ? e.message : String(e) })

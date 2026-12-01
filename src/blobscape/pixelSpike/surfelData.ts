@@ -11,17 +11,24 @@ import type { Shape } from '../../splat-engine/voxel.ts'
  *   4–6  its long half-axis (a σ long)           7   its paint, sRGB, as one whole number (`packColor`)
  *   8–10 its short half-axis                     11  its part and its material (`packIds`)
  *   12   its kind and flags (`packKind`)         13  how much it glows, 0 to 1
- *   14, 15  two numbers for its kind's motion (none yet)
+ *   14, 15  two numbers for its kind: glass's `see` and `mirror`; motion numbers later
  *
  * Whole numbers ride in floats, which hold 24 bits exactly. Its facing is not kept: it is the cross of its two axes,
  * and the renderer turns it to face the eye, since what is seen faces the eye.
  *
- * Left out for now: blobs fainter than `SOLID_FROM` (mist, glass, loose sparks: the see-through pass comes later) and
- * each blob's thinnest axis (a surfel is flat).
+ * A surfel flagged `glass` is see-through: slots 14 and 15 hold how much of what is behind it shows (`see`) and how much it
+ * mirrors looked at straight on. Glass surfels come after every solid one in the table (`Surfels.solid` is where they
+ * start), so the solid ones are drawn alone into the picture's own buffers and into the sun's depth map, and the glass
+ * into a layer of its own.
+ *
+ * Left out: blobs fainter than `FAINT_FROM` (mist and loose sparks, which the renderer's own mist stands in for) and each
+ * blob's thinnest axis (a surfel is flat).
  */
 export const SURFEL_FLOATS = 16
-/** Blobs under this opacity are not surfaces. */
+/** Blobs under this opacity are not solid surfaces: down to `FAINT_FROM` they are see-through ones. */
 export const SOLID_FROM = 0.5
+/** Blobs under this opacity are not surfaces at all. */
+export const FAINT_FROM = 0.2
 /** The most parts and materials an id holds. */
 export const MAX_IDS = 4096
 
@@ -41,17 +48,27 @@ export interface Surfels {
   data: Float32Array
   /** How far the furthest surfel's middle is from the origin: the depth range a view needs. */
   reach: number
+  /** How many come first that are solid; the rest are glass. */
+  solid: number
 }
 
-export function surfelsOf(b: Built): Surfels {
+/** A part drawn see-through: how much of what is behind shows, and how much it mirrors looked at straight on. */
+export interface GlassPart { see: number; mirror: number }
+
+/** `glass` says which parts are glass, by part number. */
+export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>): Surfels {
   const n = b.blobs.count
   const { center, scale, quat, color, opacity } = b.blobs
   const { joints, weights } = b.skin
   const f = new Float32Array(n * SURFEL_FLOATS)
   const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
-  let count = 0, reach = 0
-  for (let i = 0; i < n; i++) {
-    if (opacity[i] < SOLID_FROM) continue
+  let count = 0, reach = 0, solid = 0
+  // solid surfels first, then the see-through ones
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {
+    const g = glass?.get(b.partOf[i])
+    if (opacity[i] < FAINT_FROM) continue
+    const through = !!g || opacity[i] < SOLID_FROM
+    if (through !== (pass === 1)) continue
     const x = quat[i * 4], y = quat[i * 4 + 1], z = quat[i * 4 + 2], w = quat[i * 4 + 3]
     // the blob's own axes: the columns of its rotation
     const cols = [
@@ -79,12 +96,18 @@ export function surfelsOf(b: Built): Surfels {
     f[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
     // every part is its own material until scenes name materials
     f[o + 11] = packIds(b.partOf[i], 0)
-    f[o + 12] = packKind(KIND.surface, 0)
+    f[o + 12] = packKind(KIND.surface, through ? FLAG.glass : 0)
     f[o + 13] = b.glow ? b.glow[i] / 255 : 0
+    if (through) {
+      // a faint blob that no part calls glass shows through by as much as it is faint, and mirrors nothing
+      f[o + 14] = g ? g.see : 1 - opacity[i]
+      f[o + 15] = g ? g.mirror : 0
+    }
     reach = Math.max(reach, Math.hypot(center[i * 3], center[i * 3 + 1], center[i * 3 + 2]))
     count++
+    if (!through) solid++
   }
-  return { count, data: count === n ? f : f.slice(0, count * SURFEL_FLOATS), reach }
+  return { count, data: count === n ? f : f.slice(0, count * SURFEL_FLOATS), reach, solid }
 }
 
 /**

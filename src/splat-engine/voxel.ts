@@ -918,6 +918,17 @@ export function unlit<T>(make: () => T): T {
   try { return make() } finally { plain = was }
 }
 
+let clear = false
+/**
+ * Runs `make` with every `buildVoxels` inside it leaving `glass` parts their own paint, with nothing seen through them
+ * or mirrored in them painted on: for a renderer that draws glass see-through itself (the pixel renderer's glass layer).
+ */
+export function clearGlass<T>(make: () => T): T {
+  const was = clear
+  clear = true
+  try { return make() } finally { clear = was }
+}
+
 let region: { min: Vec3; max: Vec3 } | undefined
 /**
  * Runs `make` with every `buildVoxels` inside it cutting only the grid points within a box (in the spec's own units,
@@ -1164,7 +1175,7 @@ export function buildVoxels(spec: VoxelSpec): Built {
           color = [0, 1, 2].map((i) => Math.min(LIT_MAX, color[i] + base[i] * t[i] * bounce * 0.6)) as Vec3
         }
         if (beams.length) color = inBeams(beams, p, n, base, color)
-        if (part.glass && spec.eye && (!part.glass.top || n[1] > 0.5)) {
+        if (part.glass && spec.eye && !clear && (!part.glass.top || n[1] > 0.5)) {
           const v = norm([spec.eye[0] - x, spec.eye[1] - y, spec.eye[2] - z])
           const cos = Math.max(0, n[0] * v[0] + n[1] * v[1] + n[2] * v[2])
           const mirror = part.glass.mirror ?? 0.3, see = part.glass.see ?? 0.6

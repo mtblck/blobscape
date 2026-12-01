@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Blobs } from '../../splat-core/blobs.ts'
 import { Skeleton } from '../../splat-engine/rig.ts'
 import type { Built } from '../../splat-engine/body.ts'
-import { SURFEL_FLOATS, distanceField, packBones, packColor, packIds, surfelsOf } from './surfelData.ts'
+import { FLAG, KIND, SURFEL_FLOATS, distanceField, packBones, packColor, packIds, packKind, surfelsOf } from './surfelData.ts'
 
 function built(list: { center: number[]; scale: number[]; quat: number[]; color: number[]; opacity: number; joints: number[]; weights: number[] }[]): Built {
   const blobs = new Blobs(list.length)
@@ -21,7 +21,7 @@ test('a blob becomes a disc on its two longest axes, on its heaviest bone, and f
   const s = surfelsOf(built([
     // thinnest along its own y; turned a quarter turn about z, so its x axis points along the world's y
     { center: [1, 2, 3], scale: [0.4, 0.01, 0.2], quat: [0, 0, half, half], color: [1, 0.5, 0], opacity: 0.96, joints: [3, 7, 0, 0], weights: [0.3, 0.7, 0, 0] },
-    { center: [9, 9, 9], scale: [1, 1, 1], quat: [0, 0, 0, 1], color: [1, 1, 1], opacity: 0.2, joints: [0, 0, 0, 0], weights: [1, 0, 0, 0] },
+    { center: [9, 9, 9], scale: [1, 1, 1], quat: [0, 0, 0, 1], color: [1, 1, 1], opacity: 0.1, joints: [0, 0, 0, 0], weights: [1, 0, 0, 0] },
   ]))
   assert.equal(s.count, 1)
   assert.equal(s.data.length, SURFEL_FLOATS)
@@ -36,6 +36,22 @@ test('a blob becomes a disc on its two longest axes, on its heaviest bone, and f
   assert.equal(f[7], packColor(255, 128, 0))
   assert.equal(f[11], packIds(5, 0))
   assert.ok(Math.abs(s.reach - Math.hypot(1, 2, 3)) < 1e-5)
+})
+
+test('glass parts and faint blobs come after the solid ones, flagged, with how much shows through and is mirrored', () => {
+  const one = (opacity: number) => ({ center: [0, 0, 0], scale: [0.1, 0.01, 0.1], quat: [0, 0, 0, 1], color: [1, 1, 1], opacity, joints: [0, 0, 0, 0], weights: [1, 0, 0, 0] })
+  const b = built([one(0.3), one(0.96), one(0.96)])
+  b.partOf[1] = 9
+  const s = surfelsOf(b, new Map([[9, { see: 0.8, mirror: 0.25 }]]))
+  assert.equal(s.count, 3)
+  assert.equal(s.solid, 1)
+  const row = (i: number) => Array.from(s.data.subarray(i * SURFEL_FLOATS + 11, i * SURFEL_FLOATS + 16))
+  // the solid one first; then the faint blob (it shows through by as much as it is faint), then the glass part
+  assert.deepEqual(row(0).slice(1), [packKind(KIND.surface, 0), 0, 0, 0])
+  assert.equal(row(1)[1], packKind(KIND.surface, FLAG.glass))
+  assert.ok(Math.abs(row(1)[3] - 0.7) < 1e-6 && row(1)[4] === 0)
+  assert.equal(row(2)[0], packIds(9, 0))
+  assert.ok(Math.abs(row(2)[3] - 0.8) < 1e-6 && row(2)[4] === 0.25)
 })
 
 test('whole numbers packed into a float come back whole', () => {

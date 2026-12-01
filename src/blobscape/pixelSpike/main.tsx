@@ -14,6 +14,7 @@ import '../../shared/theme.css'
 import { Chip, Slider, Toggle } from '../../shared/ui.tsx'
 import { LoadingMark } from '../../shared/BlobLoader.tsx'
 import { DIORAMAS } from '../diorama/scenes.ts'
+import { SPIKE_SCENES } from './scenes.ts'
 import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { Skeleton } from '../../splat-engine/rig.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
@@ -33,7 +34,9 @@ declare global {
 const params = new URLSearchParams(location.search)
 // Diorama reads its scene and style from the address, as on its own page
 if (!params.has('scene')) { params.set('scene', 'living-room'); params.set('style', 'pixel'); history.replaceState(null, '', `?${params}`) }
-const SCENE = DIORAMAS.find((d) => d.id === params.get('scene')) ?? DIORAMAS.find((d) => d.id === 'living-room')!
+/** A scene only the spike draws (scenes.ts): today's Diorama has nothing to show beside it. */
+const OWN = SPIKE_SCENES.find((d) => d.id === params.get('scene'))
+const SCENE = OWN ?? DIORAMAS.find((d) => d.id === params.get('scene')) ?? DIORAMAS.find((d) => d.id === 'living-room')!
 const OFFSCREEN = params.get('offscreen') === '1'
 const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** How many times finer than Finest the cut is, each way. */
@@ -141,6 +144,11 @@ function Spike() {
   const [foam, setFoam] = useState(() => num('foam', 0.012))
   const [caustics, setCaustics] = useState(() => num('caustics', 1.5))
   const [pond, setPond] = useState<{ waves: boolean }>()
+  const [bend, setBend] = useState(() => num('bend', 2))
+  const [glassTint, setGlassTint] = useState(() => num('glasstint', 1))
+  const [shine, setShine] = useState(() => num('shine', 1))
+  const [rim, setRim] = useState(() => num('rim', 0.6))
+  const [panes, setPanes] = useState(0)
   const [skyLight, setSkyLight] = useState(() => num('skylight', Math.min(SHADE, 0.45)))
   const [playing, setPlaying] = useState(!OFFSCREEN)
   const [note, setNote] = useState('Starting…')
@@ -150,8 +158,8 @@ function Spike() {
   const start = SCENE.views[0].orbit
   const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
   const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop })
-  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop }
+  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, bend, glassTint, shine, rim })
+  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, bend, glassTint, shine, rim }
   // the light of the cut on show: a cut made for the other kind of light waits to be replaced
   const cutLive = useRef(live)
   const dirty = useRef(true)
@@ -162,7 +170,7 @@ function Spike() {
   // drops waiting to land: taps on the water, and the rain's
   const drops = useRef<WaterDrop[]>([])
 
-  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, falling, fallBy, wind])
+  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, falling, fallBy, wind, bend, glassTint, shine, rim])
 
   // the renderer and its frame loop
   useEffect(() => {
@@ -183,9 +191,16 @@ function Spike() {
       const t = at ?? (o.playing ? ((performance.now() - from) / 1000) % SCENE.loop : 0)
       if (sk) {
         SCENE.pose(sk, t)
-        SCENE.cutAway?.(sk, eyeOf(iso, start.distance))
+        // a wall the view has taken away still stands in the sun's way: the light is worked out with every wall in place
+        let whole: Float32Array | undefined
+        if (SCENE.cutAway) {
+          sk.update()
+          whole = sk.matrix.slice()
+          SCENE.pose(sk, t)
+          SCENE.cutAway(sk, eyeOf(iso, start.distance))
+        }
         sk.update()
-        v.setBones(sk.matrix, sk.bones.length)
+        v.setBones(sk.matrix, sk.bones.length, whole)
       }
       // the water moves on by the real time since the last frame while the scene plays (a check steps it itself)
       const wi = water.current, now = performance.now()
@@ -196,7 +211,7 @@ function Spike() {
         v.stepWater(dt, sk ? pressing(wi, sk) : [], drops.current.splice(0))
       }
       lastDrawn = now
-      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy, water: { refract: o.refract, murk: o.murk, mirror: o.mirror, foam: o.foam, caustics: o.caustics }, fall: o.falling === 'none' ? undefined : { kind: o.falling, count: o.fallBy * (o.falling === 'snow' ? 900 : 700), wind: [o.wind, o.wind * 0.4], time: at ?? (now - from) / 1000 } }, s.cell, cutLive.current ? lighting(o, t) : undefined)
+      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy, water: { refract: o.refract, murk: o.murk, mirror: o.mirror, foam: o.foam, caustics: o.caustics }, glass: { bend: o.bend, tint: o.glassTint, shine: o.shine, rim: o.rim }, fall: o.falling === 'none' ? undefined : { kind: o.falling, count: o.fallBy * (o.falling === 'snow' ? 900 : 700), wind: [o.wind, o.wind * 0.4], time: at ?? (now - from) / 1000 } }, s.cell, cutLive.current ? lighting(o, t) : undefined)
       const c = canvas.current!
       c.style.width = `${w * px}px`
       c.style.height = `${h * px}px`
@@ -264,10 +279,11 @@ function Spike() {
       const m = ev.data
       stop()
       if ('error' in m) { setFailed(m.error); return }
-      try { surfels.current?.setSurfels(m.data, m.count, m.reach); surfels.current?.setField(m.field); surfels.current?.setWater(m.water); surfels.current?.setWindows((m.windows ?? []).map((w) => ({ ...w, color: hexLinear(w.color) }))) } catch (e) { setFailed((e as Error).message); return }
+      try { surfels.current?.setSurfels(m.data, m.count, m.reach, m.solid); surfels.current?.setField(m.field); surfels.current?.setWater(m.water); surfels.current?.setWindows((m.windows ?? []).map((w) => ({ ...w, color: hexLinear(w.color) }))) } catch (e) { setFailed((e as Error).message); return }
       skeleton.current = new Skeleton(m.bones)
       water.current = m.water
       setHasWindows(!!m.windows?.length)
+      setPanes(m.count - m.solid)
       setPond(m.water ? { waves: !!surfels.current?.hasWater.waves } : undefined)
       cutLive.current = live
       cut.current = { count: m.count, seconds: m.seconds }
@@ -393,6 +409,15 @@ function Spike() {
           <Slider label="Light gathered on the bed" value={caustics} min={0} max={3} step={0.1} onChange={setCaustics} format={(v) => `${Math.round(v * 100)}%`} hint="Ripples gather the sun into bright lines on what lies under the water. It needs the light worked out each frame." />
         </>
       )}
+      {panes > 0 && (
+        <>
+          <p className="text-xs text-ink-faint">This scene has glass ({panes.toLocaleString('en-US')} surfels of it): drawn as a layer of its own over the lit picture, so what is behind shows through in the glass's color.</p>
+          <Slider label="Glass bends the view" value={bend} min={0} max={6} step={0.5} onChange={setBend} format={(v) => (v ? `${v} px` : 'None')} hint="How far a tilted or curved pane moves what is seen through it, in whole art pixels." />
+          <Slider label="Glass color" value={glassTint} min={0} max={2} step={0.05} onChange={setGlassTint} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Glints" value={shine} min={0} max={3} step={0.1} onChange={setShine} format={(v) => `${Math.round(v * 100)}%`} hint="The sun and the lamps mirrored in the glass." />
+          <Slider label="Lit edges" value={rim} min={0} max={1.5} step={0.05} onChange={setRim} format={(v) => `${Math.round(v * 100)}%`} hint="A lighter line where the glass ends, as an edge of glass catches the light." />
+        </>
+      )}
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Weather">
         <span className="text-sm text-ink-muted">Weather</span>
         {(['none', 'rain', 'snow'] as const).map((k) => <Chip key={k} small active={falling === k} onClick={() => setFalling(k)}>{k === 'none' ? 'None' : k === 'rain' ? 'Rain' : 'Snow'}</Chip>)}
@@ -420,7 +445,7 @@ function Spike() {
 
 function Page() {
   // on a phone today's Diorama starts hidden: two scenes cut and drawn at once is a slow start there
-  const [beside, setBeside] = useState(() => (params.has('beside') ? params.get('beside') !== '0' : typeof matchMedia === 'undefined' || !matchMedia('(pointer: coarse)').matches) && !OFFSCREEN)
+  const [beside, setBeside] = useState(() => (params.has('beside') ? params.get('beside') !== '0' : typeof matchMedia === 'undefined' || !matchMedia('(pointer: coarse)').matches) && !OFFSCREEN && !OWN)
   return (
     <main id="main" className="mx-auto grid max-w-[1800px] gap-4 p-4">
       <header className="grid gap-1">
@@ -432,7 +457,7 @@ function Page() {
         </p>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Scene">
           <span className="text-sm text-ink-muted">Scene</span>
-          {[['living-room', 'Cabin room'], ['koi', 'Koi pond (water)'], ['lighthouse', 'Lighthouse (sea)'], ['windmill', 'Windmill']].map(([id, label]) => (
+          {[['living-room', 'Cabin room'], ['koi', 'Koi pond (water)'], ['lighthouse', 'Lighthouse (sea)'], ['windmill', 'Windmill'], ['fish-tank', 'Fish tank (glass)']].map(([id, label]) => (
             <Chip key={id} small active={SCENE.id === id} onClick={() => { const q = new URLSearchParams(location.search); q.set('scene', id); location.search = q.toString() }}>{label}</Chip>
           ))}
         </div>
