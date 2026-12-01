@@ -134,3 +134,32 @@ export function distanceField(shapes: Shape[], across = 128): DistanceField | un
   }
   return { size, min, cell, reach, data }
 }
+
+/**
+ * A scene's water as the renderer needs it: a level, a grid over it and which cells are wet (the still ground there
+ * lies under the level), how its waves travel and die, its own color, and the balls that ride bones through it.
+ */
+export interface WaterInfo {
+  level: number
+  x0: number
+  z0: number
+  nx: number
+  nz: number
+  cell: number
+  /** How fast a ring travels, units a second. */
+  speed: number
+  /** The share of its motion the water loses a second. */
+  damping: number
+  /** How many times steeper than it is the surface is drawn. */
+  ripple: number
+  /** A raindrop's mark: its half width and its depth. */
+  splash: { r: number; depth: number }
+  /** The water's own color and the sky it mirrors overhead and low down, linear. */
+  body: [number, number, number]
+  sky: [number, number, number]
+  horizon: [number, number, number]
+  /** A byte a cell, x fastest: 255 where there is water. */
+  wet: Uint8Array
+  /** A ball of radius `r` round the rest point `at`, riding the bone at index `bone`. */
+  bodies: { bone: number; at: [number, number, number]; r: number }[]
+}

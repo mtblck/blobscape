@@ -1,4 +1,4 @@
-import { MAX_IDS, SURFEL_FLOATS, type DistanceField } from './surfelData.ts'
+import { MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfelData.ts'
 import type { Basis, Vec3 } from './camera.ts'
 
 /**
@@ -32,6 +32,8 @@ export interface Finish {
   halo?: number
   /** How much of the palette's grade (`setGrade`) is laid on, 0 to 1. */
   grade?: number
+  /** How the scene's water is drawn, where it has some. */
+  water?: WaterLook
 }
 
 /** A lamp: where, its color times its strength (linear), and its reach (the engine's `PointLight`). */
@@ -59,9 +61,34 @@ export interface Lighting {
   stepDither: number
   /** How far shade leans cool and full light warm, 0 to 1. */
   shift: number
+  /** How much the sun lights the air itself, so its beams show: 0 for none. */
+  shafts: number
 }
 
+/** How the scene's water is drawn; every amount is 0 for none. */
+export interface WaterLook {
+  /** How far a ripple bends what is seen through it, in art pixels a unit of slope and of depth. */
+  refract: number
+  /** How fast the water takes the color of what is under it, a unit of the way through it. */
+  murk: number
+  /** How much more than a real surface it mirrors (a real one seen from above mirrors a few parts in a hundred). */
+  mirror: number
+  /** How deep the water is where foam still lies along a shore, in units. */
+  foam: number
+  /** How strongly ripples gather the sun on the bed. */
+  caustics: number
+}
+
+/** A ball pressing on the water: where its ring cuts the surface (x, z), the ring's radius and how far it stands over it. */
+export interface WaterBody { x: number; z: number; r: number; over: number }
+/** A drop landing: where, its half width and its depth. */
+export interface WaterDrop { x: number; z: number; r: number; depth: number }
+
 export const MAX_LAMPS = 16
+export const MAX_BODIES = 16
+export const MAX_DROPS = 8
+/** The water's clock: it is stepped by this much however fast frames come, so the same taps make the same rings. */
+export const WATER_TICK = 1 / 60
 const SHADOW_SIZE = 2048
 
 const BAYER = `
@@ -173,7 +200,11 @@ uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
 uniform vec3 uTop, uBottom;
-uniform float uSteps, uStepDither, uShift;
+uniform float uSteps, uStepDither, uShift, uShafts, uAirReach;
+uniform sampler2D uSim;
+uniform vec4 uWaterGrid;
+uniform vec2 uWaterCells;
+uniform float uWaterLevel, uCaustics, uRipple;
 out vec4 color;
 ${BAYER}
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
@@ -222,6 +253,23 @@ float lampReaches(vec3 w, vec3 n, vec3 lamp) {
   }
   return clamp(open, 0., 1.);
 }
+// Light in the air: a walk along the pixel's line of sight through the scene's ball, counting how much of the way the
+// sun reaches (by its own depth map), so its beams show wherever something carves shade out of lit air. The walk
+// starts a different share of a step in on each pixel of the pattern, which hides its steps.
+float sunInAir(vec3 from, float until) {
+  float along = dot(from, uFwd), c = dot(from, from) - uAirReach * uAirReach, disc = along * along - c;
+  if (disc <= 0.) return 0.;
+  float root = sqrt(disc), t0 = -along - root, t1 = min(-along + root, until);
+  if (t1 <= t0) return 0.;
+  float step = (t1 - t0) / 20., sum = 0.;
+  for (int i = 0; i < 20; i++) {
+    vec3 q = from + uFwd * (t0 + (float(i) + 0.5 + bayerAt(uCell)) * step);
+    ivec2 at = ivec2(floor(vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf));
+    if (at.x < 0 || at.y < 0 || at.x >= int(uSunHalf) * 2 || at.y >= int(uSunHalf) * 2) { sum += 1.; continue; }
+    sum += texelFetch(uShadow, at, 0).r < dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 ? 0. : 1.;
+  }
+  return sum / 20. * (t1 - t0) / uAirReach;
+}
 vec3 placeOf(ivec2 p, float depth) {
   vec2 s = vec2(p) + 0.5 - uHalf;
   return uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((depth * 2. - 1.) / uDepth);
@@ -258,6 +306,12 @@ float edge(ivec2 p, float depth) {
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(uDepthMap, p, 0).r;
+  vec3 beams = vec3(0.);
+  if (uLive > 0.5 && uShafts > 0. && depth < 1.) {
+    vec2 s0 = gl_FragCoord.xy - uHalf;
+    beams = uSunColor * uShafts * 0.5 * sunInAir(uOrigin + (uRight * s0.x + uUp * s0.y) * uUnit, depth >= 1. ? 1e6 : (depth * 2. - 1.) / uDepth);
+  }
+  // the backdrop is left clear: lit air over it would draw the edge of the scene's ball on the sky
   if (depth >= 1.) { color = vec4(mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.)), 0.); return; }
   vec4 paint = texelFetch(uPaint, p, 0);
   float line = uLines > 0. ? 1. - uLines * edge(p, depth) : 1.;
@@ -268,7 +322,21 @@ void main() {
   // the sky's light, a little less on what faces down, and less in corners
   vec3 light = uAmbient * (0.75 + 0.25 * n.y) * open;
   float facing = dot(n, uSunWay);
-  if (facing > 0.) light += uSunColor * facing * mix(1., sunReaches(w, n), uShade);
+  if (facing > 0.) {
+    float sun = facing * mix(1., sunReaches(w, n), uShade);
+    // under water, the sun that reaches the bed came through the surface where its ray went in: ripples there gather
+    // it into bright lines and spread it into dim patches, by how the surface curves
+    if (uCaustics > 0. && w.y < uWaterLevel && uSunWay.y > 0.05) {
+      vec2 at = (w.xz + uSunWay.xz * ((uWaterLevel - w.y) / uSunWay.y) - uWaterGrid.xy) / uWaterGrid.z;
+      if (all(greaterThan(at, vec2(1.))) && all(lessThan(at, uWaterCells - 1.))) {
+        vec2 uv = at / uWaterCells, e = 1. / uWaterCells;
+        float h = texture(uSim, uv).r;
+        float curve = texture(uSim, uv + vec2(e.x, 0.)).r + texture(uSim, uv - vec2(e.x, 0.)).r + texture(uSim, uv + vec2(0., e.y)).r + texture(uSim, uv - vec2(0., e.y)).r - 4. * h;
+        sun *= clamp(1. - curve * uRipple * uCaustics / uWaterGrid.z, 0.35, 3.);
+      }
+    }
+    light += uSunColor * sun;
+  }
   for (int i = 0; i < uLamps; i++) {
     vec3 to = uLampAt[i].xyz - w;
     float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w;
@@ -291,7 +359,109 @@ void main() {
   vec3 lit = base * light;
   // what glows gives its own light whatever falls on it
   lit = mix(lit, max(lit, base * uGlow), paint.a);
-  color = vec4(toDisplay(rolledOff(lit)) * line, paint.a);
+  color = vec4(toDisplay(rolledOff(lit + beams)) * line, paint.a);
+}`
+
+// One tick of the water: heights and how fast they are changing, a cell a texel. A cell is pulled toward the mean of its
+// wet neighbors (a dry one counts as the cell itself, so banks and stones send waves back), loses a little of its motion,
+// and is pressed down under a body and by a landing drop (a crater with a rim, which adds no water).
+const SIM_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uSim, uWet;
+uniform float uPull, uKeep, uDt, uSettle;
+uniform int uBodies, uDrops;
+uniform vec4 uBody[${MAX_BODIES}];
+uniform vec4 uDrop[${MAX_DROPS}];
+out vec4 color;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), most = textureSize(uSim, 0) - 1;
+  if (texelFetch(uWet, p, 0).r < 0.5) { color = vec4(0.); return; }
+  vec2 hv = texelFetch(uSim, p, 0).rg;
+  float h = hv.r, v = hv.g, sum = 0.;
+  for (int i = 0; i < 4; i++) {
+    ivec2 q = p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
+    bool wet = q.x >= 0 && q.y >= 0 && q.x <= most.x && q.y <= most.y && texelFetch(uWet, q, 0).r > 0.5;
+    sum += wet ? texelFetch(uSim, q, 0).r : h;
+  }
+  v = (v + uPull * (sum - 4. * h)) * uKeep;
+  h = (h + v * uDt) * uSettle;
+  vec2 c = vec2(p) + 0.5;
+  for (int i = 0; i < uBodies; i++) {
+    float d = distance(c, uBody[i].xy) / max(uBody[i].z, 0.5);
+    if (d < 1.) h = mix(h, -uBody[i].w * (1. - d * d), 0.2);
+  }
+  for (int i = 0; i < uDrops; i++) {
+    vec2 to = (c - uDrop[i].xy) / max(uDrop[i].z, 0.5);
+    float d2 = dot(to, to);
+    h -= uDrop[i].w * (1. - d2) * exp(-d2);
+  }
+  color = vec4(h, v, 0., 1.);
+}`
+
+// The water, drawn over the lit picture a pixel at a time: where a pixel's line of sight meets the water's level before
+// it meets the scene, the pixel is water. What is under it is read a little aside (a ripple bends the line), takes the
+// water's color by how far the line runs through it, and the surface mirrors the sky or whatever stands over it.
+const WATER_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uLit, uDepthMap, uSim, uWet;
+uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
+uniform float uUnit, uDepth, uWaterLevel, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
+uniform vec2 uHalf, uWaterCells;
+uniform vec4 uWaterGrid;
+out vec4 color;
+vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
+vec3 toDisplay(vec3 c) { return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
+// how far along its line of sight a pixel's own surface lies, from the picture's plane (far off where nothing is)
+float reachOf(ivec2 q) { float z = texelFetch(uDepthMap, q, 0).r; return z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth; }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), most = ivec2(uHalf * 2.) - 1;
+  vec4 lit = texelFetch(uLit, p, 0);
+  color = lit;
+  if (uFwd.y > -0.02) return;
+  vec2 s = gl_FragCoord.xy - uHalf;
+  vec3 from = uOrigin + (uRight * s.x + uUp * s.y) * uUnit;
+  float top = (uWaterLevel - from.y) / uFwd.y, bed = reachOf(p);
+  if (bed <= top) return;
+  vec3 at = from + uFwd * top;
+  vec2 g = (at.xz - uWaterGrid.xy) / uWaterGrid.z;
+  if (any(lessThan(g, vec2(0.))) || any(greaterThanEqual(g, uWaterCells)) || texelFetch(uWet, ivec2(g), 0).r < 0.5) return;
+  vec2 uv = g / uWaterCells, e = 1. / uWaterCells;
+  float h = texture(uSim, uv).r;
+  float hx = texture(uSim, uv + vec2(e.x, 0.)).r - texture(uSim, uv - vec2(e.x, 0.)).r, hz = texture(uSim, uv + vec2(0., e.y)).r - texture(uSim, uv - vec2(0., e.y)).r;
+  vec3 n = normalize(vec3(-hx, 2. * uWaterGrid.z / uRipple, -hz));
+  float through = min(bed - top, 4.);
+  // what is under, read a whole number of pixels aside by the ripple's slope and the water's depth
+  ivec2 aside = clamp(p + ivec2(round(vec2(dot(n, uRight), dot(n, uUp)) * uRefract * min(through / uUnit, 12.))), ivec2(0), most);
+  float bedThere = reachOf(aside);
+  if (bedThere <= top) { aside = p; bedThere = bed; }
+  through = min(bedThere - top, 4.);
+  float keep = exp(-uMurk * through);
+  vec3 under = toLinear(texelFetch(uLit, aside, 0).rgb) * mix(uBody * 3.5, vec3(1.), keep) * keep + uBody * (1. - keep);
+  // the mirror: a walk from the surface along the mirrored line, looking for something drawn that stands in it
+  vec3 r = reflect(uFwd, n);
+  vec3 seen = mix(uSkyLow, uSkyUp, clamp(r.y, 0., 1.));
+  for (int i = 1; i <= 40; i++) {
+    vec3 q = at + r * (float(i) * 2.5 * uUnit) - uOrigin;
+    ivec2 px = ivec2(floor(vec2(dot(q, uRight), dot(q, uUp)) / uUnit + uHalf));
+    if (px.x < 0 || px.y < 0 || px.x > most.x || px.y > most.y) break;
+    float there = reachOf(px), here = dot(q, uFwd);
+    if (there < here && here - there < 10. * uUnit && there < 1e5) { seen = toLinear(texelFetch(uLit, px, 0).rgb); break; }
+  }
+  float glance = 1. - max(dot(n, -uFwd), 0.);
+  float mirror = clamp((0.03 + 0.97 * glance * glance * glance * glance * glance) * uMirror, 0., 0.9);
+  vec3 c = mix(under, seen, mirror);
+  // the sun's glint where the surface tips the mirrored line onto it
+  c += uSunColor * pow(max(dot(r, uSunWay), 0.), 260.) * 2.;
+  // foam where the water is shallow against a bank or a stone, coming and going with the ripples
+  if (uFoam > 0.) {
+    float deep = (bed - top) * -uFwd.y;
+    float edge = 1. - smoothstep(0., uFoam * (1. + clamp(h / max(uFoam, 1e-4) * 4., -0.6, 1.5)), deep);
+    c = mix(c, vec3(0.86, 0.92, 0.94), edge * 0.7);
+  }
+  // what glows under the water is seen through it: little of its halo comes up
+  color = vec4(toDisplay(c), lit.a * keep * 0.25);
 }`
 
 // A blur one way, nine looks: with \`uGlowOnly\` it reads only what glows (the lit picture's color times its glow)
@@ -374,6 +544,15 @@ export class SurfelView {
   /** The lit picture and the halo's blurs at a half and a quarter of the art's size, two each to blur across then up. */
   private lit: Target | undefined
   private halo: Target[] = []
+  /** The lit picture with the water drawn over it, when the scene has water. */
+  private wetLit: Target | undefined
+  private readonly sim: WebGLProgram
+  private readonly waterPass: WebGLProgram
+  private readonly wet: WebGLTexture
+  /** The water's heights and their speeds, two to step between; undefined where the device cannot draw into float textures. */
+  private simAt: Target[] = []
+  private water: WaterInfo | undefined
+  private waterOwed = 0
   private readonly vao: WebGLVertexArrayObject
   private readonly table: WebGLTexture
   private readonly field: WebGLTexture
@@ -395,6 +574,10 @@ export class SurfelView {
     this.light = program(gl, FULL_VERT, LIGHT_FRAG)
     this.blur = program(gl, FULL_VERT, BLUR_FRAG)
     this.last = program(gl, FULL_VERT, LAST_FRAG)
+    this.sim = program(gl, FULL_VERT, SIM_FRAG)
+    this.waterPass = program(gl, FULL_VERT, WATER_FRAG)
+    this.wet = this.texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
     this.vao = gl.createVertexArray()!
     gl.bindVertexArray(this.vao)
     const quad = gl.createBuffer()!
@@ -443,13 +626,14 @@ export class SurfelView {
     return of.get(name)!
   }
 
-  /** A smoothed color target to draw into and read from. */
-  private target(width: number, height: number): Target {
+  /** A smoothed color target to draw into and read from: bytes, or half floats for the water's heights. */
+  private target(width: number, height: number, floats = false): Target {
     const gl = this.gl, tex = gl.createTexture()!, fbo = gl.createFramebuffer()!
     gl.bindTexture(gl.TEXTURE_2D, tex)
     for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)
     for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    if (floats) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null)
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
@@ -459,8 +643,9 @@ export class SurfelView {
   private sized(width: number, height: number) {
     const gl = this.gl, a = this.art
     if (a.width === width && a.height === height) return
-    for (const t of [this.lit, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
+    for (const t of [this.lit, this.wetLit, ...this.halo]) if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
     this.lit = this.target(width, height)
+    this.wetLit = this.target(width, height)
     const half = [Math.ceil(width / 2), Math.ceil(height / 2)], quarter = [Math.ceil(width / 4), Math.ceil(height / 4)]
     this.halo = [this.target(half[0], half[1]), this.target(half[0], half[1]), this.target(quarter[0], quarter[1]), this.target(quarter[0], quarter[1])]
     a.width = width; a.height = height
@@ -499,6 +684,73 @@ export class SurfelView {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, x * 4, Math.floor(at / this.perRow), run * 4, 1, gl.RGBA, gl.FLOAT, data, done * SURFEL_FLOATS)
       done += run
     }
+  }
+
+  /** Takes the scene's water, or none. Its surface starts flat. */
+  setWater(w?: WaterInfo) {
+    const gl = this.gl
+    for (const t of this.simAt) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
+    this.simAt = []
+    this.water = w
+    this.waterOwed = 0
+    if (!w) return
+    gl.bindTexture(gl.TEXTURE_2D, this.wet)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w.nx, w.nz, 0, gl.RED, gl.UNSIGNED_BYTE, w.wet)
+    // heights are drawn into half floats, which a device may not allow: the water is then drawn flat
+    if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return
+    this.simAt = [this.target(w.nx, w.nz, true), this.target(w.nx, w.nz, true)]
+    for (const t of this.simAt) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo)
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { this.simAt = []; break }
+      gl.clearColor(0, 0, 0, 1)
+      gl.clear(gl.COLOR_BUFFER_BIT)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  }
+
+  /** Whether the scene on show has water, and whether its waves are simulated here. */
+  get hasWater() { return { water: !!this.water, waves: this.simAt.length === 2 } }
+
+  /**
+   * Moves the water on by `seconds`, in whole ticks (what is left over is kept for next time, at most a few ticks'
+   * worth): `bodies` press on it throughout, `drops` land in the first tick.
+   */
+  stepWater(seconds: number, bodies: WaterBody[], drops: WaterDrop[]) {
+    const gl = this.gl, w = this.water, p = this.sim
+    if (!w || this.simAt.length !== 2) return
+    this.waterOwed = Math.min(this.waterOwed + seconds, WATER_TICK * 6)
+    let first = true
+    while (this.waterOwed >= WATER_TICK) {
+      this.waterOwed -= WATER_TICK
+      // a ring must not cross more than half a cell a step, so a tick is cut into as many steps as that takes
+      const steps = Math.max(1, Math.ceil((w.speed * WATER_TICK) / (w.cell * 0.5))), dt = WATER_TICK / steps
+      for (let i = 0; i < steps; i++) {
+        const [from, to] = this.simAt
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+        gl.viewport(0, 0, w.nx, w.nz)
+        gl.disable(gl.DEPTH_TEST)
+        gl.disable(gl.BLEND)
+        gl.useProgram(p)
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from.tex); gl.uniform1i(this.u(p, 'uSim'), 0)
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.wet); gl.uniform1i(this.u(p, 'uWet'), 1)
+        gl.uniform1f(this.u(p, 'uPull'), (w.speed * w.speed * dt) / (w.cell * w.cell))
+        gl.uniform1f(this.u(p, 'uKeep'), Math.exp(-w.damping * dt))
+        gl.uniform1f(this.u(p, 'uDt'), dt)
+        // the surface comes back to its level, slowly, so what bodies press out does not add up
+        gl.uniform1f(this.u(p, 'uSettle'), Math.exp(-0.15 * dt))
+        const bs = bodies.slice(0, MAX_BODIES), ds = first && i === 0 ? drops.slice(0, MAX_DROPS) : []
+        gl.uniform1i(this.u(p, 'uBodies'), bs.length)
+        if (bs.length) gl.uniform4fv(this.u(p, 'uBody'), bs.flatMap((b) => [(b.x - w.x0) / w.cell, (b.z - w.z0) / w.cell, b.r / w.cell, b.over]))
+        gl.uniform1i(this.u(p, 'uDrops'), ds.length)
+        if (ds.length) gl.uniform4fv(this.u(p, 'uDrop'), ds.flatMap((d) => [(d.x - w.x0) / w.cell, (d.z - w.z0) / w.cell, d.r / w.cell, d.depth]))
+        gl.bindVertexArray(null)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        this.simAt = [to, from]
+      }
+      first = false
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
 
   /** Takes a palette's grade as a cube 32 a side (grade.ts `gradeLut`); `Finish.grade` says how much of it is laid on. */
@@ -603,7 +855,20 @@ export class SurfelView {
     // whole pixels from the world's grid to this picture's corner (the picture's middle is the origin)
     const corner = [((cell[0] - Math.floor(width / 2)) % 4 + 4) % 4, ((cell[1] - Math.floor(height / 2)) % 4 + 4) % 4]
     gl.uniform2i(this.u(p, 'uCell'), corner[0], corner[1])
+    const w = this.water, look = f.water
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D, this.simAt[0]?.tex ?? this.wet)
+    gl.uniform1i(this.u(p, 'uSim'), 6)
+    gl.uniform1f(this.u(p, 'uCaustics'), w && look && this.simAt.length ? look.caustics : 0)
+    if (w) {
+      gl.uniform4f(this.u(p, 'uWaterGrid'), w.x0, w.z0, w.cell, 0)
+      gl.uniform2f(this.u(p, 'uWaterCells'), w.nx, w.nz)
+      gl.uniform1f(this.u(p, 'uWaterLevel'), w.level)
+      gl.uniform1f(this.u(p, 'uRipple'), w.ripple)
+    }
     gl.uniform1f(this.u(p, 'uSteps'), lighting?.steps ?? 0)
+    gl.uniform1f(this.u(p, 'uShafts'), lighting?.shafts ?? 0)
+    gl.uniform1f(this.u(p, 'uAirReach'), this.reach)
     gl.uniform1f(this.u(p, 'uStepDither'), lighting?.stepDither ?? 0)
     gl.uniform1f(this.u(p, 'uShift'), lighting?.shift ?? 0)
     gl.uniform1f(this.u(p, 'uLive'), lighting ? 1 : 0)
@@ -641,6 +906,42 @@ export class SurfelView {
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3)
 
+    // the water, over the lit picture
+    let lit = this.lit!
+    if (w && look) {
+      const wp = this.waterPass
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.wetLit!.fbo)
+      gl.useProgram(wp)
+      for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth], [2, 'uSim', this.simAt[0]?.tex ?? this.wet], [3, 'uWet', this.wet]] as const) {
+        gl.activeTexture(gl.TEXTURE0 + i)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.uniform1i(this.u(wp, name), i)
+      }
+      gl.uniform3fv(this.u(wp, 'uRight'), b.right)
+      gl.uniform3fv(this.u(wp, 'uUp'), b.up)
+      gl.uniform3fv(this.u(wp, 'uFwd'), b.fwd)
+      gl.uniform3fv(this.u(wp, 'uOrigin'), origin)
+      gl.uniform1f(this.u(wp, 'uUnit'), unit)
+      gl.uniform1f(this.u(wp, 'uDepth'), depth)
+      gl.uniform2f(this.u(wp, 'uHalf'), width / 2, height / 2)
+      gl.uniform4f(this.u(wp, 'uWaterGrid'), w.x0, w.z0, w.cell, 0)
+      gl.uniform2f(this.u(wp, 'uWaterCells'), w.nx, w.nz)
+      gl.uniform1f(this.u(wp, 'uWaterLevel'), w.level)
+      // with no waves to draw the surface is flat whatever the texture bound in their place holds
+      gl.uniform1f(this.u(wp, 'uRipple'), this.simAt.length ? w.ripple : 1e-6)
+      gl.uniform1f(this.u(wp, 'uRefract'), look.refract)
+      gl.uniform1f(this.u(wp, 'uMurk'), look.murk)
+      gl.uniform1f(this.u(wp, 'uMirror'), look.mirror)
+      gl.uniform1f(this.u(wp, 'uFoam'), look.foam)
+      gl.uniform3fv(this.u(wp, 'uBody'), w.body)
+      gl.uniform3fv(this.u(wp, 'uSkyUp'), w.sky)
+      gl.uniform3fv(this.u(wp, 'uSkyLow'), w.horizon)
+      gl.uniform3fv(this.u(wp, 'uSunWay'), norm(lighting?.sun ?? [0, 1, 0]))
+      gl.uniform3fv(this.u(wp, 'uSunColor'), lighting ? lighting.sunColor : [0, 0, 0])
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      lit = this.wetLit!
+    }
+
     // the halo: what glows, blurred across then up at a half of the art's size, and again at a quarter for its reach
     const haloOn = (f.halo ?? 0) > 0
     if (haloOn) {
@@ -658,7 +959,7 @@ export class SurfelView {
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
       const [h0, h1, q0, q1] = this.halo
-      pass(this.lit!, h0, true, true); pass(h0, h1, false, false)
+      pass(lit, h0, true, true); pass(h0, h1, false, false)
       pass(h1, q0, true, false); pass(q0, q1, false, false)
     }
 
@@ -666,7 +967,7 @@ export class SurfelView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, width, height)
     gl.useProgram(l)
-    for (const [i, name, t] of [[0, 'uLit', this.lit!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uHaloNear', this.halo[1].tex], [3, 'uHaloFar', this.halo[3].tex]] as const) {
+    for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth], [2, 'uHaloNear', this.halo[1].tex], [3, 'uHaloFar', this.halo[3].tex]] as const) {
       gl.activeTexture(gl.TEXTURE0 + i)
       gl.bindTexture(gl.TEXTURE_2D, t)
       gl.uniform1i(this.u(l, name), i)

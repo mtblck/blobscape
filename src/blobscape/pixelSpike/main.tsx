@@ -18,14 +18,15 @@ import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { Skeleton } from '../../splat-engine/rig.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
-import { SurfelView, type Lighting } from './surfelView.ts'
+import { SurfelView, type Lighting, type WaterBody, type WaterDrop } from './surfelView.ts'
+import type { WaterInfo } from './surfelData.ts'
 import { gradeLut } from './grade.ts'
 import { PALETTES } from '../diorama/scene.ts'
 import type { SpikeCut, SpikeJob } from './cut.worker.ts'
 
 declare global {
   interface Window {
-    __spike?: { ready: boolean; count: number; art: [number, number]; view: IsoView; shift: [number, number]; set(v: Partial<IsoView>): void; pan(across: number, up: number): void; read(): Uint8Array; draw(t?: number): void }
+    __spike?: { ready: boolean; count: number; art: [number, number]; view: IsoView; shift: [number, number]; set(v: Partial<IsoView>): void; pan(across: number, up: number): void; read(): Uint8Array; draw(t?: number): void; water(seconds: number, drops?: number): void }
   }
 }
 
@@ -60,7 +61,7 @@ function waiting(c: { density: number; seconds: number }): string {
 }
 
 /** The light of the moment: the sky's share from all round, the sun for the rest, and the scene's own lamps. */
-function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number; lampShadow: number; corners: number; steps: number; shift: number }, t: number): Lighting {
+function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number; lampShadow: number; corners: number; steps: number; shift: number; shafts: number }, t: number): Lighting {
   const a = (o.sunTurn * Math.PI) / 180, h = (o.sunHeight * Math.PI) / 180
   const sky = srgb(SCENE.sky[0]).map((c) => 0.6 + 0.4 * c ** 2.2) as Vec3
   return {
@@ -76,7 +77,26 @@ function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; sha
     steps: o.steps,
     stepDither: 0.5,
     shift: o.shift,
+    shafts: o.shafts,
   }
+}
+
+/** Where the balls that ride the scene's bones cut the water's surface just now, and how far each stands over it. */
+function pressing(w: WaterInfo, sk: Skeleton): WaterBody[] {
+  const out: WaterBody[] = [], m = sk.matrix
+  for (const b of w.bodies) {
+    const o = b.bone * 16, [x, y, z] = b.at
+    const cx = m[o] * x + m[o + 4] * y + m[o + 8] * z + m[o + 12], cy = m[o + 1] * x + m[o + 5] * y + m[o + 9] * z + m[o + 13], cz = m[o + 2] * x + m[o + 6] * y + m[o + 10] * z + m[o + 14]
+    const off = Math.abs(w.level - cy)
+    if (off < b.r) out.push({ x: cx, z: cz, r: Math.sqrt(b.r * b.r - off * off), over: 0.5 * (b.r - off) })
+  }
+  return out
+}
+
+/** A raindrop somewhere on the water, or none if the place tried is dry. */
+function rainDrop(w: WaterInfo, rnd: () => number): WaterDrop | undefined {
+  const x = Math.floor(rnd() * w.nx), z = Math.floor(rnd() * w.nz)
+  return w.wet[z * w.nx + x] ? { x: w.x0 + (x + 0.5) * w.cell, z: w.z0 + (z + 0.5) * w.cell, r: w.splash.r, depth: w.splash.depth } : undefined
 }
 
 function Spike() {
@@ -104,6 +124,14 @@ function Spike() {
   const [shift, setShift] = useState(() => num('shift', 0.5))
   const [theme, setTheme] = useState(() => params.get('theme') ?? 'none')
   const [themeBy, setThemeBy] = useState(() => num('themeby', 1))
+  const [shafts, setShafts] = useState(() => num('shafts', 0))
+  const [rain, setRain] = useState(() => num('rain', 0))
+  const [refract, setRefract] = useState(() => num('refract', 0.5))
+  const [murk, setMurk] = useState(() => num('murk', 4))
+  const [mirror, setMirror] = useState(() => num('mirror', 2))
+  const [foam, setFoam] = useState(() => num('foam', 0.012))
+  const [caustics, setCaustics] = useState(() => num('caustics', 1.5))
+  const [pond, setPond] = useState<{ waves: boolean }>()
   const [skyLight, setSkyLight] = useState(() => num('skylight', Math.min(SHADE, 0.45)))
   const [playing, setPlaying] = useState(!OFFSCREEN)
   const [note, setNote] = useState('Starting…')
@@ -113,22 +141,25 @@ function Spike() {
   const start = SCENE.views[0].orbit
   const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
   const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy })
-  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy }
+  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, rain, refract, murk, mirror, foam, caustics, shafts })
+  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, rain, refract, murk, mirror, foam, caustics, shafts }
   // the light of the cut on show: a cut made for the other kind of light waits to be replaced
   const cutLive = useRef(live)
   const dirty = useRef(true)
   const cut = useRef<{ count: number; seconds: number } | undefined>(undefined)
   const surfels = useRef<SurfelView | undefined>(undefined)
   const skeleton = useRef<Skeleton | undefined>(undefined)
+  const water = useRef<WaterInfo | undefined>(undefined)
+  // drops waiting to land: taps on the water, and the rain's
+  const drops = useRef<WaterDrop[]>([])
 
-  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy])
+  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, refract, murk, mirror, foam, caustics, shafts])
 
   // the renderer and its frame loop
   useEffect(() => {
     let v: SurfelView
     try { v = surfels.current = new SurfelView(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
-    let raf = 0, frames = 0, since = performance.now(), fps = 0
+    let raf = 0, frames = 0, since = performance.now(), fps = 0, lastDrawn = performance.now()
     const from = performance.now()
     const draw = (at?: number) => {
       const el = box.current!, o = opts.current
@@ -147,7 +178,16 @@ function Spike() {
         sk.update()
         v.setBones(sk.matrix, sk.bones.length)
       }
-      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy }, s.cell, cutLive.current ? lighting(o, t) : undefined)
+      // the water moves on by the real time since the last frame while the scene plays (a check steps it itself)
+      const wi = water.current, now = performance.now()
+      if (wi && at === undefined && o.playing) {
+        const dt = Math.min(0.1, (now - lastDrawn) / 1000)
+        // rain: drops a second over the whole pond, landing on wet cells
+        for (let n = o.rain * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) drops.current.push(d) }
+        v.stepWater(dt, sk ? pressing(wi, sk) : [], drops.current.splice(0))
+      }
+      lastDrawn = now
+      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy, water: { refract: o.refract, murk: o.murk, mirror: o.mirror, foam: o.foam, caustics: o.caustics } }, s.cell, cutLive.current ? lighting(o, t) : undefined)
       const c = canvas.current!
       c.style.width = `${w * px}px`
       c.style.height = `${h * px}px`
@@ -176,6 +216,16 @@ function Spike() {
       pan: (across, up) => { const u = window.__spike!.view.unit; view.current = { ...view.current, target: panned({ ...view.current, unit: u }, across, up).target }; dirty.current = true },
       read: () => v.read(),
       draw: (t) => { draw(t) },
+      // for checks: the water moved on by `seconds` in ticks, with `drops` seeded drops landing as it starts
+      water: (seconds, n = 0) => {
+        const wi = water.current, sk = skeleton.current
+        if (!wi) return
+        let seed = 12345
+        const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
+        const first: WaterDrop[] = []
+        for (let i = 0; i < n; i++) { const d = rainDrop(wi, rnd); if (d) first.push(d) }
+        for (let t = 0, k = 0; t < seconds; t += 1 / 60, k++) v.stepWater(1 / 60, sk ? pressing(wi, sk) : [], k === 0 ? first : [])
+      },
     }
     if (!OFFSCREEN) tick()
     const seen = new ResizeObserver(() => { dirty.current = true })
@@ -205,8 +255,10 @@ function Spike() {
       const m = ev.data
       stop()
       if ('error' in m) { setFailed(m.error); return }
-      try { surfels.current?.setSurfels(m.data, m.count, m.reach); surfels.current?.setField(m.field) } catch (e) { setFailed((e as Error).message); return }
+      try { surfels.current?.setSurfels(m.data, m.count, m.reach); surfels.current?.setField(m.field); surfels.current?.setWater(m.water) } catch (e) { setFailed((e as Error).message); return }
       skeleton.current = new Skeleton(m.bones)
+      water.current = m.water
+      setPond(m.water ? { waves: !!surfels.current?.hasWater.waves } : undefined)
       cutLive.current = live
       cut.current = { count: m.count, seconds: m.seconds }
       setNote(`${m.count.toLocaleString('en-US')} surfels (cut in ${m.seconds.toFixed(1)} s)`)
@@ -218,11 +270,13 @@ function Spike() {
   }, [density, live])
 
   // drag slides the view (or turns it), the wheel zooms in whole steps
+  const pressed = useRef<{ x: number; y: number; moved: number } | undefined>(undefined)
   const held = useRef<{ x: number; y: number } | undefined>(undefined)
   const onMove = (e: React.PointerEvent) => {
     if (!held.current) return
     const dx = e.clientX - held.current.x, dy = e.clientY - held.current.y
     held.current = { x: e.clientX, y: e.clientY }
+    if (pressed.current) pressed.current.moved += Math.abs(dx) + Math.abs(dy)
     const u = window.__spike?.view.unit ?? 1, px = Math.max(1, Math.round(opts.current.size * devicePixelRatio)) / devicePixelRatio
     if (opts.current.drag === 'pan') view.current = { ...view.current, target: panned({ ...view.current, unit: u }, -dx / px, dy / px).target }
     else {
@@ -230,6 +284,18 @@ function Spike() {
       setFacing({ azimuth: view.current.azimuth, elevation: view.current.elevation })
     }
     dirty.current = true
+  }
+  // a tap that hardly moved lands a drop where its line of sight meets the water
+  const tap = (e: React.PointerEvent) => {
+    const wi = water.current, iso = window.__spike?.view, el = box.current
+    if (!wi || !iso || !el) return
+    const r = el.getBoundingClientRect(), px = Math.max(1, Math.round(opts.current.size * devicePixelRatio)) / devicePixelRatio
+    const b = basisOf(iso.azimuth, iso.elevation)
+    if (b.fwd[1] > -0.02) return
+    const across = (e.clientX - r.left - r.width / 2) / px, up = -(e.clientY - r.top - r.height / 2) / px
+    const from = [0, 1, 2].map((i) => iso.target[i] + (b.right[i] * across + b.up[i] * up) * iso.unit)
+    const t = (wi.level - from[1]) / b.fwd[1]
+    drops.current.push({ x: from[0] + b.fwd[0] * t, z: from[2] + b.fwd[2] * t, r: wi.splash.r * 1.6, depth: wi.splash.depth * 2 })
   }
   const step = (way: 1 | -1) => {
     view.current = { ...view.current, azimuth: turnStep(view.current.azimuth, way) }
@@ -246,9 +312,9 @@ function Spike() {
         data-testid="spike-view"
         className="relative aspect-[4/3] w-full touch-none overflow-hidden rounded border border-rule bg-black"
         style={{ cursor: drag === 'pan' ? 'grab' : 'ew-resize' }}
-        onPointerDown={(e) => { held.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId) }}
+        onPointerDown={(e) => { held.current = { x: e.clientX, y: e.clientY }; pressed.current = { x: e.clientX, y: e.clientY, moved: 0 }; e.currentTarget.setPointerCapture(e.pointerId) }}
         onPointerMove={onMove}
-        onPointerUp={() => { held.current = undefined }}
+        onPointerUp={(e) => { held.current = undefined; if (pressed.current && pressed.current.moved < 5) tap(e) }}
         onPointerCancel={() => { held.current = undefined }}
         onWheel={(e) => zoomBy(e.deltaY < 0 ? 1 : -1)}
       >
@@ -298,10 +364,22 @@ function Spike() {
           <Slider label="Shadows" value={shadows} min={0} max={1} step={0.05} onChange={setShadows} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Light in steps" value={steps} min={0} max={8} step={1} onChange={setSteps} format={(v) => (v < 2 ? 'Smooth' : `${v} steps`)} hint="The light's strength moved onto a few even steps, as a painted ramp has." />
           <Slider label="Warm light, cool shade" value={shift} min={0} max={1} step={0.05} onChange={setShift} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Sunbeams in the air" value={shafts} min={0} max={0.6} step={0.02} onChange={setShafts} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="The sun lights the air along each pixel's line of sight wherever nothing shades it, so beams show through windows and between trees. A first try: it also veils everything in front of the scene, since the air is lit all the way to the eye." />
           <Slider label="Sky light" value={skyLight} min={0} max={1} step={0.05} onChange={setSkyLight} format={(v) => `${Math.round(v * 100)}%`} hint="The light from all round. The sun has the rest, so less sky is deeper shadows." />
           <Slider label="Lamps and fire" value={lamps} min={0} max={2} step={0.05} onChange={setLamps} format={(v) => `${Math.round(v * 100)}%`} hint="The scene's own lamps, lighting each art pixel by distance and facing. Shadows from them are found by a march through the scene's own shapes." />
           <Slider label="Lamp shadows" value={lampShadow} min={0} max={1} step={0.05} onChange={setLampShadow} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Dark corners" value={corners} min={0} max={1} step={0.05} onChange={setCorners} format={(v) => `${Math.round(v * 100)}%`} hint="Less of the sky's light where a pixel is shut in by what is drawn round it." />
+        </>
+      )}
+      {pond && (
+        <>
+          <p className="text-xs text-ink-faint">{pond.waves ? 'This scene has water: its waves are worked out on the graphics card each frame. Tap the water to drop something in.' : 'This scene has water, but this device cannot work its waves out here, so it is drawn flat.'}</p>
+          <Slider label="Rain" value={rain} min={0} max={40} step={1} onChange={setRain} format={(v) => (v ? `${v} drops a second` : 'None')} hint="Only the rings: falling drops come with the weather." />
+          <Slider label="Ripples bend the view" value={refract} min={0} max={2} step={0.05} onChange={setRefract} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Murk" value={murk} min={0} max={20} step={0.5} onChange={setMurk} format={(v) => v.toFixed(1)} hint="How fast what is under the water takes the water's own color with depth." />
+          <Slider label="Mirror" value={mirror} min={0} max={12} step={0.5} onChange={setMirror} format={(v) => `${v.toFixed(1)}×`} hint="How much more than real water it mirrors the sky and what stands over it." />
+          <Slider label="Foam at the banks" value={foam} min={0} max={0.05} step={0.002} onChange={setFoam} format={(v) => (v ? v.toFixed(3) : 'None')} />
+          <Slider label="Light gathered on the bed" value={caustics} min={0} max={3} step={0.1} onChange={setCaustics} format={(v) => `${Math.round(v * 100)}%`} hint="Ripples gather the sun into bright lines on what lies under the water. It needs the light worked out each frame." />
         </>
       )}
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Palette">
@@ -331,6 +409,12 @@ function Page() {
           only moves in whole pixels, give the sharp picture the plan says it will? The scene is {SCENE.label}, cut from the same description Diorama uses and lit by the
           same baked light. Not here yet: fire, water, weather, sunbeams, anything see-through, live lights and themed palettes.
         </p>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Scene">
+          <span className="text-sm text-ink-muted">Scene</span>
+          {[['living-room', 'Cabin room'], ['koi', 'Koi pond (water)'], ['lighthouse', 'Lighthouse (sea)'], ['windmill', 'Windmill']].map(([id, label]) => (
+            <Chip key={id} small active={SCENE.id === id} onClick={() => { const q = new URLSearchParams(location.search); q.set('scene', id); location.search = q.toString() }}>{label}</Chip>
+          ))}
+        </div>
         <Toggle label="Show today's Diorama pixel art beside it" checked={beside} onChange={setBeside} />
       </header>
       <div className={`grid items-start gap-6 ${beside ? 'xl:grid-cols-2' : 'max-w-5xl'}`}>
