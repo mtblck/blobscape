@@ -31,5 +31,8 @@ test('a blob becomes a disc on its two longest axes, on its heaviest bone, and f
   near(f.subarray(3, 6), [0, 0.4, 0])
   near(f.subarray(6, 9), [0, 0, 0.2])
   assert.deepEqual(Array.from(u), [255, 128, 0, 7])
+  // its thinnest axis, its own y, points along the world's -x after the quarter turn
+  assert.deepEqual(Array.from(new Int8Array(s.data, 40, 3)), [-127, 0, 0])
+  assert.equal(new Uint8Array(s.data, 43, 1)[0], 0)
   assert.ok(Math.abs(s.reach - Math.hypot(1, 2, 3)) < 1e-5)
 })

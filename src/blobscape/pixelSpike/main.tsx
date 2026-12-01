@@ -18,7 +18,7 @@ import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { Skeleton } from '../../splat-engine/rig.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
-import { SurfelView } from './surfelView.ts'
+import { SurfelView, type Lighting } from './surfelView.ts'
 import type { SpikeCut, SpikeJob } from './cut.worker.ts'
 
 declare global {
@@ -43,6 +43,10 @@ const OVERDUE = 5
 /** Half the field of view Diorama's camera has, so the spike starts framed as Diorama does. */
 const HALF_FOV = (20 * Math.PI) / 180
 const num = (name: string, start: number) => { const v = Number(params.get(name)); return params.has(name) && Number.isFinite(v) ? v : start }
+/** The scene's own sun as a turn round the upright and a height, in degrees. */
+const SUN = (() => { const [x, y, z] = SCENE.sun ?? [-0.45, 0.75, 0.5]; return { turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI } })()
+/** The share of its light the scene's description gives to the sky (the rest is the sun's); the page starts no higher than 45%, since a room lit mostly from all round shows little of its shadows. */
+const SHADE = SCENE.shade ?? 0.35
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 
 /** What the page says while a cut is on its way: which one, how long so far, and what to do when it is long overdue. */
@@ -51,6 +55,21 @@ function waiting(c: { density: number; seconds: number }): string {
   const what = c.density === 1 ? 'at Finest' : `${c.density}× finer than Finest`
   if (c.seconds > about * OVERDUE) return `Still cutting ${what} after ${c.seconds} s. That is far longer than it should take: this device has probably run out of memory for it. Pick a lower detail.`
   return `Cutting the scene ${what}: ${c.seconds} s so far (about ${about} s on a desktop, longer on a phone)`
+}
+
+/** The light of the moment: the sky's share from all round, the sun for the rest, and the scene's own lamps. */
+function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number }, t: number): Lighting {
+  const a = (o.sunTurn * Math.PI) / 180, h = (o.sunHeight * Math.PI) / 180
+  const sky = srgb(SCENE.sky[0]).map((c) => 0.6 + 0.4 * c ** 2.2) as Vec3
+  return {
+    sun: [Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)],
+    // a warm sun over a sky a little its own color; together about what the description's baked light adds up to
+    sunColor: [1, 0.95, 0.85].map((c) => c * (1 - o.skyLight) * 1.5 * o.sunPower) as Vec3,
+    ambient: sky.map((c) => c * o.skyLight) as Vec3,
+    shadow: o.shadows,
+    lamps: o.lamps > 0 ? SCENE.lights(t).map((l) => ({ ...l, color: l.color.map((c) => c * o.lamps) })) : [],
+    glow: 1.6,
+  }
 }
 
 function Spike() {
@@ -63,6 +82,14 @@ function Spike() {
   const [dither, setDither] = useState(() => num('dither', 0.5))
   const [reach, setReach] = useState(() => num('reach', 1.4))
   const [drag, setDrag] = useState<'pan' | 'turn'>('pan')
+  // step 2: the view lights the scene itself (cut with no light in it), or draws the cut's baked light as step 1 did
+  const [live, setLive] = useState(() => params.get('light') !== 'baked')
+  const [sunTurn, setSunTurn] = useState(() => num('sun', Math.round(SUN.turn)))
+  const [sunHeight, setSunHeight] = useState(() => num('sunheight', Math.round(SUN.height)))
+  const [sunPower, setSunPower] = useState(() => num('sunpower', 1))
+  const [shadows, setShadows] = useState(() => num('shadows', 1))
+  const [lamps, setLamps] = useState(() => num('lamps', 0.6))
+  const [skyLight, setSkyLight] = useState(() => num('skylight', Math.min(SHADE, 0.45)))
   const [playing, setPlaying] = useState(!OFFSCREEN)
   const [note, setNote] = useState('Starting…')
   const [failed, setFailed] = useState<string>()
@@ -71,14 +98,16 @@ function Spike() {
   const start = SCENE.views[0].orbit
   const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
   const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-  const live = useRef({ size, zoom, levels, dither, reach, playing, drag })
-  live.current = { size, zoom, levels, dither, reach, playing, drag }
+  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight })
+  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight }
+  // the light of the cut on show: a cut made for the other kind of light waits to be replaced
+  const cutLive = useRef(live)
   const dirty = useRef(true)
   const cut = useRef<{ count: number; seconds: number } | undefined>(undefined)
   const surfels = useRef<SurfelView | undefined>(undefined)
   const skeleton = useRef<Skeleton | undefined>(undefined)
 
-  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing])
+  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight])
 
   // the renderer and its frame loop
   useEffect(() => {
@@ -87,7 +116,7 @@ function Spike() {
     let raf = 0, frames = 0, since = performance.now(), fps = 0
     const from = performance.now()
     const draw = (at?: number) => {
-      const el = box.current!, o = live.current
+      const el = box.current!, o = opts.current
       // an art pixel is a whole number of device pixels
       const px = Math.max(1, Math.round(o.size * devicePixelRatio)) / devicePixelRatio
       const w = Math.ceil(el.clientWidth / px) + 2, h = Math.ceil(el.clientHeight / px) + 2
@@ -96,14 +125,14 @@ function Spike() {
       const b = basisOf(iso.azimuth, iso.elevation)
       const s = snapped(iso, b)
       const sk = skeleton.current
+      const t = at ?? (o.playing ? ((performance.now() - from) / 1000) % SCENE.loop : 0)
       if (sk) {
-        const t = at ?? (o.playing ? ((performance.now() - from) / 1000) % SCENE.loop : 0)
         SCENE.pose(sk, t)
         SCENE.cutAway?.(sk, eyeOf(iso, start.distance))
         sk.update()
         v.setBones(sk.matrix, sk.bones.length)
       }
-      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])] }, s.cell)
+      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])] }, s.cell, cutLive.current ? lighting(o, t) : undefined)
       const c = canvas.current!
       c.style.width = `${w * px}px`
       c.style.height = `${h * px}px`
@@ -116,14 +145,14 @@ function Spike() {
     }
     const tick = () => {
       raf = requestAnimationFrame(tick)
-      if (!dirty.current && !(live.current.playing && skeleton.current)) return
+      if (!dirty.current && !(opts.current.playing && skeleton.current)) return
       dirty.current = false
       const { w, h } = draw()
       frames++
       const now = performance.now()
       if (now - since > 500) {
         fps = (frames * 1000) / (now - since); frames = 0; since = now
-        if (cut.current) setNote(`${cut.current.count.toLocaleString('en-US')} surfels (cut in ${cut.current.seconds.toFixed(1)} s), art ${w - 2} × ${h - 2}${live.current.playing ? `, ${fps.toFixed(0)} frames a second` : ''}`)
+        if (cut.current) setNote(`${cut.current.count.toLocaleString('en-US')} surfels (cut in ${cut.current.seconds.toFixed(1)} s), art ${w - 2} × ${h - 2}${opts.current.playing ? `, ${fps.toFixed(0)} frames a second` : ''}`)
       }
     }
     window.__spike = {
@@ -142,7 +171,7 @@ function Spike() {
   // the cut, in a worker: the newest job's answer is the one kept
   useEffect(() => {
     const worker = new Worker(new URL('./cut.worker.ts', import.meta.url), { type: 'module' })
-    const job: SpikeJob = { id: density, scene: SCENE.id, spacing: FINEST / density }
+    const job: SpikeJob = { id: density, scene: SCENE.id, spacing: FINEST / density, plain: live }
     const began = performance.now()
     setFailed(undefined)
     setCutting({ density, seconds: 0 })
@@ -156,6 +185,7 @@ function Spike() {
       if ('error' in m) { setFailed(m.error); return }
       surfels.current?.setSurfels(m.data, m.count, m.reach)
       skeleton.current = new Skeleton(m.bones)
+      cutLive.current = live
       cut.current = { count: m.count, seconds: m.seconds }
       setNote(`${m.count.toLocaleString('en-US')} surfels (cut in ${m.seconds.toFixed(1)} s)`)
       dirty.current = true
@@ -163,7 +193,7 @@ function Spike() {
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
-  }, [density])
+  }, [density, live])
 
   // drag slides the view (or turns it), the wheel zooms in whole steps
   const held = useRef<{ x: number; y: number } | undefined>(undefined)
@@ -171,8 +201,8 @@ function Spike() {
     if (!held.current) return
     const dx = e.clientX - held.current.x, dy = e.clientY - held.current.y
     held.current = { x: e.clientX, y: e.clientY }
-    const u = window.__spike?.view.unit ?? 1, px = Math.max(1, Math.round(live.current.size * devicePixelRatio)) / devicePixelRatio
-    if (live.current.drag === 'pan') view.current = { ...view.current, target: panned({ ...view.current, unit: u }, -dx / px, dy / px).target }
+    const u = window.__spike?.view.unit ?? 1, px = Math.max(1, Math.round(opts.current.size * devicePixelRatio)) / devicePixelRatio
+    if (opts.current.drag === 'pan') view.current = { ...view.current, target: panned({ ...view.current, unit: u }, -dx / px, dy / px).target }
     else {
       view.current = { ...view.current, azimuth: (view.current.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, view.current.elevation + dy * 0.3)) }
       setFacing({ azimuth: view.current.azimuth, elevation: view.current.elevation })
@@ -233,6 +263,21 @@ function Spike() {
         <Chip small active={drag === 'turn'} onClick={() => setDrag('turn')}>Turns it freely</Chip>
       </div>
       {drag === 'turn' && <p className="text-xs text-ink-faint">Fine detail shimmers while the view turns freely: every surface lands on new pixels at each angle. Sliding the view and turning in steps hold still.</p>}
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Light">
+        <span className="text-sm text-ink-muted">Light</span>
+        <Chip small active={live} onClick={() => setLive(true)}>Worked out each frame</Chip>
+        <Chip small active={!live} onClick={() => setLive(false)}>Baked into the cut</Chip>
+      </div>
+      {live && (
+        <>
+          <Slider label="Sun from" value={sunTurn} min={0} max={360} step={1} onChange={setSunTurn} format={(v) => `${Math.round(v)}°`} hint="Shadows are worked out each frame from the sun's own view of the scene, one answer an art pixel." />
+          <Slider label="Sun height" value={sunHeight} min={5} max={85} step={1} onChange={setSunHeight} format={(v) => `${Math.round(v)}°`} />
+          <Slider label="Sun strength" value={sunPower} min={0} max={2} step={0.05} onChange={setSunPower} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Shadows" value={shadows} min={0} max={1} step={0.05} onChange={setShadows} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Sky light" value={skyLight} min={0} max={1} step={0.05} onChange={setSkyLight} format={(v) => `${Math.round(v * 100)}%`} hint="The light from all round. The sun has the rest, so less sky is deeper shadows." />
+          <Slider label="Lamps and fire" value={lamps} min={0} max={2} step={0.05} onChange={setLamps} format={(v) => `${Math.round(v * 100)}%`} hint="The scene's own lamps, lighting each art pixel by distance and facing. They do not cast shadows yet." />
+        </>
+      )}
       <Slider label="Colors a channel" value={levels} min={1} max={64} step={1} onChange={setLevels} format={(v) => (v < 2 ? 'All of them' : `${v} steps`)} />
       <Slider label="Dither" value={dither} min={0} max={1} step={0.05} onChange={setDither} format={(v) => `${Math.round(v * 100)}%`} />
       <Slider label="Disc reach" value={reach} min={0.8} max={2.4} step={0.05} onChange={setReach} format={(v) => `${v.toFixed(2)} σ`} hint="How far each hard disc reaches. Too small leaves holes at Finest; it stops mattering once discs are smaller than a pixel." />
