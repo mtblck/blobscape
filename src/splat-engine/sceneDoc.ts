@@ -1858,6 +1858,13 @@ export interface CompiledScene {
   touching: number[]
   /** The shapes on a grid of `spacing`. With `steps` (a palette, 0–255), the scene is painted in steps of it as it is cut. */
   spec(spacing: number, steps?: Rgb[]): VoxelSpec
+  /**
+   * Each part's paint as it was written, in the order of the spec's first parts: for a renderer that works paint out
+   * itself rather than reading it off each blob. `back` takes a point (or with `backDir` a direction) of the scene to
+   * where the paint was written, for a placed part. `dressed` says the blobs carry more than the paint (ink, strokes,
+   * grime or the scene's cover), which only the cutter lays on.
+   */
+  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean }[]
   /** The parts (by their place in the list) that came out with no blobs at all, such as a shape whose hole swallows it: `checkScene` can't see those. */
   empty(built: { partOf: ArrayLike<number> }): number[]
   /** Poses the bones for `t` seconds. */
@@ -2459,6 +2466,10 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     },
     steps: doc.look?.steps ?? false,
     touching: doc.parts.map((p, i) => (p.touches ? i : -1)).filter((i) => i >= 0),
+    paints: doc.parts.map((p, i) => ({
+      paint: p.paint, back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
+      dressed: !!(p.ink || p.strokes || p.grime !== undefined || (doc.cover && !p.bare && !p.glow)),
+    })),
     spec(detail, steps) {
       const spacing = detail * (doc.grid ?? 1)
       const thin = spacing * 0.75

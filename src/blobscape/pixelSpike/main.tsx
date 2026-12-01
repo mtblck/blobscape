@@ -108,6 +108,8 @@ function Spike() {
   const [shine, setShine] = useState(() => num('shine', 1))
   const [rim, setRim] = useState(() => num('rim', 0.6))
   const [panes, setPanes] = useState(0)
+  const [perPixel, setPerPixel] = useState(() => params.get('paint') !== 'surfel')
+  const [paints, setPaints] = useState(0)
   const [skyLight, setSkyLight] = useState(() => num('skylight', Math.min(SHADE, 0.45)))
   const [playing, setPlaying] = useState(!OFFSCREEN)
   const [note, setNote] = useState('Starting…')
@@ -152,8 +154,8 @@ function Spike() {
   useEffect(() => { if (!OFFSCREEN) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom])
   useEffect(() => {
-    stage.current?.setLook({ size, levels, dither, reach, lines, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
-  }, [size, levels, dither, reach, lines, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind])
+    stage.current?.setLook({ size, paint: perPixel, levels, dither, reach, lines, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
+  }, [size, levels, dither, reach, lines, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
   // the stage lights the cut on show itself only when that cut was made with no light in it
   const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, beams: shafts, mist, mistTop } : null)
   useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, shafts, mist, mistTop])
@@ -189,6 +191,7 @@ function Spike() {
       const info = st.info
       setHasWindows(info.windows)
       setPanes(info.glass)
+      setPaints(info.paints)
       setPond(info.water ? { waves: info.waves } : undefined)
       cut.current = { count: info.surfels, seconds: m.scene.seconds }
       setNote(`${info.surfels.toLocaleString('en-US')} surfels (cut in ${m.scene.seconds.toFixed(1)} s)`)
@@ -298,6 +301,7 @@ function Spike() {
           <Slider label="Light gathered on the bed" value={caustics} min={0} max={3} step={0.1} onChange={setCaustics} format={(v) => `${Math.round(v * 100)}%`} hint="Ripples gather the sun into bright lines on what lies under the water. It needs the light worked out each frame." />
         </>
       )}
+      {paints > 0 && <Toggle label={`Paint worked out a pixel at a time (${paints} paints)`} checked={perPixel} onChange={setPerPixel} />}
       {panes > 0 && (
         <>
           <p className="text-xs text-ink-faint">This scene has glass ({panes.toLocaleString('en-US')} surfels of it): drawn as a layer of its own over the lit picture, so what is behind shows through in the glass's color.</p>

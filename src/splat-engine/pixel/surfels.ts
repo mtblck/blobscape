@@ -61,7 +61,7 @@ export interface GlassPart {
 }
 
 /** `glass` says which parts are glass, by part number. */
-export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>): Surfels {
+export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[]): Surfels {
   const n = b.blobs.count
   const { center, scale, quat, color, opacity } = b.blobs
   const { joints, weights } = b.skin
@@ -98,9 +98,15 @@ export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>): Sur
       f[o + 8 + k] = cols[c][k] * s[c]
     }
     f[o + 3] = packBones(joints[i * 4 + first], second < 0 ? joints[i * 4 + first] : joints[i * 4 + second], w0 + w1 > 0 ? w0 / (w0 + w1) : 1)
+    // a disc's own thin axis points out of its shape (the cutter lays it so): the two axes kept are ordered so that
+    // their cross does too, which is what says which side of a surface is its top
+    {
+      const u = cols[a], v = cols[c], t = cols[thin]
+      if ((u[1] * v[2] - u[2] * v[1]) * t[0] + (u[2] * v[0] - u[0] * v[2]) * t[1] + (u[0] * v[1] - u[1] * v[0]) * t[2] < 0) for (let k = 0; k < 3; k++) f[o + 8 + k] = -f[o + 8 + k]
+    }
     f[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
-    // every part is its own material until scenes name materials
-    f[o + 11] = packIds(b.partOf[i], 0)
+    // its material is its part's paint as a program the renderer reads (paint.ts); 0 is this surfel's own color
+    f[o + 11] = packIds(b.partOf[i], materialOf?.[b.partOf[i]] ?? 0)
     let flags = through ? FLAG.glass : 0
     if (g?.sdf) {
       // which side of the disc is the outside of the glass: the way the shape's distance grows

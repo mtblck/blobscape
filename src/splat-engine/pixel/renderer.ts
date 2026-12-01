@@ -1,5 +1,6 @@
 import { FLAG, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
+import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
 
 /**
  * The spike's renderer: a bare WebGL 2 context that draws surfels (surfelData.ts) as hard-edged discs with a depth
@@ -32,6 +33,8 @@ export interface Finish {
   halo?: number
   /** How much of the palette's grade (`setGrade`) is laid on, 0 to 1. */
   grade?: number
+  /** False draws every surfel in the one color it was cut with; otherwise parts whose paint the table holds are painted a pixel at a time. */
+  paint?: boolean
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
@@ -148,6 +151,9 @@ out vec4 vColor;
 out vec3 vNormal;
 flat out float vWhole, vBack;
 flat out vec4 vIds;
+flat out int vMaterial;
+flat out vec3 vRestFacing;
+out vec3 vRest;
 mat4 bone(int j) { return mat4(texelFetch(uBones, ivec2(0, j), 0), texelFetch(uBones, ivec2(1, j), 0), texelFetch(uBones, ivec2(2, j), 0), texelFetch(uBones, ivec2(3, j), 0)); }
 void main() {
   // a surfel is four texels of the table (surfelData.ts)
@@ -164,19 +170,21 @@ void main() {
   vec3 c = (B * vec4(a.xyz, 1.)).xyz - uOrigin;
   vec3 u0 = mat3(B) * b.xyz, v0 = mat3(B) * c4.xyz;
   vec3 u = u0 * uReach, v = v0 * uReach;
+  // the same two axes in the rest pose: where on the part each corner lies, for paint worked out a pixel at a time
+  vec3 ru = b.xyz * uReach, rv = c4.xyz * uReach;
   vec2 sc = vec2(dot(c, uRight), dot(c, uUp)) * uInvUnit;
   vec2 su = vec2(dot(u, uRight), dot(u, uUp)) * uInvUnit, sv = vec2(dot(v, uRight), dot(v, uUp)) * uInvUnit;
   float zu = dot(u, uFwd), zv = dot(v, uFwd);
   float lu = length(su), lv = length(sv);
-  if (lv > lu) { vec2 t = su; su = sv; sv = t; float z = zu; zu = zv; zv = z; lu = lv; }
+  if (lv > lu) { vec2 t = su; su = sv; sv = t; float z = zu; zu = zv; zv = z; lu = lv; vec3 r = ru; ru = rv; rv = r; }
   float whole = 0.;
   if (lu < 0.5) {
     // smaller than a pixel: one pixel
-    su = vec2(0.5, 0.); sv = vec2(0., 0.5); zu = 0.; zv = 0.; whole = 1.;
+    su = vec2(0.5, 0.); sv = vec2(0., 0.5); zu = 0.; zv = 0.; whole = 1.; ru = vec3(0.); rv = vec3(0.);
   } else {
     // seen nearly edge on: a line a pixel wide
     vec2 n = vec2(-su.y, su.x) / lu;
-    if (abs(dot(sv, n)) < 0.5) { sv = n * 0.5; zv = 0.; whole = 1.; }
+    if (abs(dot(sv, n)) < 0.5) { sv = n * 0.5; zv = 0.; whole = 1.; rv = vec3(0.); }
   }
   // it faces along the cross of its axes, and what is seen faces the eye
   vec3 n = normalize(cross(u0, v0));
@@ -193,6 +201,9 @@ void main() {
   // (for glass the third is how much it glows, since its paint's fourth number says how much shows through)
   vIds = vec4(float(part & 255), float(part >> 8), uGlass > 0.5 ? d.y * 255. : float(material & 255), float(((kind >> 4) << 1) | 1)) / 255.;
   vWhole = whole;
+  vMaterial = material;
+  vRestFacing = normalize(cross(b.xyz, c4.xyz));
+  vRest = a.xyz + ru * corner.x + rv * corner.y;
   gl_Position = vec4((sc + su * corner.x + sv * corner.y) / uHalf, (dot(c, uFwd) + zu * corner.x + zv * corner.y) * uDepth, 1.);
 }`
 
@@ -206,6 +217,10 @@ in vec4 vColor;
 in vec3 vNormal;
 flat in float vWhole, vBack;
 flat in vec4 vIds;
+flat in int vMaterial;
+flat in vec3 vRestFacing;
+in vec3 vRest;
+${PAINT_GLSL}
 layout(location = 0) out vec4 oPaint;
 layout(location = 1) out vec4 oFacing;
 layout(location = 2) out vec4 oIds;
@@ -216,6 +231,8 @@ void main() {
   // the second layer of glass: the nearest that lies behind the first
   if (uPeelGap > 0. && gl_FragCoord.z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
   oPaint = vColor;
+  // a part whose paint the table holds is painted here, a pixel at a time; the rest keep their surfels' own colors
+  if (uPaintCell > 0. && vMaterial > 0) oPaint.rgb = paintAt(vMaterial, vRest, vRestFacing);
   oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, vBack);
   oIds = vIds;
 }`
@@ -778,6 +795,8 @@ export function sunBasis(sun: readonly number[]): Basis {
 interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; width: number; height: number }
 
 export class SurfelView {
+  /** The canvas it draws to. */
+  readonly canvas: HTMLCanvasElement
   private readonly gl: WebGL2RenderingContext
   private readonly surfel: WebGLProgram
   private readonly light: WebGLProgram
@@ -806,6 +825,8 @@ export class SurfelView {
   private waterOwed = 0
   private readonly vao: WebGLVertexArrayObject
   private readonly table: WebGLTexture
+  private readonly paints: WebGLTexture
+  private hasPaints = false
   private readonly field: WebGLTexture
   private perRow = 512
   private hasField: DistanceField | undefined
@@ -821,7 +842,8 @@ export class SurfelView {
   private boneCount = 0
   private reach = 1
 
-  constructor(readonly canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, preserveDrawingBuffer: true })
     if (!gl) throw new Error('This browser has no WebGL 2')
     this.gl = gl
@@ -853,6 +875,8 @@ export class SurfelView {
     this.bones = this.texture()
     this.bonesWhole = this.texture()
     this.table = this.texture()
+    this.paints = this.texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
     // the distance field is read between cells, so it is the one texture here that is smoothed
     this.field = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_3D, this.field)
@@ -956,6 +980,15 @@ export class SurfelView {
     this.count = count
     this.solid = Math.min(solid, count)
     this.reach = Math.max(1, reach)
+  }
+
+  /** Takes the scene's paints as a table (paint.ts), or none: every surfel then keeps the color it was cut with. */
+  setPaints(t?: Pick<PaintTable, 'data' | 'rows'>) {
+    const gl = this.gl
+    this.hasPaints = !!t
+    if (!t) return
+    gl.bindTexture(gl.TEXTURE_2D, this.paints)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, PAINT_WIDTH, t.rows, 0, gl.RGBA, gl.FLOAT, t.data)
   }
 
   /** How many of the surfels on show are glass. */
@@ -1083,7 +1116,7 @@ export class SurfelView {
    * what lies behind that layer; `sun` draws every glass surfel that faces the view, for the sun's own map of glass.
    * `whole` poses with nothing taken away for the view's sake.
    */
-  private surfels(width: number, height: number, origin: readonly number[], b: Basis, unit: number, depth: number, reach: number, { behind, whole = false, peel, sun = false }: { behind?: WebGLTexture; whole?: boolean; peel?: WebGLTexture; sun?: boolean } = {}) {
+  private surfels(width: number, height: number, origin: readonly number[], b: Basis, unit: number, depth: number, reach: number, { behind, whole = false, peel, sun = false, paintCell = 0 }: { behind?: WebGLTexture; whole?: boolean; peel?: WebGLTexture; sun?: boolean; paintCell?: number } = {}) {
     const gl = this.gl, p = this.surfel
     gl.viewport(0, 0, width, height)
     gl.disable(gl.BLEND)
@@ -1114,6 +1147,10 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.table)
     gl.uniform1i(this.u(p, 'uSurfels'), 1)
     gl.uniform1i(this.u(p, 'uPerRow'), this.perRow)
+    gl.activeTexture(gl.TEXTURE4)
+    gl.bindTexture(gl.TEXTURE_2D, this.paints)
+    gl.uniform1i(this.u(p, 'uPaints'), 4)
+    gl.uniform1f(this.u(p, 'uPaintCell'), this.hasPaints ? paintCell : 0)
     gl.uniform3fv(this.u(p, 'uRight'), b.right)
     gl.uniform3fv(this.u(p, 'uUp'), b.up)
     gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
@@ -1146,17 +1183,19 @@ export class SurfelView {
       // the glass as the sun sees it: the nearest pane on each of its rays, which colors the light that goes on through
       if (this.count > this.solid) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunGlass.fbo)
-        this.surfels(GLASS_SHADOW_SIZE, GLASS_SHADOW_SIZE, [0, 0, 0], sun, sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE), sunDepth, f.reach, { whole: true, sun: true })
+        this.surfels(GLASS_SHADOW_SIZE, GLASS_SHADOW_SIZE, [0, 0, 0], sun, sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE), sunDepth, f.reach, { whole: true, sun: true, paintCell: f.paint === false ? 0 : sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE) })
       }
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.art.fbo)
-    this.surfels(width, height, origin, b, unit, depth, f.reach)
+    // paint is worked out a pixel at a time wherever the picture itself is drawn (the sun's maps need no paint, bar the glass's)
+    const paintCell = f.paint === false ? 0 : unit
+    this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
     if (glass) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.pane.fbo)
-      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth })
+      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, paintCell })
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.pane2.fbo)
-      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, peel: this.pane.depth })
+      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, peel: this.pane.depth, paintCell })
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lit!.fbo)

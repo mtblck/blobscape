@@ -72,6 +72,8 @@ export interface PixelWeather {
 export interface PixelLook {
   /** An art pixel's size in CSS pixels (rounded to whole device pixels). */
   size: number
+  /** Paint worked out a pixel at a time where a part's paint allows it (true), or every surfel in the one color it was cut with. */
+  paint: boolean
   /** Steps each color channel is rounded to (2 to 256). */
   levels: number
   /** How much of a step the ordered pattern moves a color, 0 to 1. */
@@ -97,6 +99,8 @@ export interface PixelInfo {
   /** Surfels on show, and how many of them are glass. */
   surfels: number
   glass: number
+  /** How many paints are worked out a pixel at a time. */
+  paints: number
   /** Whether the scene has water, and whether this device can run its waves. */
   water: boolean
   waves: boolean
@@ -115,7 +119,7 @@ export interface PixelInfo {
 export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, shift: 0.5, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
 export const DEFAULT_LOOK: PixelLook = {
-  size: 2, levels: 32, dither: 0.5, reach: 1.4, lines: 0, halo: 0.8,
+  size: 2, paint: true, levels: 32, dither: 0.5, reach: 1.4, lines: 0, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
   glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
   weather: undefined,
@@ -146,6 +150,8 @@ function rainDrop(w: WaterInfo, rnd: () => number): WaterDrop | undefined {
 
 /** A canvas that draws a cut scene as pixel art: see the top of this file. */
 export class PixelStage {
+  /** The canvas it draws to. */
+  readonly canvas: HTMLCanvasElement
   private readonly renderer: SurfelView
   private scene: PixelScene | undefined
   private player: PixelPlayer | undefined
@@ -162,12 +168,13 @@ export class PixelStage {
   private lastDrawn = performance.now()
   private frames = 0
   private since = performance.now()
-  private state: PixelInfo = { surfels: 0, glass: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
+  private state: PixelInfo = { surfels: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
   /** Called after each frame the stage draws by itself. */
   onFrame: ((info: PixelInfo) => void) | undefined
 
   /** `canvas` is laid out by the stage inside its parent element, which it fills: give the parent the view's size. */
-  constructor(readonly canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas
     this.renderer = new SurfelView(canvas)
     canvas.style.position = 'absolute'
     canvas.style.imageRendering = 'pixelated'
@@ -178,6 +185,7 @@ export class PixelStage {
     const r = this.renderer
     r.setSurfels(scene.data, scene.count, scene.reach, scene.solid)
     r.setField(scene.field)
+    r.setPaints(scene.paints)
     r.setWater(scene.water)
     r.setWindows(scene.windows)
     this.scene = scene
@@ -185,7 +193,7 @@ export class PixelStage {
     this.skeleton = new Skeleton(scene.bones)
     this.drops = []
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
-    Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
+    Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
   }
 
@@ -350,7 +358,7 @@ export class PixelStage {
     }
     this.lastDrawn = now
     v.draw(w, h, s.origin, b, unit, {
-      levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass,
+      paint: o.paint, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)
     const c = this.canvas

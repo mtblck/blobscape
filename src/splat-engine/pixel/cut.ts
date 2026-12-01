@@ -4,6 +4,7 @@ import type { CompiledScene } from '../sceneDoc.ts'
 import { clearGlass, unlit, type Shape } from '../voxel.ts'
 import { distanceField, surfelsOf, type DistanceField, type GlassPart, type WaterInfo } from './surfels.ts'
 import type { WindowBeam } from './renderer.ts'
+import { paintTable, type PaintTable } from './paint.ts'
 
 /**
  * A scene cut for the pixel renderer: plain data, made once (in a worker, as a rule) and handed to a `PixelStage`.
@@ -21,6 +22,8 @@ export interface PixelScene {
   bones: Bone[]
   /** The still shapes as a coarse grid of distances, which lamps' shadows are marched through. @internal */
   field?: DistanceField
+  /** The parts' paints as programs the renderer works out a pixel at a time, and how many there are. @internal */
+  paints?: Pick<PaintTable, 'data' | 'rows' | 'materials'>
   /** The scene's water, where it has some. @internal */
   water?: WaterInfo
   /** The windows the sun's beams show behind. */
@@ -102,11 +105,13 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
   const glass = new Map<number, GlassPart>()
   c?.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3, sdf: p.shape.sdf }) })
   const built = clearGlass(() => (live ? unlit(() => src.make(spacing)) : src.make(spacing)))
-  const s = surfelsOf(built, glass)
+  const paints = c ? paintTable(c.paints) : undefined
+  const s = surfelsOf(built, glass, paints?.materialOf)
   const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
   return {
     count: s.count, solid: s.solid, data: s.data, reach: s.reach, bones,
     field: live && c ? distanceField(stillShapes(src, c, spacing, bones)) : undefined,
+    paints: paints && paints.materials > 0 ? { data: paints.data, rows: paints.rows, materials: paints.materials } : undefined,
     water: c ? waterOf(c) : undefined,
     windows: (c?.windows ?? []).map((w) => ({ at: [...w.at], half: [...w.half] as [number, number], facing: w.facing, floor: w.floor ?? 0, color: hexLinear(w.color), seen: w.seen ?? 0.5 })),
     seconds: (performance.now() - from) / 1000,
@@ -115,5 +120,5 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
 
 /** The buffers of a cut scene to move, not copy, when it is posted from a worker. */
 export function pixelSceneBuffers(s: PixelScene): ArrayBuffer[] {
-  return [s.data.buffer as ArrayBuffer, ...(s.field ? [s.field.data.buffer as ArrayBuffer] : []), ...(s.water ? [s.water.wet.buffer as ArrayBuffer] : [])]
+  return [s.data.buffer as ArrayBuffer, ...(s.paints ? [s.paints.data.buffer as ArrayBuffer] : []), ...(s.field ? [s.field.data.buffer as ArrayBuffer] : []), ...(s.water ? [s.water.wet.buffer as ArrayBuffer] : [])]
 }

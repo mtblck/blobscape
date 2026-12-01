@@ -29,7 +29,9 @@ test('a blob becomes a disc on its two longest axes, on its heaviest bone, and f
   const near = (a: ArrayLike<number>, b: number[]) => b.forEach((v, i) => assert.ok(Math.abs(a[i] - v) < 1e-5, `${Array.from(a)} against ${b}`))
   near(f.subarray(0, 3), [1, 2, 3])
   near(f.subarray(4, 7), [0, 0.4, 0])
-  near(f.subarray(8, 11), [0, 0, 0.2])
+  // the short axis, turned whichever way makes the cross of the two point along the blob's own thin axis
+  near(f.subarray(8, 11).map(Math.abs), [0, 0, 0.2])
+  assert.ok(f[5] * f[10] < 0, 'long × short points along the thin axis, -x here')
   // bone 7 is the heavier, with 0.7 of the two
   assert.equal(f[3] % 65536, packBones(7, 3, 0))
   assert.ok(Math.abs(Math.floor(f[3] / 65536) / 255 - 0.7) < 1 / 255)
