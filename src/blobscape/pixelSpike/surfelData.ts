@@ -35,7 +35,7 @@ export const MAX_IDS = 4096
 /** What a surfel is, in the low four bits of its kind: only still or bone-carried surfaces yet; motion kinds come with weather. */
 export const KIND = { surface: 0 } as const
 /** Flags over the kind. */
-export const FLAG = { noOutline: 1, water: 2, glass: 4 } as const
+export const FLAG = { noOutline: 1, water: 2, glass: 4, outward: 8 } as const
 
 export const packBones = (first: number, second: number, share: number) => first + second * 256 + Math.round(Math.max(0, Math.min(1, share)) * 255) * 65536
 export const packColor = (r: number, g: number, b: number) => r + g * 256 + b * 65536
@@ -53,7 +53,12 @@ export interface Surfels {
 }
 
 /** A part drawn see-through: how much of what is behind shows, and how much it mirrors looked at straight on. */
-export interface GlassPart { see: number; mirror: number }
+export interface GlassPart {
+  see: number
+  mirror: number
+  /** The part's own shape, by which each of its surfels is turned to face out of the glass (flagged `outward`). */
+  sdf?: (x: number, y: number, z: number) => number
+}
 
 /** `glass` says which parts are glass, by part number. */
 export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>): Surfels {
@@ -96,7 +101,17 @@ export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>): Sur
     f[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
     // every part is its own material until scenes name materials
     f[o + 11] = packIds(b.partOf[i], 0)
-    f[o + 12] = packKind(KIND.surface, through ? FLAG.glass : 0)
+    let flags = through ? FLAG.glass : 0
+    if (g?.sdf) {
+      // which side of the disc is the outside of the glass: the way the shape's distance grows
+      const e = Math.max(s[a], s[c]) * 0.5, [px, py, pz] = [center[i * 3], center[i * 3 + 1], center[i * 3 + 2]]
+      const grad = [g.sdf(px + e, py, pz) - g.sdf(px - e, py, pz), g.sdf(px, py + e, pz) - g.sdf(px, py - e, pz), g.sdf(px, py, pz + e) - g.sdf(px, py, pz - e)]
+      const u = [f[o + 4], f[o + 5], f[o + 6]], v = [f[o + 8], f[o + 9], f[o + 10]]
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      if (n[0] * grad[0] + n[1] * grad[1] + n[2] * grad[2] < 0) for (let k = 0; k < 3; k++) f[o + 8 + k] = -v[k]
+      flags |= FLAG.outward
+    }
+    f[o + 12] = packKind(KIND.surface, flags)
     f[o + 13] = b.glow ? b.glow[i] / 255 : 0
     if (through) {
       // a faint blob that no part calls glass shows through by as much as it is faint, and mirrors nothing

@@ -54,6 +54,19 @@ test('glass parts and faint blobs come after the solid ones, flagged, with how m
   assert.ok(Math.abs(row(2)[3] - 0.8) < 1e-6 && row(2)[4] === 0.25)
 })
 
+test('a glass part that gives its shape has every surfel turned to face out of it, and says so', () => {
+  // two discs lying on a ball's top, written facing opposite ways
+  const top = (quat: number[]) => ({ center: [0, 1, 0], scale: [0.1, 0.01, 0.1], quat, color: [1, 1, 1], opacity: 0.96, joints: [0, 0, 0, 0], weights: [1, 0, 0, 0] })
+  const s = surfelsOf(built([top([0, 0, 0, 1]), top([1, 0, 0, 0])]), new Map([[5, { see: 0.7, mirror: 0.3, sdf: (x: number, y: number, z: number) => Math.hypot(x, y, z) - 1 }]]))
+  assert.equal(s.solid, 0)
+  for (let i = 0; i < 2; i++) {
+    const f = s.data.subarray(i * SURFEL_FLOATS)
+    const up = f[6] * f[8] - f[4] * f[10]
+    assert.ok(up > 0, `surfel ${i} faces ${up}`)
+    assert.equal(f[12], packKind(KIND.surface, FLAG.glass | FLAG.outward))
+  }
+})
+
 test('whole numbers packed into a float come back whole', () => {
   for (const v of [packBones(254, 255, 1), packColor(255, 255, 255), packIds(4095, 4095)]) assert.equal(new Float32Array([v])[0], v)
 })

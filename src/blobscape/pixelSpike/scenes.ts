@@ -51,6 +51,8 @@ export const FISH_TANK: SceneDoc = {
       { shape: { kind: 'cone' as const, from: [x - 0.06, y, z] as [number, number, number], to: [x - 0.11, y, z] as [number, number, number], r: 0.008, rTo: 0.03 }, paint: P.fishLight, bone, noShadow: true },
     ]),
     ...[0, 1, 2].map((i) => ({ shape: { kind: 'sphere' as const, at: [0.62, 0.64, 0.05] as [number, number, number], r: 0.014 }, paint: P.bubble, bone: `bub${i}`, glow: true, noShadow: true })),
+    // a glass float lying on the sand, under the water
+    { shape: { kind: 'cut', shape: { kind: 'sphere', at: [-0.05, 0.7, 0.12], r: 0.075 }, hole: { kind: 'sphere', at: [-0.05, 0.7, 0.12], r: 0.05 } }, paint: P.green, glass: { see: 0.6, mirror: 0.5 }, noShadow: true, bare: true },
     // the hood over the tank, with its light
     { shape: { kind: 'box', at: [0, 1.31, 0], half: [0.84, 0.03, 0.35] }, paint: P.metal },
     { shape: { kind: 'box', at: [0, 1.275, 0], half: [0.6, 0.008, 0.05] }, paint: P.bubble, glow: true, noShadow: true, lit: 'always' },
@@ -65,10 +67,12 @@ export const FISH_TANK: SceneDoc = {
     { shape: { kind: 'cut', shape: { kind: 'sphere', at: [1.3, 0.62, 0.35], r: 0.25 }, hole: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.3, 0.62, 0.35], r: 0.215 }, { kind: 'box', at: [1.3, 0.3, 0.35], half: [0.3, 0.25, 0.3] }] } }, paint: P.white, glass: { see: 0.85, mirror: 0.6 }, noShadow: true, bare: true },
     { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [1.3, 0.55, 0.35], to: [1.3, 0.76, 0.35], r: 0.045, rTo: 0.008 }, { kind: 'cone', from: [1.3, 0.55, 0.35], to: [1.38, 0.68, 0.38], r: 0.03, rTo: 0.006 }, { kind: 'cone', from: [1.3, 0.55, 0.35], to: [1.23, 0.66, 0.31], r: 0.03, rTo: 0.006 }] }, paint: { kind: 'bands', axis: 'y', size: 0.05, colors: [P.crystal, P.crystalLight] }, glow: true, noShadow: true, lit: 'always' },
   ],
+  // the tank is filled nearly to the brim: real water, seen through the open top
+  water: { level: 1.2, from: [-0.77, -0.28], to: [0.77, 0.28], color: '#1c6a70', sky: [P.dusk, P.wall], clear: 0.3, cell: 0.014, speed: 0.25, damping: 0.7, ripple: 6, bodies: [{ bone: 'bub0', at: [0.62, 1.2, 0.05], r: 0.03 }, { bone: 'bub1', at: [0.64, 1.2, 0.05], r: 0.03 }] },
   moves: [
     ...FISH.map(([bone, , , , , times], i) => ({ kind: 'sway' as const, bone, axis: 'y' as const, degrees: 22 + i * 6, times, phase: i * 0.27 })),
     ...[0, 1, 2].map((i) => ({ kind: 'sway' as const, bone: `weed${i}`, axis: 'z' as const, degrees: 6, times: 3, phase: i * 0.3 })),
-    ...[0, 1, 2].map((i) => ({ kind: 'drift' as const, bone: `bub${i}`, by: [0.02 * (i - 1), 0.56, 0] as [number, number, number], times: 4 + i, grow: [0.6, 1.4] as [number, number], phase: i * 0.31 })),
+    ...[0, 1, 2].map((i) => ({ kind: 'drift' as const, bone: `bub${i}`, by: [0.02 * (i - 1), 0.57, 0] as [number, number, number], times: 4 + i, grow: [0.6, 1.4] as [number, number], phase: i * 0.31 })),
     { kind: 'drift', bone: 'spark', by: [0, 0.03, 0], times: 6, grow: [0.8, 1.2], phase: 0 },
   ],
   lights: [

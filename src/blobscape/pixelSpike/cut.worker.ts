@@ -57,10 +57,10 @@ self.onmessage = (ev: MessageEvent<SpikeJob>) => {
     const from = performance.now()
     // only a scene written as a description has its shapes, its glass and its water's plan to hand
     const c = d.doc ? compileScene(d.byDay ? litFor(d.doc, false, 'always') : d.doc) : undefined
-    // lit by the view, glass is drawn see-through by the view too: its parts keep their own paint
+    // glass is drawn see-through by the view, under either light: its parts keep their own paint, and say which way is out
     const glass = new Map<number, GlassPart>()
-    if (plain && c) c.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3 }) })
-    const built = plain ? unlit(() => clearGlass(() => d.make(spacing))) : d.make(spacing)
+    c?.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3, sdf: p.shape.sdf }) })
+    const built = clearGlass(() => (plain ? unlit(() => d.make(spacing)) : d.make(spacing)))
     const s = surfelsOf(built, glass)
     const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
     const field = plain && c ? distanceField(stillShapes(d, c, spacing, bones)) : undefined

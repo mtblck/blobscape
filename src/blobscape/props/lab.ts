@@ -103,7 +103,7 @@ export const NIGHT_LAB: PropDoc = {
   },
 }
 
-/** A sprout growing in a jar of glowing pink liquid, bubbles rising round it. */
+/** A sprout growing in a glass jar of pink liquid, bubbles rising round it. The jar is a whole shell of `glass`. */
 export const SPROUT_JAR: PropDoc = {
   name: 'Sprout jar',
   foot: [-0.85, 0, 0.1],
@@ -127,7 +127,7 @@ export const SPROUT_JAR: PropDoc = {
     ],
     parts: [
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-0.85, 0, 0.1], height: 0.3, r: 0.299, rTop: 0.273 }, { kind: 'cylinder', at: [-0.85, 0.3, 0.1], height: 0.05, r: 0.312 }] }, paint: { kind: 'faces', top: '#c4cce0', side: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#8088a0', '#4a5064', '#8088a0'] }, under: '#4a5064' } },
-      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [-0.85, 0.35, 0.1], height: 0.8, r: 0.26 }, hole: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-0.85, 0.3, 0.1], height: 0.9, r: 0.22 }, { kind: 'box', at: [-0.85, 0.7, 0.36], half: [0.31, 0.5, 0.26] }] } }, paint: { kind: 'bands', axis: 'y', size: 0.16, colors: ['#7c1c58', '#d03c90', '#d03c90', '#d03c90', '#d03c90'] }, glow: true, noShadow: true },
+      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [-0.85, 0.35, 0.1], height: 0.8, r: 0.26 }, hole: { kind: 'cylinder', at: [-0.85, 0.3, 0.1], height: 0.9, r: 0.22 } }, paint: { kind: 'bands', axis: 'y', size: 0.16, colors: ['#7c1c58', '#d03c90', '#d03c90', '#d03c90', '#d03c90'] }, glass: { see: 0.62, mirror: 0.4 }, noShadow: true, bare: true },
       { shape: { kind: 'cylinder', at: [-0.85, 0.35, 0.1], height: 0.05, r: 0.23 }, paint: '#7c1c58', noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [-0.622, 0.35, 0.225], to: [-0.622, 1.15, 0.225], r: 0.014 }, { kind: 'cone', from: [-1.078, 0.35, 0.225], to: [-1.078, 1.15, 0.225], r: 0.014 }] }, paint: '#c4cce0', noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-0.85, 1.15, 0.1], height: 0.06, r: 0.299 }, { kind: 'cylinder', at: [-0.85, 1.21, 0.1], height: 0.07, r: 0.182, rTop: 0.13 }, { kind: 'cylinder', at: [-0.85, 1.28, 0.1], height: 0.04, r: 0.065 }] }, paint: { kind: 'faces', top: '#c4cce0', side: '#8088a0', under: '#4a5064' } },
@@ -178,7 +178,7 @@ export const TALL_SPROUT_JAR: PropDoc = {
     ],
     parts: [
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0, 0, -0.25], height: 0.3, r: 0.391, rTop: 0.357 }, { kind: 'cylinder', at: [0, 0.3, -0.25], height: 0.05, r: 0.408 }] }, paint: { kind: 'faces', top: '#c4cce0', side: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#8088a0', '#4a5064', '#8088a0'] }, under: '#4a5064' } },
-      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, 0.35, -0.25], height: 1.15, r: 0.34 }, hole: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0, 0.3, -0.25], height: 1.25, r: 0.3 }, { kind: 'box', at: [0, 0.875, 0.09], half: [0.39, 0.675, 0.34] }] } }, paint: { kind: 'bands', axis: 'y', size: 0.23, colors: ['#14586c', '#28a0b4', '#28a0b4', '#28a0b4', '#28a0b4'] }, glow: true, noShadow: true },
+      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, 0.35, -0.25], height: 1.15, r: 0.34 }, hole: { kind: 'cylinder', at: [0, 0.3, -0.25], height: 1.25, r: 0.3 } }, paint: { kind: 'bands', axis: 'y', size: 0.23, colors: ['#14586c', '#28a0b4', '#28a0b4', '#28a0b4', '#28a0b4'] }, glass: { see: 0.62, mirror: 0.4 }, noShadow: true, bare: true },
       { shape: { kind: 'cylinder', at: [0, 0.35, -0.25], height: 0.05, r: 0.31 }, paint: '#14586c', noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [0.298, 0.35, -0.087], to: [0.298, 1.5, -0.087], r: 0.014 }, { kind: 'cone', from: [-0.298, 0.35, -0.087], to: [-0.298, 1.5, -0.087], r: 0.014 }] }, paint: '#c4cce0', noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0, 1.5, -0.25], height: 0.06, r: 0.391 }, { kind: 'cylinder', at: [0, 1.56, -0.25], height: 0.07, r: 0.238, rTop: 0.17 }, { kind: 'cylinder', at: [0, 1.63, -0.25], height: 0.04, r: 0.085 }] }, paint: { kind: 'faces', top: '#c4cce0', side: '#8088a0', under: '#4a5064' } },
@@ -229,7 +229,7 @@ export const SHORT_SPROUT_JAR: PropDoc = {
     ],
     parts: [
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0.85, 0, 0.1], height: 0.3, r: 0.299, rTop: 0.273 }, { kind: 'cylinder', at: [0.85, 0.3, 0.1], height: 0.05, r: 0.312 }] }, paint: { kind: 'faces', top: '#c4cce0', side: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#8088a0', '#4a5064', '#8088a0'] }, under: '#4a5064' } },
-      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0.85, 0.35, 0.1], height: 0.8, r: 0.26 }, hole: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0.85, 0.3, 0.1], height: 0.9, r: 0.22 }, { kind: 'box', at: [0.85, 0.7, 0.36], half: [0.31, 0.5, 0.26] }] } }, paint: { kind: 'bands', axis: 'y', size: 0.16, colors: ['#7c1c58', '#d03c90', '#d03c90', '#d03c90', '#d03c90'] }, glow: true, noShadow: true },
+      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0.85, 0.35, 0.1], height: 0.8, r: 0.26 }, hole: { kind: 'cylinder', at: [0.85, 0.3, 0.1], height: 0.9, r: 0.22 } }, paint: { kind: 'bands', axis: 'y', size: 0.16, colors: ['#7c1c58', '#d03c90', '#d03c90', '#d03c90', '#d03c90'] }, glass: { see: 0.62, mirror: 0.4 }, noShadow: true, bare: true },
       { shape: { kind: 'cylinder', at: [0.85, 0.35, 0.1], height: 0.05, r: 0.23 }, paint: '#7c1c58', noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [1.078, 0.35, 0.225], to: [1.078, 1.15, 0.225], r: 0.014 }, { kind: 'cone', from: [0.622, 0.35, 0.225], to: [0.622, 1.15, 0.225], r: 0.014 }] }, paint: '#c4cce0', noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0.85, 1.15, 0.1], height: 0.06, r: 0.299 }, { kind: 'cylinder', at: [0.85, 1.21, 0.1], height: 0.07, r: 0.182, rTop: 0.13 }, { kind: 'cylinder', at: [0.85, 1.28, 0.1], height: 0.04, r: 0.065 }] }, paint: { kind: 'faces', top: '#c4cce0', side: '#8088a0', under: '#4a5064' } },
@@ -327,7 +327,9 @@ export const BURNER_AND_FLASK: PropDoc = {
       { shape: { kind: 'cylinder', at: [1.05, 0.28, 0.9], height: 0.05, r: 0.07 }, paint: '#4a5064' },
       { shape: { kind: 'cone', from: [1.05, 0.34, 0.9], to: [1.05, 0.44, 0.9], r: 0.035, rTo: 0.008 }, paint: '#f0a028', bone: 'flame', glow: true, noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [1.17, 0.28, 1], to: [1.122, 0.5, 0.96], r: 0.012 }, { kind: 'cone', from: [0.93, 0.28, 1], to: [0.978, 0.5, 0.96], r: 0.012 }, { kind: 'cone', from: [1.05, 0.28, 0.76], to: [1.05, 0.5, 0.816], r: 0.012 }] }, paint: '#4a5064', noShadow: true },
-      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.05, 0.62, 0.9], r: 0.13 }, { kind: 'cylinder', at: [1.05, 0.72, 0.9], height: 0.16, r: 0.04 }] }, paint: { kind: 'split', axis: 'y', at: 0.64, below: '#f0a028', above: '#c4cce0' }, glow: true, noShadow: true },
+      // the flask is a hollow shell of glass, with its glowing liquid inside it
+      { shape: { kind: 'cut', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.05, 0.62, 0.9], r: 0.13 }, { kind: 'cylinder', at: [1.05, 0.72, 0.9], height: 0.16, r: 0.04 }] }, hole: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.05, 0.62, 0.9], r: 0.1 }, { kind: 'cylinder', at: [1.05, 0.7, 0.9], height: 0.2, r: 0.018 }] } }, paint: '#c4cce0', glass: { see: 0.75, mirror: 0.45 }, noShadow: true, bare: true },
+      { shape: { kind: 'cut', shape: { kind: 'sphere', at: [1.05, 0.62, 0.9], r: 0.094 }, hole: { kind: 'box', at: [1.05, 0.76, 0.9], half: [0.15, 0.12, 0.15] } }, paint: '#f0a028', glow: true, noShadow: true },
       { shape: { kind: 'sphere', at: [1.05, 0.9, 0.9], r: 0.035 }, paint: '#c4cce0', bone: 'steam0', noShadow: true },
       { shape: { kind: 'sphere', at: [1.05, 0.9, 0.9], r: 0.035 }, paint: '#c4cce0', bone: 'steam1', noShadow: true },
       { shape: { kind: 'sphere', at: [1.05, 0.9, 0.9], r: 0.035 }, paint: '#c4cce0', bone: 'steam2', noShadow: true },
