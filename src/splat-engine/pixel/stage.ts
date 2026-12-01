@@ -199,6 +199,12 @@ export class PixelStage {
   private loose = new Float32Array(0)
   private hostLights: Lamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
+  private checks = 0
+  /**
+   * Called when the stage cannot draw: a shader this device will not take, a buffer it cannot draw into, the graphics
+   * context lost. The message ends with the graphics card's name. The stage stops drawing by itself.
+   */
+  onError: ((message: string) => void) | undefined
   /** Called after each frame the stage draws by itself. */
   onFrame: ((info: PixelInfo) => void) | undefined
 
@@ -208,6 +214,7 @@ export class PixelStage {
     this.renderer = new SurfelView(canvas)
     canvas.style.position = 'absolute'
     canvas.style.imageRendering = 'pixelated'
+    canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.fail('the graphics context was lost (the device may be short of graphics memory)') })
   }
 
   /** Puts a cut scene on show with what plays it. With `keepView` the view stays where it is (the same scene cut again). */
@@ -222,11 +229,19 @@ export class PixelStage {
     this.player = player
     this.skeleton = new Skeleton(scene.bones)
     this.drops = []
+    this.checks = 3
     this.hostLights = undefined
     this.hostDim = [1, 1, 1]
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
+  }
+
+  private fail(message: string) {
+    this.stop()
+    let card = ''
+    try { card = this.renderer.card } catch { /* the context is gone */ }
+    this.onError?.(card ? `${message} [${card}]` : message)
   }
 
   /** Another player for the cut on show (the same scene under other weather, say): the view stays where it is. */
@@ -357,7 +372,9 @@ export class PixelStage {
     this.raf = requestAnimationFrame(this.tick)
     if (!this.dirty && !(this.playing && this.skeleton)) return
     this.dirty = false
-    this.draw()
+    try { this.draw() } catch (e) { this.fail(e instanceof Error ? e.message : String(e)); return }
+    // the first frames of a scene are asked whether the device drew them: a phone's card can fail without a word
+    if (this.checks > 0) { this.checks--; const p = this.renderer.problem(); if (p) { this.fail(p); return } }
     this.frames++
     const now = performance.now()
     if (now - this.since > 500) { this.state.fps = (this.frames * 1000) / (now - this.since); this.frames = 0; this.since = now }

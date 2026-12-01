@@ -286,6 +286,7 @@ const f = (n: number) => (Number.isInteger(n) ? `${n}.` : `${n}`)
 
 const HEAD = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uArt, uDepthMap, uIds, uData;
 // the canvas in device pixels, the device pixels an art pixel covers, the device pixels a CSS pixel covers, the time

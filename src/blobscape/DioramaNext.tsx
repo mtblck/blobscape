@@ -113,6 +113,7 @@ export function DioramaNext() {
     let st: PixelStage
     try { st = stage.current = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
     st.onFrame = (info) => setNote(`${info.surfels.toLocaleString('en-US')} surfels, art ${info.art[0] - 2} × ${info.art[1] - 2}${info.fps ? `, ${info.fps.toFixed(0)} frames a second` : ''}`)
+    st.onError = (message) => setFailed(message)
     window.__dioramaNext = { ready: false, stage: st, surfels: 0, draw: (t) => st.frame(t ?? 0), read: () => st.read() }
     const seen = new ResizeObserver(() => st.invalidate())
     seen.observe(box.current!)
@@ -270,7 +271,10 @@ export function DioramaNext() {
             onWheel={(e) => zoomBy(e.deltaY < 0 ? 1 : -1)}
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={diorama.about} role="img" />
-            {cutting && <LoadingMark testid="diorama-next-loading" />}
+            {failed && (
+              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}</p>
+            )}
+            {cutting && !failed && <LoadingMark testid="diorama-next-loading" />}
             {cutting && cutting.seconds > 2 && (
               <p aria-hidden className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-sm"><span className="rounded-full bg-paper/80 px-3 py-1 text-ink">{waiting}</span></p>
             )}

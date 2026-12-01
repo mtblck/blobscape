@@ -154,6 +154,7 @@ function Spike() {
   useEffect(() => {
     let st: PixelStage
     try { st = stage.current = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
+    st.onError = (message) => setFailed(message)
     st.onFrame = (info) => {
       if (cut.current) setNote(`${cut.current.count.toLocaleString('en-US')} surfels (cut in ${cut.current.seconds.toFixed(1)} s), art ${info.art[0] - 2} × ${info.art[1] - 2}${info.fps ? `, ${info.fps.toFixed(0)} frames a second` : ''}`)
       if (window.__spike) Object.assign(window.__spike, { art: info.art, shift: info.shift, view: { ...st.view, unit: info.unit } })

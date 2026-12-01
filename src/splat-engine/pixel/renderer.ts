@@ -246,6 +246,7 @@ vec3 finish(vec3 c, ivec2 cell) {
 
 const VERT = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 layout(location = 0) in vec2 corner;
 uniform sampler2D uSurfels, uBones;
@@ -319,6 +320,7 @@ void main() {
 
 const FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uSolid, uPeel;
 uniform float uGlass, uPeelGap;
@@ -430,6 +432,7 @@ void main() {
 // \`uOnlyGlow\` only how much each pixel glows is written (the picture's fourth number, which the halo is made from).
 const LOOSE_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uSolid;
 uniform vec3 uTint;
@@ -459,6 +462,7 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ?
 
 const LIGHT_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 uniform sampler2D uPaint, uFacing, uDepthMap, uShadow, uIds, uSunGlass, uSunGlassDepth, uPaints;
@@ -701,6 +705,7 @@ void main() {
 // and is pressed down under a body and by a landing drop (a crater with a rim, which adds no water).
 const SIM_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uSim, uWet;
 uniform float uPull, uKeep, uDt, uSettle;
@@ -738,6 +743,7 @@ void main() {
 // water's color by how far the line runs through it, and the surface mirrors the sky or whatever stands over it.
 const WATER_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uDepthMap, uSim, uWet;
 uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
@@ -833,6 +839,7 @@ void main() {
 // A surfel flagged as taking no lines, and anything that glows, is left clean.
 const INK_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uPaint, uFacing, uIds, uDepthMap;
 uniform float uUnit, uDepth, uCreaseCos, uOwn, uEngrave, uKeep, uWeight;
@@ -897,6 +904,7 @@ void main() {
 // The grain is laid on the world's grid of pixels, so it rides with the scene.
 const CUT_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uDepthMap;
 uniform vec2 uWay, uHalf;
@@ -928,6 +936,7 @@ void main() {
 // the lamps' glints, and a lighter line where the glass ends, since an edge of glass catches the light.
 const GLASS_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uPaint, uFacing, uGlassDepth, uDepthMap, uWet, uIds;
 uniform vec4 uWaterGrid;
@@ -1005,6 +1014,7 @@ void main() {
 // the lit picture and hidden by whatever is nearer, by the scene's own depths.
 const FALL_VERT = `#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec2 corner;
 uniform vec3 uRight, uUp, uFwd, uOrigin, uBoxMin, uBoxSpan;
 uniform float uInvUnit, uDepth, uTime, uSnow;
@@ -1032,6 +1042,7 @@ void main() {
 
 const FALL_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 uniform sampler2D uDepthMap;
 uniform vec4 uTint;
@@ -1044,6 +1055,7 @@ void main() {
 // A blur one way, nine looks: with \`uGlowOnly\` it reads only what glows (the lit picture's color times its glow)
 const BLUR_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 uniform sampler2D uSrc;
 uniform vec2 uInv, uWay;
 uniform float uGlowOnly;
@@ -1062,6 +1074,7 @@ void main() {
 // The last pass: the lit picture, the halo of what glows laid over it, the palette's grade, then each channel rounded
 const LAST_FRAG = `#version 300 es
 precision highp float;
+precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 uniform sampler2D uLit, uDepthMap, uHaloNear, uHaloFar;
@@ -1988,6 +2001,33 @@ export class SurfelView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.readPixels(0, 0, this.canvas.width, this.canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, out)
     return out
+  }
+
+  /**
+   * What has gone wrong on this device, if anything: the context lost, a buffer the graphics card will not draw into, or
+   * an error it reported since the last call. A phone's card can refuse what a desktop's takes without a word, and the
+   * picture is then black with nothing thrown.
+   */
+  problem(): string | undefined {
+    const gl = this.gl
+    if (gl.isContextLost()) return 'the graphics context was lost (the device may be short of graphics memory)'
+    const named: [string, WebGLFramebuffer | undefined][] = [['picture', this.art.fbo], ['glass', this.pane.fbo], ['sun', this.shadow.fbo], ['sun through glass', this.sunGlass.fbo], ['lit picture', this.lit?.fbo], ['finished art', this.shown?.fbo], ['halo', this.halo[0]?.fbo]]
+    for (const [name, fbo] of named) {
+      if (!fbo) continue
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      if (st !== gl.FRAMEBUFFER_COMPLETE) return `this device cannot draw into the ${name} buffer (status 0x${st.toString(16)})`
+    }
+    const e = gl.getError()
+    if (e !== gl.NO_ERROR) return `the graphics card reported error 0x${e.toString(16)}`
+    return undefined
+  }
+
+  /** What draws here, as the browser names it. */
+  get card(): string {
+    const gl = this.gl, ext = gl.getExtension('WEBGL_debug_renderer_info')
+    return String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER))
   }
 
   dispose() { this.gl.getExtension('WEBGL_lose_context')?.loseContext() }
