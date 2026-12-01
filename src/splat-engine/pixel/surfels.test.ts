@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Blobs } from '../../splat-core/blobs.ts'
-import { Skeleton } from '../../splat-engine/rig.ts'
-import type { Built } from '../../splat-engine/body.ts'
-import { FLAG, KIND, SURFEL_FLOATS, distanceField, packBones, packColor, packIds, packKind, surfelsOf } from './surfelData.ts'
+import { Skeleton } from '../rig.ts'
+import type { Built } from '../body.ts'
+import { FLAG, KIND, SURFEL_FLOATS, distanceField, packBones, packColor, packIds, packKind, surfelsOf } from './surfels.ts'
 
 function built(list: { center: number[]; scale: number[]; quat: number[]; color: number[]; opacity: number; joints: number[]; weights: number[] }[]): Built {
   const blobs = new Blobs(list.length)

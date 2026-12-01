@@ -1,12 +1,8 @@
 /**
- * The sharpness spike (`/dev/pixel-spike/`; dev server and preview deploys only, never the site): step 1 of the plan to
- * rebuild pixel art (Matt, 2026-12-01). One Diorama scene cut several times finer than Finest and drawn as hard,
- * depth-tested surfels through an orthographic camera snapped to the art's pixels, one sample a pixel, with nothing
- * after it but rounding each channel with an ordered dither. Today's Diorama pixel art of the same scene is mounted
- * beside it. It is here to answer one question, go or no-go on the look, before any of the real renderer is built.
- *
- * Left out on purpose: everything see-through (mist, glass), the scene's fire, water, weather and sunbeams (they are
- * extras of Diorama's stage), live lights (the cut's baked light is what is drawn) and themed palettes.
+ * The pixel renderer's test page (`/dev/pixel-spike/`; dev server and preview deploys only, never the site). It began as
+ * the sharpness spike (Matt, 2026-12-01) and is now a page of controls over the engine's public API
+ * (`splat-engine/pixel/index.ts`): a worker calls `cutPixelScene`, and everything on the page is a setting handed to a
+ * `PixelStage`. Nothing here reaches the renderer's own files. Today's Diorama pixel art can be mounted beside it.
  */
 import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
@@ -16,12 +12,8 @@ import { LoadingMark } from '../../shared/BlobLoader.tsx'
 import { DIORAMAS } from '../diorama/scenes.ts'
 import { SPIKE_SCENES } from './scenes.ts'
 import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
-import { Skeleton } from '../../splat-engine/rig.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
-import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
-import { SurfelView, type Lighting, type WaterBody, type WaterDrop } from './surfelView.ts'
-import type { WaterInfo } from './surfelData.ts'
-import { gradeLut } from './grade.ts'
+import { PixelStage, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
 import { PALETTES } from '../diorama/scene.ts'
 import type { SpikeCut, SpikeJob } from './cut.worker.ts'
 
@@ -53,9 +45,17 @@ const num = (name: string, start: number) => { const v = Number(params.get(name)
 const SUN = (() => { const [x, y, z] = SCENE.sun ?? [-0.45, 0.75, 0.5]; return { turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI } })()
 /** The share of its light the scene's description gives to the sky (the rest is the sun's); the page starts no higher than 45%, since a room lit mostly from all round shows little of its shadows. */
 const SHADE = SCENE.shade ?? 0.35
-/** A color written as #rrggbb, as linear light. */
-const hexLinear = (h: string): Vec3 => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as Vec3
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
+const START = SCENE.views[0].orbit
+/** The Diorama scene as the engine's stage plays it: its pose, its lamps, its sky, and its starting view as an orthographic one. */
+const PLAYER: PixelPlayer = {
+  loop: SCENE.loop,
+  pose: (sk, t) => SCENE.pose(sk, t),
+  cutAway: SCENE.cutAway ? (sk, eye) => SCENE.cutAway!(sk, eye) : undefined,
+  lights: (t) => SCENE.lights(t),
+  sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])],
+  view: { target: [...START.target] as Vec3, azimuth: num('azimuth', START.azimuth), elevation: num('elevation', START.elevation), distance: START.distance, height: 2 * START.distance * Math.tan(HALF_FOV) },
+}
 
 /** What the page says while a cut is on its way: which one, how long so far, and what to do when it is long overdue. */
 function waiting(c: { density: number; seconds: number }): string {
@@ -63,47 +63,6 @@ function waiting(c: { density: number; seconds: number }): string {
   const what = c.density === 1 ? 'at Finest' : `${c.density}× finer than Finest`
   if (c.seconds > about * OVERDUE) return `Still cutting ${what} after ${c.seconds} s. That is far longer than it should take: this device has probably run out of memory for it. Pick a lower detail.`
   return `Cutting the scene ${what}: ${c.seconds} s so far (about ${about} s on a desktop, longer on a phone)`
-}
-
-/** The light of the moment: the sky's share from all round, the sun for the rest, and the scene's own lamps. */
-function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number; lampShadow: number; corners: number; steps: number; shift: number; shafts: number; mist: number; mistTop: number }, t: number): Lighting {
-  const a = (o.sunTurn * Math.PI) / 180, h = (o.sunHeight * Math.PI) / 180
-  const sky = srgb(SCENE.sky[0]).map((c) => 0.6 + 0.4 * c ** 2.2) as Vec3
-  return {
-    sun: [Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)],
-    // a warm sun over a sky a little its own color; together about what the description's baked light adds up to
-    sunColor: [1, 0.95, 0.85].map((c) => c * (1 - o.skyLight) * 1.5 * o.sunPower) as Vec3,
-    ambient: sky.map((c) => c * o.skyLight) as Vec3,
-    shadow: o.shadows,
-    lamps: o.lamps > 0 ? SCENE.lights(t).map((l) => ({ ...l, color: l.color.map((c) => c * o.lamps) })) : [],
-    glow: 1.6,
-    lampShadow: o.lampShadow,
-    corners: o.corners,
-    steps: o.steps,
-    stepDither: 0.5,
-    shift: o.shift,
-    shafts: o.shafts,
-    mist: o.mist,
-    mistTop: o.mistTop,
-  }
-}
-
-/** Where the balls that ride the scene's bones cut the water's surface just now, and how far each stands over it. */
-function pressing(w: WaterInfo, sk: Skeleton): WaterBody[] {
-  const out: WaterBody[] = [], m = sk.matrix
-  for (const b of w.bodies) {
-    const o = b.bone * 16, [x, y, z] = b.at
-    const cx = m[o] * x + m[o + 4] * y + m[o + 8] * z + m[o + 12], cy = m[o + 1] * x + m[o + 5] * y + m[o + 9] * z + m[o + 13], cz = m[o + 2] * x + m[o + 6] * y + m[o + 10] * z + m[o + 14]
-    const off = Math.abs(w.level - cy)
-    if (off < b.r) out.push({ x: cx, z: cz, r: Math.sqrt(b.r * b.r - off * off), over: 0.5 * (b.r - off) })
-  }
-  return out
-}
-
-/** A raindrop somewhere on the water, or none if the place tried is dry. */
-function rainDrop(w: WaterInfo, rnd: () => number): WaterDrop | undefined {
-  const x = Math.floor(rnd() * w.nx), z = Math.floor(rnd() * w.nz)
-  return w.wet[z * w.nx + x] ? { x: w.x0 + (x + 0.5) * w.cell, z: w.z0 + (z + 0.5) * w.cell, r: w.splash.r, depth: w.splash.depth } : undefined
 }
 
 function Spike() {
@@ -155,116 +114,57 @@ function Spike() {
   const [failed, setFailed] = useState<string>()
   // the cut being waited for: its detail and how long so far, counted up each second so the page is seen to be working
   const [cutting, setCutting] = useState<{ density: number; seconds: number }>()
-  const start = SCENE.views[0].orbit
-  const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
-  const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, bend, glassTint, shine, rim })
-  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, bend, glassTint, shine, rim }
+  const [facing, setFacing] = useState({ azimuth: PLAYER.view.azimuth, elevation: PLAYER.view.elevation })
+  const stage = useRef<PixelStage | undefined>(undefined)
+  const dragRef = useRef(drag)
+  dragRef.current = drag
   // the light of the cut on show: a cut made for the other kind of light waits to be replaced
   const cutLive = useRef(live)
-  const dirty = useRef(true)
   const cut = useRef<{ count: number; seconds: number } | undefined>(undefined)
-  const surfels = useRef<SurfelView | undefined>(undefined)
-  const skeleton = useRef<Skeleton | undefined>(undefined)
-  const water = useRef<WaterInfo | undefined>(undefined)
-  // drops waiting to land: taps on the water, and the rain's
-  const drops = useRef<WaterDrop[]>([])
+  const faced = () => { const v = stage.current?.view; if (v) setFacing({ azimuth: v.azimuth, elevation: v.elevation }) }
 
-  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, falling, fallBy, wind, bend, glassTint, shine, rim])
-
-  // the renderer and its frame loop
+  // the stage: everything below is settings handed to the engine's public API
   useEffect(() => {
-    let v: SurfelView
-    try { v = surfels.current = new SurfelView(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
-    let raf = 0, frames = 0, since = performance.now(), fps = 0, lastDrawn = performance.now()
-    const from = performance.now()
-    const draw = (at?: number) => {
-      const el = box.current!, o = opts.current
-      // an art pixel is a whole number of device pixels
-      const px = Math.max(1, Math.round(o.size * devicePixelRatio)) / devicePixelRatio
-      const w = Math.ceil(el.clientWidth / px) + 2, h = Math.ceil(el.clientHeight / px) + 2
-      const unit = (2 * start.distance * Math.tan(HALF_FOV)) / (el.clientHeight / px) / o.zoom
-      const iso: IsoView = { ...view.current, unit }
-      const b = basisOf(iso.azimuth, iso.elevation)
-      const s = snapped(iso, b)
-      const sk = skeleton.current
-      const t = at ?? (o.playing ? ((performance.now() - from) / 1000) % SCENE.loop : 0)
-      if (sk) {
-        SCENE.pose(sk, t)
-        // a wall the view has taken away still stands in the sun's way: the light is worked out with every wall in place
-        let whole: Float32Array | undefined
-        if (SCENE.cutAway) {
-          sk.update()
-          whole = sk.matrix.slice()
-          SCENE.pose(sk, t)
-          SCENE.cutAway(sk, eyeOf(iso, start.distance))
-        }
-        sk.update()
-        v.setBones(sk.matrix, sk.bones.length, whole)
-      }
-      // the water moves on by the real time since the last frame while the scene plays (a check steps it itself)
-      const wi = water.current, now = performance.now()
-      if (wi && at === undefined && o.playing) {
-        const dt = Math.min(0.1, (now - lastDrawn) / 1000)
-        // rain: drops a second over the whole pond, landing on wet cells
-        for (let n = (o.falling === 'rain' ? o.fallBy * 30 : 0) * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) drops.current.push(d) }
-        v.stepWater(dt, sk ? pressing(wi, sk) : [], drops.current.splice(0))
-      }
-      lastDrawn = now
-      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy, water: { refract: o.refract, murk: o.murk, mirror: o.mirror, foam: o.foam, caustics: o.caustics }, glass: { bend: o.bend, tint: o.glassTint, shine: o.shine, rim: o.rim }, fall: o.falling === 'none' ? undefined : { kind: o.falling, count: o.fallBy * (o.falling === 'snow' ? 900 : 700), wind: [o.wind, o.wind * 0.4], time: at ?? (now - from) / 1000 } }, s.cell, cutLive.current ? lighting(o, t) : undefined)
-      const c = canvas.current!
-      c.style.width = `${w * px}px`
-      c.style.height = `${h * px}px`
-      c.style.left = `${(el.clientWidth - w * px) / 2}px`
-      c.style.top = `${(el.clientHeight - h * px) / 2}px`
-      // the part of a pixel the snapped camera left over: the finished picture slides by it
-      c.style.transform = `translate(${-s.shift[0] * px}px, ${s.shift[1] * px}px)`
-      if (window.__spike) Object.assign(window.__spike, { art: [w, h], view: iso, shift: s.shift })
-      return { w, h }
+    let st: PixelStage
+    try { st = stage.current = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
+    st.onFrame = (info) => {
+      if (cut.current) setNote(`${cut.current.count.toLocaleString('en-US')} surfels (cut in ${cut.current.seconds.toFixed(1)} s), art ${info.art[0] - 2} × ${info.art[1] - 2}${info.fps ? `, ${info.fps.toFixed(0)} frames a second` : ''}`)
+      if (window.__spike) Object.assign(window.__spike, { art: info.art, shift: info.shift, view: { ...st.view, unit: info.unit } })
     }
-    const tick = () => {
-      raf = requestAnimationFrame(tick)
-      if (!dirty.current && !(opts.current.playing && skeleton.current)) return
-      dirty.current = false
-      const { w, h } = draw()
-      frames++
-      const now = performance.now()
-      if (now - since > 500) {
-        fps = (frames * 1000) / (now - since); frames = 0; since = now
-        if (cut.current) setNote(`${cut.current.count.toLocaleString('en-US')} surfels (cut in ${cut.current.seconds.toFixed(1)} s), art ${w - 2} × ${h - 2}${opts.current.playing ? `, ${fps.toFixed(0)} frames a second` : ''}`)
-      }
-    }
+    const sync = () => { const info = st.info; if (window.__spike) Object.assign(window.__spike, { art: info.art, shift: info.shift, view: { ...st.view, unit: info.unit } }) }
     window.__spike = {
-      ready: false, count: 0, art: [0, 0], view: { ...view.current, unit: 1 }, shift: [0, 0],
-      set: (p) => { Object.assign(view.current, p); setFacing({ azimuth: view.current.azimuth, elevation: view.current.elevation }); dirty.current = true },
-      pan: (across, up) => { const u = window.__spike!.view.unit; view.current = { ...view.current, target: panned({ ...view.current, unit: u }, across, up).target }; dirty.current = true },
-      read: () => v.read(),
-      draw: (t) => { draw(t) },
-      // for checks: the water moved on by `seconds` in ticks, with `drops` seeded drops landing as it starts
-      water: (seconds, n = 0) => {
-        const wi = water.current, sk = skeleton.current
-        if (!wi) return
-        let seed = 12345
-        const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296)
-        const first: WaterDrop[] = []
-        for (let i = 0; i < n; i++) { const d = rainDrop(wi, rnd); if (d) first.push(d) }
-        for (let t = 0, k = 0; t < seconds; t += 1 / 60, k++) v.stepWater(1 / 60, sk ? pressing(wi, sk) : [], k === 0 ? first : [])
-      },
+      ready: false, count: 0, art: [0, 0], view: { target: [0, 0, 0], azimuth: 0, elevation: 0, unit: 1 }, shift: [0, 0],
+      set: (p) => { st.setView(p); faced() },
+      pan: (across, up) => { const px = st.info.unit ? Math.max(1, Math.round(sizeRef.current * devicePixelRatio)) / devicePixelRatio : 1; st.pan(-across * px, up * px) },
+      read: () => st.read(),
+      draw: (t) => { st.frame(t ?? 0); sync() },
+      water: (seconds, n = 0) => st.stepWater(seconds, n),
     }
-    if (!OFFSCREEN) tick()
-    const seen = new ResizeObserver(() => { dirty.current = true })
+    const seen = new ResizeObserver(() => st.invalidate())
     seen.observe(box.current!)
-    return () => { cancelAnimationFrame(raf); seen.disconnect(); v.dispose(); surfels.current = undefined }
+    return () => { seen.disconnect(); st.dispose(); stage.current = undefined }
   }, [])
+  const sizeRef = useRef(size)
+  const zoomRef = useRef(zoom)
+  zoomRef.current = zoom
+  sizeRef.current = size
 
-  // a themed palette is a grade: worked out once a palette as a cube of colors
+  useEffect(() => { if (!OFFSCREEN) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing])
+  useEffect(() => { stage.current?.setView({ zoom }) }, [zoom])
+  useEffect(() => {
+    stage.current?.setLook({ size, levels, dither, reach, lines, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
+  }, [size, levels, dither, reach, lines, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind])
+  // the stage lights the cut on show itself only when that cut was made with no light in it
+  const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, beams: shafts, mist, mistTop } : null)
+  useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, shift, shafts, mist, mistTop])
+  // a themed palette is a grade
   useEffect(() => {
     const pal = PALETTES.find((x) => x.id === theme)
-    if (pal?.colors.length) surfels.current?.setGrade(gradeLut(pal.colors as [number, number, number][]))
-    dirty.current = true
-  }, [theme])
+    stage.current?.setPalette(pal?.colors as [number, number, number][] | undefined, themeBy)
+  }, [theme, themeBy])
 
   // the cut, in a worker: the newest job's answer is the one kept
+  const first = useRef(true)
   useEffect(() => {
     const worker = new Worker(new URL('./cut.worker.ts', import.meta.url), { type: 'module' })
     const job: SpikeJob = { id: density, scene: SCENE.id, spacing: FINEST / density, plain: live }
@@ -276,20 +176,23 @@ function Spike() {
     // a worker the device stops for want of memory may say so, or may say nothing: the waiting line covers that case
     worker.onerror = (e) => { stop(); setFailed(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`) }
     worker.onmessage = (ev: MessageEvent<SpikeCut | { id: number; error: string }>) => {
-      const m = ev.data
+      const m = ev.data, st = stage.current
       stop()
       if ('error' in m) { setFailed(m.error); return }
-      try { surfels.current?.setSurfels(m.data, m.count, m.reach, m.solid); surfels.current?.setField(m.field); surfels.current?.setWater(m.water); surfels.current?.setWindows((m.windows ?? []).map((w) => ({ ...w, color: hexLinear(w.color) }))) } catch (e) { setFailed((e as Error).message); return }
-      skeleton.current = new Skeleton(m.bones)
-      water.current = m.water
-      setHasWindows(!!m.windows?.length)
-      setPanes(m.count - m.solid)
-      setPond(m.water ? { waves: !!surfels.current?.hasWater.waves } : undefined)
+      if (!st) return
+      try { st.setScene(m.scene, PLAYER, !first.current) } catch (e) { setFailed((e as Error).message); return }
+      // a new scene starts at its own view: the page's zoom is laid back on
+      if (first.current) st.setView({ zoom: zoomRef.current })
+      first.current = false
       cutLive.current = live
-      cut.current = { count: m.count, seconds: m.seconds }
-      setNote(`${m.count.toLocaleString('en-US')} surfels (cut in ${m.seconds.toFixed(1)} s)`)
-      dirty.current = true
-      if (window.__spike) { window.__spike.count = m.count; if (OFFSCREEN) window.__spike.draw(0); window.__spike.ready = true }
+      lightUp()
+      const info = st.info
+      setHasWindows(info.windows)
+      setPanes(info.glass)
+      setPond(info.water ? { waves: info.waves } : undefined)
+      cut.current = { count: info.surfels, seconds: m.scene.seconds }
+      setNote(`${info.surfels.toLocaleString('en-US')} surfels (cut in ${m.scene.seconds.toFixed(1)} s)`)
+      if (window.__spike) { window.__spike.count = info.surfels; if (OFFSCREEN) window.__spike.draw(0); window.__spike.ready = true }
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
@@ -299,35 +202,21 @@ function Spike() {
   const pressed = useRef<{ x: number; y: number; moved: number } | undefined>(undefined)
   const held = useRef<{ x: number; y: number } | undefined>(undefined)
   const onMove = (e: React.PointerEvent) => {
-    if (!held.current) return
+    const st = stage.current
+    if (!held.current || !st) return
     const dx = e.clientX - held.current.x, dy = e.clientY - held.current.y
     held.current = { x: e.clientX, y: e.clientY }
     if (pressed.current) pressed.current.moved += Math.abs(dx) + Math.abs(dy)
-    const u = window.__spike?.view.unit ?? 1, px = Math.max(1, Math.round(opts.current.size * devicePixelRatio)) / devicePixelRatio
-    if (opts.current.drag === 'pan') view.current = { ...view.current, target: panned({ ...view.current, unit: u }, -dx / px, dy / px).target }
+    if (dragRef.current === 'pan') st.pan(dx, dy)
     else {
-      view.current = { ...view.current, azimuth: (view.current.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, view.current.elevation + dy * 0.3)) }
-      setFacing({ azimuth: view.current.azimuth, elevation: view.current.elevation })
+      const v = st.view
+      st.setView({ azimuth: (v.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, v.elevation + dy * 0.3)) })
+      faced()
     }
-    dirty.current = true
   }
   // a tap that hardly moved lands a drop where its line of sight meets the water
-  const tap = (e: React.PointerEvent) => {
-    const wi = water.current, iso = window.__spike?.view, el = box.current
-    if (!wi || !iso || !el) return
-    const r = el.getBoundingClientRect(), px = Math.max(1, Math.round(opts.current.size * devicePixelRatio)) / devicePixelRatio
-    const b = basisOf(iso.azimuth, iso.elevation)
-    if (b.fwd[1] > -0.02) return
-    const across = (e.clientX - r.left - r.width / 2) / px, up = -(e.clientY - r.top - r.height / 2) / px
-    const from = [0, 1, 2].map((i) => iso.target[i] + (b.right[i] * across + b.up[i] * up) * iso.unit)
-    const t = (wi.level - from[1]) / b.fwd[1]
-    drops.current.push({ x: from[0] + b.fwd[0] * t, z: from[2] + b.fwd[2] * t, r: wi.splash.r * 1.6, depth: wi.splash.depth * 2 })
-  }
-  const step = (way: 1 | -1) => {
-    view.current = { ...view.current, azimuth: turnStep(view.current.azimuth, way) }
-    setFacing({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-    dirty.current = true
-  }
+  const tap = (e: React.PointerEvent) => stage.current?.drop(e.clientX, e.clientY)
+  const step = (way: 1 | -1) => { stage.current?.turn(way); faced() }
   const zoomBy = (way: 1 | -1) => setZoom((z) => ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0) + way))])
 
   return (
@@ -368,7 +257,7 @@ function Spike() {
         <Chip small onClick={() => step(1)}>Turn right 45°</Chip>
         <Chip small onClick={() => zoomBy(-1)}>Zoom out</Chip>
         <Chip small onClick={() => zoomBy(1)}>Zoom in</Chip>
-        <Chip small onClick={() => { view.current = { target: [...start.target] as Vec3, azimuth: start.azimuth, elevation: start.elevation }; setFacing({ azimuth: start.azimuth, elevation: start.elevation }); setZoom(1); dirty.current = true }}>Reset</Chip>
+        <Chip small onClick={() => { stage.current?.setView({ target: [...START.target] as Vec3, azimuth: START.azimuth, elevation: START.elevation }); faced(); setZoom(1) }}>Reset</Chip>
         <span className="text-xs text-ink-faint">{Math.round(facing.azimuth)}° round, {Math.round(facing.elevation)}° up, zoom {zoom}×</span>
       </div>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Dragging">

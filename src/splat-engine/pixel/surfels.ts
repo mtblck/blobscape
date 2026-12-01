@@ -1,5 +1,5 @@
-import type { Built } from '../../splat-engine/body.ts'
-import type { Shape } from '../../splat-engine/voxel.ts'
+import type { Built } from '../body.ts'
+import type { Shape } from '../voxel.ts'
 
 /**
  * A cut as surfels, the form the pixel renderer draws: each blob solid enough to be a surface becomes a flat disc.

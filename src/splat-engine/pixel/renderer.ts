@@ -1,4 +1,4 @@
-import { FLAG, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfelData.ts'
+import { FLAG, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 
 /**
