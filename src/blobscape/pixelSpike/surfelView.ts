@@ -1,4 +1,4 @@
-import { SURFEL_BYTES } from './surfelData.ts'
+import { MAX_IDS, SURFEL_FLOATS, type DistanceField } from './surfelData.ts'
 import type { Basis, Vec3 } from './camera.ts'
 
 /**
@@ -13,7 +13,9 @@ import type { Basis, Vec3 } from './camera.ts'
  * Light (`Lighting`; left out, the surfels' own colors are the picture, as step 1 drew a cut with its light baked in):
  * each pixel is put back in the world from its depth and takes the sky's light, the sun where the sun's own depth map
  * (the same surfels drawn from the sun, about the world's origin so it never swims) says it reaches, and each lamp by
- * distance and facing. A surface seen must face the eye, so a normal is turned to: the cutter's sign is not relied on.
+ * distance and facing, less what the scene's distance field (surfelData.ts) finds standing between. Corners are
+ * darkened from the depths round each pixel, and a fourth buffer holds each pixel's part, material and flags, which
+ * the lines between things are drawn from. A surface seen must face the eye, so a normal is turned to: the cutter's sign is not relied on.
  */
 export interface Finish {
   /** Steps a channel is rounded to (2 to 256); under 2, colors are left as they are. */
@@ -24,6 +26,8 @@ export interface Finish {
   reach: number
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
+  /** Lines where one thing ends in front of another or of the backdrop: how dark, 0 (none) to 1. */
+  lines?: number
 }
 
 /** A lamp: where, its color times its strength (linear), and its reach (the engine's `PointLight`). */
@@ -41,6 +45,10 @@ export interface Lighting {
   lamps: Lamp[]
   /** How many times its own color a glowing thing is drawn. */
   glow: number
+  /** How much of a lamp's light what stands in its way takes, 0 to 1 (it needs the scene's distance field). */
+  lampShadow: number
+  /** How dark corners and creases go, 0 to 1. */
+  corners: number
 }
 
 export const MAX_LAMPS = 16
@@ -60,14 +68,10 @@ vec3 finish(vec3 c, ivec2 cell) {
 
 const VERT = `#version 300 es
 precision highp float;
+precision highp sampler2D;
 layout(location = 0) in vec2 corner;
-layout(location = 1) in vec3 iCenter;
-layout(location = 2) in vec3 iU;
-layout(location = 3) in vec3 iV;
-layout(location = 4) in vec4 iColor;
-layout(location = 5) in vec3 iNormal;
-layout(location = 6) in float iGlow;
-uniform sampler2D uBones;
+uniform sampler2D uSurfels, uBones;
+uniform int uPerRow;
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uInvUnit, uDepth, uReach;
 uniform vec2 uHalf;
@@ -75,13 +79,22 @@ out vec2 vQ;
 out vec4 vColor;
 out vec3 vNormal;
 flat out float vWhole;
+flat out vec4 vIds;
+mat4 bone(int j) { return mat4(texelFetch(uBones, ivec2(0, j), 0), texelFetch(uBones, ivec2(1, j), 0), texelFetch(uBones, ivec2(2, j), 0), texelFetch(uBones, ivec2(3, j), 0)); }
 void main() {
-  int j = int(iColor.a * 255. + 0.5);
-  mat4 B = mat4(texelFetch(uBones, ivec2(0, j), 0), texelFetch(uBones, ivec2(1, j), 0), texelFetch(uBones, ivec2(2, j), 0), texelFetch(uBones, ivec2(3, j), 0));
+  // a surfel is four texels of the table (surfelData.ts)
+  ivec2 at = ivec2((gl_InstanceID % uPerRow) * 4, gl_InstanceID / uPerRow);
+  vec4 a = texelFetch(uSurfels, at, 0), b = texelFetch(uSurfels, at + ivec2(1, 0), 0), c4 = texelFetch(uSurfels, at + ivec2(2, 0), 0), d = texelFetch(uSurfels, at + ivec2(3, 0), 0);
+  // whole numbers, exact in a float: nothing is added before the cast, since half added to a number this size rounds to its even neighbor
+  int bones = int(a.w), paint = int(b.w), ids = int(c4.w), kind = int(d.x);
+  float share = float(bones >> 16) / 255.;
+  mat4 B = bone(bones & 255);
+  if (share < 0.999) B = B * share + bone((bones >> 8) & 255) * (1. - share);
   // a bone sized to nothing (a wall cut away, a spark not out) draws nothing
   if (dot(B[0].xyz, B[0].xyz) < 1e-8) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec3 c = (B * vec4(iCenter, 1.)).xyz - uOrigin;
-  vec3 u = mat3(B) * iU * uReach, v = mat3(B) * iV * uReach;
+  vec3 c = (B * vec4(a.xyz, 1.)).xyz - uOrigin;
+  vec3 u0 = mat3(B) * b.xyz, v0 = mat3(B) * c4.xyz;
+  vec3 u = u0 * uReach, v = v0 * uReach;
   vec2 sc = vec2(dot(c, uRight), dot(c, uUp)) * uInvUnit;
   vec2 su = vec2(dot(u, uRight), dot(u, uUp)) * uInvUnit, sv = vec2(dot(v, uRight), dot(v, uUp)) * uInvUnit;
   float zu = dot(u, uFwd), zv = dot(v, uFwd);
@@ -96,11 +109,14 @@ void main() {
     vec2 n = vec2(-su.y, su.x) / lu;
     if (abs(dot(sv, n)) < 0.5) { sv = n * 0.5; zv = 0.; whole = 1.; }
   }
-  vec3 n = normalize(mat3(B) * iNormal);
-  // what is seen faces the eye
+  // it faces along the cross of its axes, and what is seen faces the eye
+  vec3 n = normalize(cross(u0, v0));
   vNormal = dot(n, uFwd) > 0. ? -n : n;
   vQ = corner;
-  vColor = vec4(iColor.rgb, iGlow);
+  vColor = vec4(float(paint & 255), float((paint >> 8) & 255), float(paint >> 16), d.y * 255.) / 255.;
+  int part = ids % ${MAX_IDS}, material = ids / ${MAX_IDS};
+  // part in two bytes, the material's low byte, and the flags over a 1 that says something is here
+  vIds = vec4(float(part & 255), float(part >> 8), float(material & 255), float(((kind >> 4) << 1) | 1)) / 255.;
   vWhole = whole;
   gl_Position = vec4((sc + su * corner.x + sv * corner.y) / uHalf, (dot(c, uFwd) + zu * corner.x + zv * corner.y) * uDepth, 1.);
 }`
@@ -111,12 +127,15 @@ in vec2 vQ;
 in vec4 vColor;
 in vec3 vNormal;
 flat in float vWhole;
+flat in vec4 vIds;
 layout(location = 0) out vec4 oPaint;
 layout(location = 1) out vec4 oFacing;
+layout(location = 2) out vec4 oIds;
 void main() {
   if (vWhole < 0.5 && dot(vQ, vQ) > 1.) discard;
   oPaint = vColor;
   oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, 1.);
+  oIds = vIds;
 }`
 
 const FULL_VERT = `#version 300 es
@@ -125,7 +144,11 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ?
 const LIGHT_FRAG = `#version 300 es
 precision highp float;
 precision highp sampler2D;
-uniform sampler2D uPaint, uFacing, uDepthMap, uShadow;
+precision highp sampler3D;
+uniform sampler2D uPaint, uFacing, uDepthMap, uShadow, uIds;
+uniform sampler3D uField;
+uniform vec3 uFieldMin, uFieldSpan;
+uniform float uFieldReach, uFieldCell, uLampShadow, uCorners, uLines;
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uUnit, uDepth;
 uniform vec2 uHalf;
@@ -160,17 +183,74 @@ float sunReaches(vec3 w, vec3 n) {
   }
   return sum / 9.;
 }
+// how far the nearest still shape is from a point, no further than the field's reach
+float nearest(vec3 q) {
+  vec3 t = (q - uFieldMin) / uFieldSpan;
+  if (any(lessThan(t, vec3(0.))) || any(greaterThan(t, vec3(1.)))) return uFieldReach;
+  return texture(uField, t).r * uFieldReach;
+}
+// how much of a lamp reaches a point: a march through the distance field toward it, softer the nearer it passes things
+float lampReaches(vec3 w, vec3 n, vec3 lamp) {
+  vec3 from = w + n * uFieldCell * 1.5;
+  vec3 to = lamp - from;
+  float far = length(to);
+  vec3 way = to / max(far, 1e-5);
+  // a lamp's own housing does not put it out
+  float end = far - uFieldCell * 2.5, t = uFieldCell, open = 1.;
+  for (int i = 0; i < 28; i++) {
+    if (t >= end) break;
+    float d = nearest(from + way * t);
+    if (d < uFieldCell * 0.3) return 0.;
+    open = min(open, 5. * d / t);
+    t += max(d, uFieldCell * 0.6);
+  }
+  return clamp(open, 0., 1.);
+}
+vec3 placeOf(ivec2 p, float depth) {
+  vec2 s = vec2(p) + 0.5 - uHalf;
+  return uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((depth * 2. - 1.) / uDepth);
+}
+// how shut in a pixel is by what is drawn round it: eight looks at fixed places, so it holds still
+const ivec2 ROUND[8] = ivec2[8](ivec2(2, 0), ivec2(-2, 1), ivec2(1, 2), ivec2(-1, -2), ivec2(4, 3), ivec2(-3, 4), ivec2(-4, -3), ivec2(3, -4));
+float shutIn(ivec2 p, vec3 w, vec3 n) {
+  ivec2 most = ivec2(uHalf * 2.) - 1;
+  float sum = 0.;
+  for (int i = 0; i < 8; i++) {
+    ivec2 q = clamp(p + ROUND[i], ivec2(0), most);
+    float z = texelFetch(uDepthMap, q, 0).r;
+    if (z >= 1.) continue;
+    vec3 v = placeOf(q, z) - w;
+    float l = length(v);
+    // only what is close counts, and only as far as it stands over this pixel's own surface
+    sum += max(dot(n, v) / max(l, 1e-5) - 0.2, 0.) * smoothstep(uUnit * 14., uUnit * 5., l);
+  }
+  return sum / 8.;
+}
+// a line where this pixel's thing ends in front of another, or of the backdrop
+float edge(ivec2 p, float depth) {
+  ivec2 most = ivec2(uHalf * 2.) - 1;
+  vec4 me = texelFetch(uIds, p, 0);
+  for (int i = 0; i < 4; i++) {
+    ivec2 q = clamp(p + ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), ivec2(0), most);
+    float z = texelFetch(uDepthMap, q, 0).r;
+    if (z >= 1.) return 1.;
+    vec4 other = texelFetch(uIds, q, 0);
+    if ((other.r != me.r || other.g != me.g) && z > depth + 4. * uUnit * uDepth) return 1.;
+  }
+  return 0.;
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(uDepthMap, p, 0).r;
   if (depth >= 1.) { color = vec4(finish(mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.)), ivec2(0)), 1.); return; }
   vec4 paint = texelFetch(uPaint, p, 0);
-  if (uLive < 0.5) { color = vec4(finish(paint.rgb, uCell), 1.); return; }
+  float line = uLines > 0. ? 1. - uLines * edge(p, depth) : 1.;
+  if (uLive < 0.5) { color = vec4(finish(paint.rgb * line, uCell), 1.); return; }
   vec3 n = normalize(texelFetch(uFacing, p, 0).xyz * 2. - 1.);
-  vec2 s = gl_FragCoord.xy - uHalf;
-  vec3 w = uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((depth * 2. - 1.) / uDepth);
-  // the sky's light, a little less on what faces down
-  vec3 light = uAmbient * (0.75 + 0.25 * n.y);
+  vec3 w = placeOf(p, depth);
+  float open = uCorners > 0. ? 1. - uCorners * min(1., shutIn(p, w, n) * 2.2) : 1.;
+  // the sky's light, a little less on what faces down, and less in corners
+  vec3 light = uAmbient * (0.75 + 0.25 * n.y) * open;
   float facing = dot(n, uSunWay);
   if (facing > 0.) light += uSunColor * facing * mix(1., sunReaches(w, n), uShade);
   for (int i = 0; i < uLamps; i++) {
@@ -178,13 +258,15 @@ void main() {
     float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w;
     float fade = max(1. - d2 / (r2 * 4.), 0.);
     // the engine's falloff; facing wrapped a little, since a lamp is not a point
-    light += uLampColor[i] * (fade * fade / (1. + d2 / r2)) * max(dot(n, to) * inversesqrt(max(d2, 1e-6)) * 0.8 + 0.2, 0.);
+    float got = (fade * fade / (1. + d2 / r2)) * max(dot(n, to) * inversesqrt(max(d2, 1e-6)) * 0.8 + 0.2, 0.);
+    if (got > 0.004 && uLampShadow > 0.) got *= mix(1., lampReaches(w, n, uLampAt[i].xyz), uLampShadow);
+    light += uLampColor[i] * got * mix(1., open, 0.5);
   }
   vec3 base = toLinear(paint.rgb);
   vec3 lit = base * light;
   // what glows gives its own light whatever falls on it
   lit = mix(lit, max(lit, base * uGlow), paint.a);
-  color = vec4(finish(toDisplay(rolledOff(lit)), uCell), 1.);
+  color = vec4(finish(toDisplay(rolledOff(lit)) * line, uCell), 1.);
 }`
 
 function program(gl: WebGL2RenderingContext, vert: string, frag: string): WebGLProgram {
@@ -216,10 +298,13 @@ export class SurfelView {
   private readonly surfel: WebGLProgram
   private readonly light: WebGLProgram
   private readonly vao: WebGLVertexArrayObject
-  private readonly instances: WebGLBuffer
+  private readonly table: WebGLTexture
+  private readonly field: WebGLTexture
+  private perRow = 512
+  private hasField: DistanceField | undefined
   private readonly bones: WebGLTexture
   private readonly at = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>()
-  private readonly art: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; depth: WebGLTexture; width: number; height: number }
+  private readonly art: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture; width: number; height: number }
   private readonly shadow: { fbo: WebGLFramebuffer; depth: WebGLTexture }
   private count = 0
   private boneCount = 0
@@ -238,20 +323,17 @@ export class SurfelView {
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-    this.instances = gl.createBuffer()!
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.instances)
-    const each = (at: number, size: number, type: number, normalized: boolean, offset: number) => {
-      gl.enableVertexAttribArray(at)
-      gl.vertexAttribPointer(at, size, type, normalized, SURFEL_BYTES, offset)
-      gl.vertexAttribDivisor(at, 1)
-    }
-    for (let i = 0; i < 3; i++) each(1 + i, 3, gl.FLOAT, false, i * 12)
-    each(4, 4, gl.UNSIGNED_BYTE, true, 36)
-    each(5, 3, gl.BYTE, true, 40)
-    each(6, 1, gl.UNSIGNED_BYTE, true, 43)
     gl.bindVertexArray(null)
     this.bones = this.texture()
-    this.art = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), depth: this.texture(), width: 0, height: 0 }
+    this.table = this.texture()
+    // the distance field is read between cells, so it is the one texture here that is smoothed
+    this.field = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_3D, this.field)
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_3D, k, gl.LINEAR)
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, k, gl.CLAMP_TO_EDGE)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([255]))
+    this.art = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture(), width: 0, height: 0 }
     this.shadow = { fbo: gl.createFramebuffer()!, depth: this.texture() }
     gl.bindTexture(gl.TEXTURE_2D, this.shadow.depth)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
@@ -281,24 +363,51 @@ export class SurfelView {
     const gl = this.gl, a = this.art
     if (a.width === width && a.height === height) return
     a.width = width; a.height = height
-    for (const t of [a.paint, a.facing]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null) }
+    for (const t of [a.paint, a.facing, a.ids]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null) }
     gl.bindTexture(gl.TEXTURE_2D, a.depth)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
     gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, a.paint, 0)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, a.facing, 0)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, a.ids, 0)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, a.depth, 0)
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1])
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2])
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
   }
 
-  /** Takes a cut's surfels (`count` × `SURFEL_BYTES`) and how far they reach from the origin. */
-  setSurfels(data: ArrayBuffer, count: number, reach: number) {
+  /** Takes a cut's surfels (`count` × `SURFEL_FLOATS` floats) and how far they reach from the origin. */
+  setSurfels(data: Float32Array, count: number, reach: number) {
     const gl = this.gl
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.instances)
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW)
+    // four texels a surfel, as many surfels a row as the widest texture here allows (up to 1024)
+    this.perRow = Math.min(1024, Math.floor(gl.getParameter(gl.MAX_TEXTURE_SIZE) / 4))
+    const rows = Math.max(1, Math.ceil(count / this.perRow)), floats = rows * this.perRow * SURFEL_FLOATS
+    if (rows > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error(`${count.toLocaleString('en-US')} surfels are more than this device's textures hold`)
+    const whole = data.length === floats ? data : (() => { const f = new Float32Array(floats); f.set(data.subarray(0, Math.min(data.length, floats))); return f })()
+    gl.bindTexture(gl.TEXTURE_2D, this.table)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 4, rows, 0, gl.RGBA, gl.FLOAT, whole)
     this.count = count
     this.reach = Math.max(1, reach)
+  }
+
+  /** Sends rows of the table up again: `data` holds whole surfels from surfel `first` on. For edits and streaming. */
+  updateSurfels(first: number, data: Float32Array) {
+    const gl = this.gl, n = data.length / SURFEL_FLOATS
+    gl.bindTexture(gl.TEXTURE_2D, this.table)
+    for (let done = 0; done < n;) {
+      const at = first + done, x = at % this.perRow, run = Math.min(n - done, this.perRow - x)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x * 4, Math.floor(at / this.perRow), run * 4, 1, gl.RGBA, gl.FLOAT, data, done * SURFEL_FLOATS)
+      done += run
+    }
+  }
+
+  /** Takes the scene's distance field, or none: lamps then cast no shadows. */
+  setField(f?: DistanceField) {
+    const gl = this.gl
+    this.hasField = f
+    if (!f) return
+    gl.bindTexture(gl.TEXTURE_3D, this.field)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, f.size[0], f.size[1], f.size[2], 0, gl.RED, gl.UNSIGNED_BYTE, f.data)
   }
 
   /** Takes the posed skeleton's skin matrices: sixteen floats a bone, by columns. */
@@ -327,6 +436,10 @@ export class SurfelView {
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.bones)
     gl.uniform1i(this.u(p, 'uBones'), 0)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, this.table)
+    gl.uniform1i(this.u(p, 'uSurfels'), 1)
+    gl.uniform1i(this.u(p, 'uPerRow'), this.perRow)
     gl.uniform3fv(this.u(p, 'uRight'), b.right)
     gl.uniform3fv(this.u(p, 'uUp'), b.up)
     gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
@@ -364,7 +477,7 @@ export class SurfelView {
     gl.disable(gl.DEPTH_TEST)
     gl.depthMask(false)
     gl.useProgram(p)
-    for (const [i, name, t] of [[0, 'uPaint', this.art.paint], [1, 'uFacing', this.art.facing], [2, 'uDepthMap', this.art.depth], [3, 'uShadow', this.shadow.depth]] as const) {
+    for (const [i, name, t] of [[0, 'uPaint', this.art.paint], [1, 'uFacing', this.art.facing], [2, 'uDepthMap', this.art.depth], [3, 'uShadow', this.shadow.depth], [4, 'uIds', this.art.ids]] as const) {
       gl.activeTexture(gl.TEXTURE0 + i)
       gl.bindTexture(gl.TEXTURE_2D, t)
       gl.uniform1i(this.u(p, name), i)
@@ -383,6 +496,19 @@ export class SurfelView {
     // whole pixels from the world's grid to this picture's corner (the picture's middle is the origin)
     gl.uniform2i(this.u(p, 'uCell'), ((cell[0] - Math.floor(width / 2)) % 4 + 4) % 4, ((cell[1] - Math.floor(height / 2)) % 4 + 4) % 4)
     gl.uniform1f(this.u(p, 'uLive'), lighting ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uLines'), f.lines ?? 0)
+    gl.activeTexture(gl.TEXTURE5)
+    gl.bindTexture(gl.TEXTURE_3D, this.field)
+    gl.uniform1i(this.u(p, 'uField'), 5)
+    const fd = this.hasField
+    gl.uniform1f(this.u(p, 'uLampShadow'), fd && lighting ? lighting.lampShadow : 0)
+    gl.uniform1f(this.u(p, 'uCorners'), lighting?.corners ?? 0)
+    if (fd) {
+      gl.uniform3fv(this.u(p, 'uFieldMin'), fd.min)
+      gl.uniform3f(this.u(p, 'uFieldSpan'), fd.size[0] * fd.cell, fd.size[1] * fd.cell, fd.size[2] * fd.cell)
+      gl.uniform1f(this.u(p, 'uFieldReach'), fd.reach)
+      gl.uniform1f(this.u(p, 'uFieldCell'), fd.cell)
+    }
     if (lighting) {
       gl.uniform3fv(this.u(p, 'uSunRight'), sun.right)
       gl.uniform3fv(this.u(p, 'uSunUp'), sun.up)

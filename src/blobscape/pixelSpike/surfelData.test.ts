@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Blobs } from '../../splat-core/blobs.ts'
 import { Skeleton } from '../../splat-engine/rig.ts'
 import type { Built } from '../../splat-engine/body.ts'
-import { SURFEL_BYTES, surfelsOf } from './surfelData.ts'
+import { SURFEL_FLOATS, distanceField, packBones, packColor, packIds, surfelsOf } from './surfelData.ts'
 
 function built(list: { center: number[]; scale: number[]; quat: number[]; color: number[]; opacity: number; joints: number[]; weights: number[] }[]): Built {
   const blobs = new Blobs(list.length)
@@ -13,7 +13,7 @@ function built(list: { center: number[]; scale: number[]; quat: number[]; color:
     blobs.center.set(b.center, i * 3); blobs.scale.set(b.scale, i * 3); blobs.quat.set(b.quat, i * 4); blobs.color.set(b.color, i * 3); blobs.opacity[i] = b.opacity
     joints.set(b.joints, i * 4); weights.set(b.weights, i * 4)
   })
-  return { blobs, skin: { joints, weights }, skeleton: new Skeleton([{ name: 'root', parent: -1, head: [0, 0, 0] }]), partOf: new Uint16Array(list.length) } as unknown as Built
+  return { blobs, skin: { joints, weights }, skeleton: new Skeleton([{ name: 'root', parent: -1, head: [0, 0, 0] }]), partOf: new Uint16Array(list.length).fill(5) } as unknown as Built
 }
 
 test('a blob becomes a disc on its two longest axes, on its heaviest bone, and faint blobs are left out', () => {
@@ -24,15 +24,31 @@ test('a blob becomes a disc on its two longest axes, on its heaviest bone, and f
     { center: [9, 9, 9], scale: [1, 1, 1], quat: [0, 0, 0, 1], color: [1, 1, 1], opacity: 0.2, joints: [0, 0, 0, 0], weights: [1, 0, 0, 0] },
   ]))
   assert.equal(s.count, 1)
-  assert.equal(s.data.byteLength, SURFEL_BYTES)
-  const f = new Float32Array(s.data, 0, 9), u = new Uint8Array(s.data, 36, 4)
+  assert.equal(s.data.length, SURFEL_FLOATS)
+  const f = s.data
   const near = (a: ArrayLike<number>, b: number[]) => b.forEach((v, i) => assert.ok(Math.abs(a[i] - v) < 1e-5, `${Array.from(a)} against ${b}`))
   near(f.subarray(0, 3), [1, 2, 3])
-  near(f.subarray(3, 6), [0, 0.4, 0])
-  near(f.subarray(6, 9), [0, 0, 0.2])
-  assert.deepEqual(Array.from(u), [255, 128, 0, 7])
-  // its thinnest axis, its own y, points along the world's -x after the quarter turn
-  assert.deepEqual(Array.from(new Int8Array(s.data, 40, 3)), [-127, 0, 0])
-  assert.equal(new Uint8Array(s.data, 43, 1)[0], 0)
+  near(f.subarray(4, 7), [0, 0.4, 0])
+  near(f.subarray(8, 11), [0, 0, 0.2])
+  // bone 7 is the heavier, with 0.7 of the two
+  assert.equal(f[3] % 65536, packBones(7, 3, 0))
+  assert.ok(Math.abs(Math.floor(f[3] / 65536) / 255 - 0.7) < 1 / 255)
+  assert.equal(f[7], packColor(255, 128, 0))
+  assert.equal(f[11], packIds(5, 0))
   assert.ok(Math.abs(s.reach - Math.hypot(1, 2, 3)) < 1e-5)
+})
+
+test('whole numbers packed into a float come back whole', () => {
+  for (const v of [packBones(254, 255, 1), packColor(255, 255, 255), packIds(4095, 4095)]) assert.equal(new Float32Array([v])[0], v)
+})
+
+test('the distance field is 0 inside a shape, grows with distance and stops at its reach', () => {
+  const ball = { sdf: (x: number, y: number, z: number) => Math.hypot(x, y, z) - 1, min: [-1, -1, -1] as [number, number, number], max: [1, 1, 1] as [number, number, number] }
+  const f = distanceField([ball], 40)!
+  const at = (x: number, y: number, z: number) => { const c = [x, y, z].map((v, k) => Math.floor((v - f.min[k]) / f.cell)); return (f.data[(c[2] * f.size[1] + c[1]) * f.size[0] + c[0]] / 255) * f.reach }
+  assert.equal(at(0, 0, 0), 0)
+  assert.ok(Math.abs(at(1.05, 0, 0) - 0.05) < f.cell, `${at(1.05, 0, 0)}`)
+  assert.ok(at(0, 1.08, 0) > at(0, 1.02, 0) - 1e-9)
+  assert.ok(f.reach > 0 && Math.max(...f.data) <= 255)
+  assert.equal(distanceField([]), undefined)
 })

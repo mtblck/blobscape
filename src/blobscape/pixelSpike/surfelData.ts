@@ -1,25 +1,45 @@
 import type { Built } from '../../splat-engine/body.ts'
+import type { Shape } from '../../splat-engine/voxel.ts'
 
 /**
- * A cut as surfels, the form the spike draws: each blob that is solid enough to be a surface becomes a flat disc,
- * given by its middle and its two half-axes in the rest pose, its color, the one bone it rides, the way it faces and how
- * much it glows. 44 bytes a surfel: nine floats (center, long half-axis, short half-axis, each a standard deviation
- * long), four bytes (red, green, blue as sRGB, and the bone), then three signed bytes (its normal: the blob's thinnest
- * axis, which the cutter lays along the surface's way out) and a byte of glow.
+ * A cut as surfels, the form the pixel renderer draws: each blob solid enough to be a surface becomes a flat disc.
  *
- * What is left out, on purpose, for a spike about sharpness: blobs fainter than `SOLID_FROM` (mist, glass, loose
- * sparks: the see-through pass comes later), each blob's third and thinnest axis (a surfel is flat), and every bone
- * but a blob's heaviest (rigid parts are nearly all of a scene).
+ * A surfel is a fixed record of `SURFEL_FLOATS` (16) floats, which the renderer keeps as four texels of a float
+ * texture (so rows can be sent up again one at a time, shared between placements, or streamed):
+ *
+ *   0–2  its middle, in the rest pose            3   its two heaviest bones and the first one's share (`packBones`)
+ *   4–6  its long half-axis (a σ long)           7   its paint, sRGB, as one whole number (`packColor`)
+ *   8–10 its short half-axis                     11  its part and its material (`packIds`)
+ *   12   its kind and flags (`packKind`)         13  how much it glows, 0 to 1
+ *   14, 15  two numbers for its kind's motion (none yet)
+ *
+ * Whole numbers ride in floats, which hold 24 bits exactly. Its facing is not kept: it is the cross of its two axes,
+ * and the renderer turns it to face the eye, since what is seen faces the eye.
+ *
+ * Left out for now: blobs fainter than `SOLID_FROM` (mist, glass, loose sparks: the see-through pass comes later) and
+ * each blob's thinnest axis (a surfel is flat).
  */
-export const SURFEL_BYTES = 44
+export const SURFEL_FLOATS = 16
 /** Blobs under this opacity are not surfaces. */
 export const SOLID_FROM = 0.5
+/** The most parts and materials an id holds. */
+export const MAX_IDS = 4096
+
+/** What a surfel is, in the low four bits of its kind: only still or bone-carried surfaces yet; motion kinds come with weather. */
+export const KIND = { surface: 0 } as const
+/** Flags over the kind. */
+export const FLAG = { noOutline: 1, water: 2, glass: 4 } as const
+
+export const packBones = (first: number, second: number, share: number) => first + second * 256 + Math.round(Math.max(0, Math.min(1, share)) * 255) * 65536
+export const packColor = (r: number, g: number, b: number) => r + g * 256 + b * 65536
+export const packIds = (part: number, material: number) => (part % MAX_IDS) + (material % MAX_IDS) * MAX_IDS
+export const packKind = (kind: number, flags: number) => kind + flags * 16
 
 export interface Surfels {
   count: number
-  /** `count` × `SURFEL_BYTES`. */
-  data: ArrayBuffer
-  /** How far the furthest surfel's middle is from the origin: the depth range the view needs. */
+  /** `count` × `SURFEL_FLOATS`. */
+  data: Float32Array
+  /** How far the furthest surfel's middle is from the origin: the depth range a view needs. */
   reach: number
 }
 
@@ -27,8 +47,8 @@ export function surfelsOf(b: Built): Surfels {
   const n = b.blobs.count
   const { center, scale, quat, color, opacity } = b.blobs
   const { joints, weights } = b.skin
-  const data = new ArrayBuffer(n * SURFEL_BYTES)
-  const f = new Float32Array(data), u8 = new Uint8Array(data), i8 = new Int8Array(data)
+  const f = new Float32Array(n * SURFEL_FLOATS)
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
   let count = 0, reach = 0
   for (let i = 0; i < n; i++) {
     if (opacity[i] < SOLID_FROM) continue
@@ -44,21 +64,73 @@ export function surfelsOf(b: Built): Surfels {
     const thin = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
     let a = (thin + 1) % 3, c = (thin + 2) % 3
     if (s[c] > s[a]) [a, c] = [c, a]
-    let joint = joints[i * 4], most = weights[i * 4]
-    for (let k = 1; k < 4; k++) if (weights[i * 4 + k] > most) { most = weights[i * 4 + k]; joint = joints[i * 4 + k] }
-    const o = (count * SURFEL_BYTES) / 4
+    // its two heaviest bones
+    let first = 0, second = -1
+    for (let k = 1; k < 4; k++) if (weights[i * 4 + k] > weights[i * 4 + first]) first = k
+    for (let k = 0; k < 4; k++) if (k !== first && weights[i * 4 + k] > 0 && (second < 0 || weights[i * 4 + k] > weights[i * 4 + second])) second = k
+    const w0 = weights[i * 4 + first], w1 = second < 0 ? 0 : weights[i * 4 + second]
+    const o = count * SURFEL_FLOATS
     for (let k = 0; k < 3; k++) {
       f[o + k] = center[i * 3 + k]
-      f[o + 3 + k] = cols[a][k] * s[a]
-      f[o + 6 + k] = cols[c][k] * s[c]
+      f[o + 4 + k] = cols[a][k] * s[a]
+      f[o + 8 + k] = cols[c][k] * s[c]
     }
-    const at = count * SURFEL_BYTES + 36
-    for (let k = 0; k < 3; k++) u8[at + k] = Math.max(0, Math.min(255, Math.round(color[i * 3 + k] * 255)))
-    u8[at + 3] = joint
-    for (let k = 0; k < 3; k++) i8[at + 4 + k] = Math.round(cols[thin][k] * 127)
-    u8[at + 7] = b.glow ? b.glow[i] : 0
+    f[o + 3] = packBones(joints[i * 4 + first], second < 0 ? joints[i * 4 + first] : joints[i * 4 + second], w0 + w1 > 0 ? w0 / (w0 + w1) : 1)
+    f[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
+    // every part is its own material until scenes name materials
+    f[o + 11] = packIds(b.partOf[i], 0)
+    f[o + 12] = packKind(KIND.surface, 0)
+    f[o + 13] = b.glow ? b.glow[i] / 255 : 0
     reach = Math.max(reach, Math.hypot(center[i * 3], center[i * 3 + 1], center[i * 3 + 2]))
     count++
   }
-  return { count, data: count === n ? data : data.slice(0, count * SURFEL_BYTES), reach }
+  return { count, data: count === n ? f : f.slice(0, count * SURFEL_FLOATS), reach }
+}
+
+/**
+ * The scene's own shapes as a coarse grid of distances: how far each cell's middle is from the nearest surface, 0 inside
+ * a shape and no further than `reach` (a byte a cell, x fastest then y then z). The renderer marches it for whatever
+ * asks "is anything between here and there": lamp shadows now; contact shadows, area lights and fog later.
+ */
+export interface DistanceField {
+  /** Cells along x, y and z. */
+  size: [number, number, number]
+  /** The corner the grid starts from. */
+  min: [number, number, number]
+  /** A cell's side. */
+  cell: number
+  /** The distance a byte of 255 stands for. */
+  reach: number
+  data: Uint8Array
+}
+
+/** How many cells out a distance is kept to. */
+const FIELD_REACH = 8
+
+/** The field of `shapes`, `across` cells along the longest side of the box that holds them. */
+export function distanceField(shapes: Shape[], across = 128): DistanceField | undefined {
+  if (!shapes.length) return undefined
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (const s of shapes) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], s.min[k]); hi[k] = Math.max(hi[k], s.max[k]) }
+  const cell = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / (across - 4)
+  if (!(cell > 0) || !Number.isFinite(cell)) return undefined
+  const min = lo.map((v) => v - 2 * cell) as [number, number, number]
+  const size = [0, 1, 2].map((k) => Math.max(1, Math.min(across, Math.ceil((hi[k] - lo[k]) / cell) + 4))) as [number, number, number]
+  const reach = FIELD_REACH * cell
+  const data = new Uint8Array(size[0] * size[1] * size[2]).fill(255)
+  for (const s of shapes) {
+    // a shape only matters to the cells within `reach` of its box
+    const from = [0, 1, 2].map((k) => Math.max(0, Math.floor((s.min[k] - reach - min[k]) / cell)))
+    const to = [0, 1, 2].map((k) => Math.min(size[k] - 1, Math.ceil((s.max[k] + reach - min[k]) / cell)))
+    for (let z = from[2]; z <= to[2]; z++) for (let y = from[1]; y <= to[1]; y++) {
+      let at = (z * size[1] + y) * size[0] + from[0]
+      for (let x = from[0]; x <= to[0]; x++, at++) {
+        if (!data[at]) continue
+        const d = s.sdf(min[0] + (x + 0.5) * cell, min[1] + (y + 0.5) * cell, min[2] + (z + 0.5) * cell)
+        const v = d <= 0 ? 0 : d >= reach ? 255 : Math.round((d / reach) * 255)
+        if (v < data[at]) data[at] = v
+      }
+    }
+  }
+  return { size, min, cell, reach, data }
 }

@@ -58,7 +58,7 @@ function waiting(c: { density: number; seconds: number }): string {
 }
 
 /** The light of the moment: the sky's share from all round, the sun for the rest, and the scene's own lamps. */
-function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number }, t: number): Lighting {
+function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number; lampShadow: number; corners: number }, t: number): Lighting {
   const a = (o.sunTurn * Math.PI) / 180, h = (o.sunHeight * Math.PI) / 180
   const sky = srgb(SCENE.sky[0]).map((c) => 0.6 + 0.4 * c ** 2.2) as Vec3
   return {
@@ -69,6 +69,8 @@ function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; sha
     shadow: o.shadows,
     lamps: o.lamps > 0 ? SCENE.lights(t).map((l) => ({ ...l, color: l.color.map((c) => c * o.lamps) })) : [],
     glow: 1.6,
+    lampShadow: o.lampShadow,
+    corners: o.corners,
   }
 }
 
@@ -89,6 +91,9 @@ function Spike() {
   const [sunPower, setSunPower] = useState(() => num('sunpower', 1))
   const [shadows, setShadows] = useState(() => num('shadows', 1))
   const [lamps, setLamps] = useState(() => num('lamps', 0.6))
+  const [lampShadow, setLampShadow] = useState(() => num('lampshadow', 1))
+  const [corners, setCorners] = useState(() => num('corners', 0.6))
+  const [lines, setLines] = useState(() => num('lines', 0))
   const [skyLight, setSkyLight] = useState(() => num('skylight', Math.min(SHADE, 0.45)))
   const [playing, setPlaying] = useState(!OFFSCREEN)
   const [note, setNote] = useState('Starting…')
@@ -98,8 +103,8 @@ function Spike() {
   const start = SCENE.views[0].orbit
   const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
   const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight })
-  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight }
+  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines })
+  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines }
   // the light of the cut on show: a cut made for the other kind of light waits to be replaced
   const cutLive = useRef(live)
   const dirty = useRef(true)
@@ -107,7 +112,7 @@ function Spike() {
   const surfels = useRef<SurfelView | undefined>(undefined)
   const skeleton = useRef<Skeleton | undefined>(undefined)
 
-  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight])
+  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines])
 
   // the renderer and its frame loop
   useEffect(() => {
@@ -132,7 +137,7 @@ function Spike() {
         sk.update()
         v.setBones(sk.matrix, sk.bones.length)
       }
-      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])] }, s.cell, cutLive.current ? lighting(o, t) : undefined)
+      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines }, s.cell, cutLive.current ? lighting(o, t) : undefined)
       const c = canvas.current!
       c.style.width = `${w * px}px`
       c.style.height = `${h * px}px`
@@ -183,7 +188,7 @@ function Spike() {
       const m = ev.data
       stop()
       if ('error' in m) { setFailed(m.error); return }
-      surfels.current?.setSurfels(m.data, m.count, m.reach)
+      try { surfels.current?.setSurfels(m.data, m.count, m.reach); surfels.current?.setField(m.field) } catch (e) { setFailed((e as Error).message); return }
       skeleton.current = new Skeleton(m.bones)
       cutLive.current = live
       cut.current = { count: m.count, seconds: m.seconds }
@@ -275,9 +280,12 @@ function Spike() {
           <Slider label="Sun strength" value={sunPower} min={0} max={2} step={0.05} onChange={setSunPower} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Shadows" value={shadows} min={0} max={1} step={0.05} onChange={setShadows} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Sky light" value={skyLight} min={0} max={1} step={0.05} onChange={setSkyLight} format={(v) => `${Math.round(v * 100)}%`} hint="The light from all round. The sun has the rest, so less sky is deeper shadows." />
-          <Slider label="Lamps and fire" value={lamps} min={0} max={2} step={0.05} onChange={setLamps} format={(v) => `${Math.round(v * 100)}%`} hint="The scene's own lamps, lighting each art pixel by distance and facing. They do not cast shadows yet." />
+          <Slider label="Lamps and fire" value={lamps} min={0} max={2} step={0.05} onChange={setLamps} format={(v) => `${Math.round(v * 100)}%`} hint="The scene's own lamps, lighting each art pixel by distance and facing. Shadows from them are found by a march through the scene's own shapes." />
+          <Slider label="Lamp shadows" value={lampShadow} min={0} max={1} step={0.05} onChange={setLampShadow} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Dark corners" value={corners} min={0} max={1} step={0.05} onChange={setCorners} format={(v) => `${Math.round(v * 100)}%`} hint="Less of the sky's light where a pixel is shut in by what is drawn round it." />
         </>
       )}
+      <Slider label="Lines between things" value={lines} min={0} max={1} step={0.05} onChange={setLines} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Drawn from a buffer that says which part each pixel is: a line where one thing ends in front of another." />
       <Slider label="Colors a channel" value={levels} min={1} max={64} step={1} onChange={setLevels} format={(v) => (v < 2 ? 'All of them' : `${v} steps`)} />
       <Slider label="Dither" value={dither} min={0} max={1} step={0.05} onChange={setDither} format={(v) => `${Math.round(v * 100)}%`} />
       <Slider label="Disc reach" value={reach} min={0.8} max={2.4} step={0.05} onChange={setReach} format={(v) => `${v.toFixed(2)} σ`} hint="How far each hard disc reaches. Too small leaves holes at Finest; it stops mattering once discs are smaller than a pixel." />
