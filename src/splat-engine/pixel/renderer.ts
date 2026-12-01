@@ -37,6 +37,10 @@ export interface Finish {
   paint?: boolean
   /** Flat paint: each pattern drawn as its commonest color alone (it needs paint worked out a pixel at a time). */
   flat?: boolean
+  /** Shadows between layers, as cut paper casts, and paper grain; left out, none. */
+  cutout?: CutoutLook
+  /** The picture as ink on paper, in marks attached to the surfaces; left out, the picture as it is lit. */
+  engraving?: EngravingLook
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
@@ -113,6 +117,44 @@ export interface LineLook {
   creaseAngle?: number
   /** The ink, sRGB 0 to 1; left out, each line is a darker shade of what it is drawn on. */
   ink?: readonly number[]
+}
+
+/** The kinds of engraving, in the order the surfel pass numbers them from 1. */
+export const ENGRAVINGS = ['hatching', 'crosshatching', 'stipple', 'woodcut'] as const
+
+/**
+ * Ink on paper: the lit picture's brightness decides, pixel by pixel, whether a mark attached to the surface there
+ * takes ink. Darker light brings more of each mark out, so tone is carried by how much ink lies on the paper.
+ */
+export interface EngravingLook {
+  /** Lines round the form, lines crossed by a second set in deep shade, dots, or white lines cut out of black. */
+  kind: (typeof ENGRAVINGS)[number]
+  /** How far apart the lines (or how big the dots' cells) are, in art pixels. */
+  spacing: number
+  /** The ink and the paper, sRGB 0 to 1. */
+  ink: readonly number[]
+  paper: readonly number[]
+  /** How much of each thing's own color shows in its ink and on its paper, 0 (two colors only) to 1. */
+  color: number
+  /** How much ink there is overall: 1 as it comes, more for a darker print. */
+  weight: number
+}
+
+/**
+ * Layers of cut paper: whatever stands nearer than a pixel, a little way toward the light on the picture, lays a
+ * shadow on it, as one sheet of paper does on the sheet behind. The backdrop takes shadows too.
+ */
+export interface CutoutLook {
+  /** How far a shadow reaches, in art pixels (up to 16). */
+  shadow: number
+  /** How dark it is, 0 to 1. */
+  strength: number
+  /** How soft its far edge is, 0 (one flat shadow) to 1 (fading out). */
+  soft: number
+  /** The way the light comes from on the picture, in degrees: 0 from the right, 90 from above. */
+  from: number
+  /** How much paper grain shows, 0 to 1. */
+  grain: number
 }
 
 /** How glass is drawn; every amount is 0 for none. */
@@ -251,6 +293,23 @@ ${PAINT_GLSL}
 layout(location = 0) out vec4 oPaint;
 layout(location = 1) out vec4 oFacing;
 layout(location = 2) out vec4 oIds;
+uniform float uMark, uMarkSize;
+// Marks attached to the surface: how dark the light must fall here before this pixel takes ink, 0 (never) to 1 (at
+// once), worked out from where the pixel lies on its part in the rest pose, so the marks ride with what moves and
+// stay put as the view slides. Hatching runs as level lines round an upright form and slantwise over a top; a line is
+// widest in its middle, so it thickens as the light falls. Cross-hatching adds a second set across the first that only
+// deep shade brings out. Stipple gives each small cell of the surface its own moment.
+float markAt(vec3 q, vec3 n) {
+  bool top = abs(n.y) > 0.7;
+  if (uMark > 2.5 && uMark < 3.5) { ivec3 g = ivec3(floor(q / uMarkSize)); return hash3(g.x, g.y, g.z); }
+  float along = top ? (q.x + q.z) * 0.7071 : q.y;
+  float m = 1. - abs(fract(along / uMarkSize) * 2. - 1.);
+  if (uMark > 1.5 && uMark < 2.5) {
+    float across = top ? (q.x - q.z) * 0.7071 : (abs(n.x) > abs(n.z) ? q.z : q.x);
+    m = max(m, (1. - abs(fract(across / uMarkSize) * 2. - 1.)) * 0.55);
+  }
+  return m;
+}
 void main() {
   if (vWhole < 0.5 && dot(vQ, vQ) > 1.) discard;
   // glass is drawn into a layer of its own, and only where nothing solid stands in front of it
@@ -260,7 +319,7 @@ void main() {
   oPaint = vColor;
   // a part whose paint the table holds is painted here, a pixel at a time; the rest keep their surfels' own colors
   if (uPaintCell > 0. && vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.) oPaint.rgb = mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x);
-  oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, vBack);
+  oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, uGlass > 0.5 ? vBack : uMark > 0.5 ? markAt(vRest, vRestFacing) : 1.);
   oIds = vIds;
 }`
 
@@ -641,9 +700,9 @@ const INK_FRAG = `#version 300 es
 precision highp float;
 precision highp sampler2D;
 uniform sampler2D uLit, uPaint, uFacing, uIds, uDepthMap;
-uniform float uUnit, uDepth, uCreaseCos, uOwn;
+uniform float uUnit, uDepth, uCreaseCos, uOwn, uEngrave, uKeep, uWeight;
 uniform vec4 uStrength;
-uniform vec3 uInk;
+uniform vec3 uInk, uPen, uPaper;
 uniform vec2 uHalf;
 out vec4 color;
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
@@ -655,6 +714,17 @@ void main() {
   vec4 lit = texelFetch(uLit, p, 0);
   color = lit;
   float z = texelFetch(uDepthMap, p, 0).r;
+  // an engraving is ink on paper: the backdrop is bare paper, and each pixel of the scene takes ink when the light on it
+  // is darker than its mark's own moment (a woodcut the other way: white is cut where the light is brighter)
+  if (uEngrave > 0.5) {
+    if (z >= 1.) { color = vec4(uPaper, 0.); return; }
+    // the picture's brightness, opened up so a dim room still has paper showing; more weight is a darker print
+    float tone = clamp(lum(lit.rgb) * 1.9 / uWeight, 0., 1.), m = texelFetch(uFacing, p, 0).a;
+    bool inked = uEngrave > 3.5 ? tone < 1. - m * 0.92 + 0.08 && tone < 0.92 : tone < m * 0.9;
+    vec3 own = lit.rgb / max(max(lit.r, max(lit.g, lit.b)), 0.05);
+    lit.rgb = inked ? mix(uPen, uPen + own * 0.25, uKeep) : mix(uPaper, uPaper * mix(vec3(1.), own, 0.6), uKeep);
+    color = lit;
+  }
   if (z >= 1. || lit.a > 0.5) return;
   vec4 id = texelFetch(uIds, p, 0);
   int flags = (int(id.a * 255. + 0.5) >> 1) & 15;
@@ -682,6 +752,34 @@ void main() {
   }
   if (line <= 0.) return;
   color = vec4(mix(lit.rgb, uOwn > 0.5 ? lit.rgb * vec3(0.3, 0.28, 0.36) : uInk, line), lit.a);
+}`
+
+// Cut paper: a pixel is in shadow when something clearly nearer stands a few pixels toward the light on the picture.
+// The grain is laid on the world's grid of pixels, so it rides with the scene.
+const CUT_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uLit, uDepthMap;
+uniform vec2 uWay, uHalf;
+uniform float uReach, uSoft, uStrength, uGrain, uUnit, uDepth;
+uniform ivec2 uCell;
+out vec4 color;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), most = ivec2(uHalf * 2.) - 1;
+  vec4 lit = texelFetch(uLit, p, 0);
+  float z = texelFetch(uDepthMap, p, 0).r, gap = 3. * uUnit * uDepth, shade = 0.;
+  int n = int(min(uReach, 16.));
+  for (int k = 1; k <= n; k++) {
+    ivec2 q = p + ivec2(round(uWay * float(k)));
+    if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y) break;
+    if (texelFetch(uDepthMap, q, 0).r < z - gap) { shade = max(shade, 1. - uSoft * float(k - 1) / float(n)); break; }
+  }
+  vec3 c = lit.rgb * (1. - uStrength * shade * (1. - lit.a));
+  ivec2 w = p + uCell;
+  uint h = uint(w.x) * 0x8da6b343u ^ uint(w.y) * 0xd8163841u;
+  h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12;
+  c *= 1. + uGrain * (float(h >> 8) / 16777216. - 0.5) * 0.09;
+  color = vec4(c, lit.a);
 }`
 
 // Glass, drawn over the lit picture a pixel at a time, from the layer the glass surfels were drawn into (the nearest
@@ -891,6 +989,7 @@ export class SurfelView {
   /** The two layers the glass surfels are drawn into: the nearest glass at each pixel, and the nearest behind that. */
   private readonly glassPass: WebGLProgram
   private readonly ink: WebGLProgram
+  private readonly cut: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
   private readonly pane2: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
   private solid = 0
@@ -909,6 +1008,7 @@ export class SurfelView {
   private readonly paints: WebGLTexture
   private hasPaints = false
   private flat = false
+  private mark = { kind: 0, size: 4 }
   private readonly field: WebGLTexture
   private perRow = 512
   private hasField: DistanceField | undefined
@@ -945,6 +1045,7 @@ export class SurfelView {
     this.waterPass = program(gl, FULL_VERT, WATER_FRAG)
     this.glassPass = program(gl, FULL_VERT, GLASS_FRAG)
     this.ink = program(gl, FULL_VERT, INK_FRAG)
+    this.cut = program(gl, FULL_VERT, CUT_FRAG)
     this.wet = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
     this.vao = gl.createVertexArray()!
@@ -1235,6 +1336,8 @@ export class SurfelView {
     gl.uniform1i(this.u(p, 'uPaints'), 4)
     gl.uniform1f(this.u(p, 'uPaintCell'), this.hasPaints ? paintCell : 0)
     gl.uniform1f(this.u(p, 'uPaintFlat'), this.flat ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uMark'), paintCell > 0 ? this.mark.kind : 0)
+    gl.uniform1f(this.u(p, 'uMarkSize'), Math.max(this.mark.size * paintCell, 1e-6))
     gl.uniform3fv(this.u(p, 'uRight'), b.right)
     gl.uniform3fv(this.u(p, 'uUp'), b.up)
     gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
@@ -1274,6 +1377,7 @@ export class SurfelView {
     // paint is worked out a pixel at a time wherever the picture itself is drawn (the sun's maps need no paint, bar the glass's)
     const paintCell = f.paint === false ? 0 : unit
     this.flat = !!f.flat
+    this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
     if (glass) {
@@ -1427,7 +1531,11 @@ export class SurfelView {
     }
     // the lines, on the scene itself: before the water and the glass, which are then seen over them
     const ln = f.lines
-    if (ln && (ln.outline > 0 || ln.creases > 0 || ln.parts > 0 || ln.shadows > 0)) {
+    const eg = f.engraving
+    // (an engraving is made of the whole picture, water and glass and all, so there it comes after them)
+    const drawInk = () => {
+      if (!(eg || (ln && (ln.outline > 0 || ln.creases > 0 || ln.parts > 0 || ln.shadows > 0)))) return
+      {
       const ip = this.ink, to = other()
       gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
       gl.viewport(0, 0, width, height)
@@ -1441,10 +1549,44 @@ export class SurfelView {
       gl.uniform1f(this.u(ip, 'uUnit'), unit)
       gl.uniform1f(this.u(ip, 'uDepth'), depth)
       gl.uniform2f(this.u(ip, 'uHalf'), width / 2, height / 2)
-      gl.uniform4f(this.u(ip, 'uStrength'), ln.outline, ln.creases, ln.parts, lighting ? ln.shadows : 0)
-      gl.uniform1f(this.u(ip, 'uCreaseCos'), Math.cos(((ln.creaseAngle ?? 40) * Math.PI) / 180))
-      gl.uniform1f(this.u(ip, 'uOwn'), ln.ink ? 0 : 1)
-      gl.uniform3fv(this.u(ip, 'uInk'), ln.ink ? ln.ink.slice(0, 3) : [0, 0, 0])
+      gl.uniform4f(this.u(ip, 'uStrength'), ln?.outline ?? 0, ln?.creases ?? 0, ln?.parts ?? 0, lighting ? ln?.shadows ?? 0 : 0)
+      gl.uniform1f(this.u(ip, 'uCreaseCos'), Math.cos(((ln?.creaseAngle ?? 40) * Math.PI) / 180))
+      // an engraving's lines are drawn in its own ink
+      const pen = eg ? eg.ink : ln?.ink
+      gl.uniform1f(this.u(ip, 'uOwn'), pen ? 0 : 1)
+      gl.uniform3fv(this.u(ip, 'uInk'), pen ? pen.slice(0, 3) : [0, 0, 0])
+      gl.uniform1f(this.u(ip, 'uEngrave'), eg ? ENGRAVINGS.indexOf(eg.kind) + 1 : 0)
+      gl.uniform3fv(this.u(ip, 'uPen'), eg ? eg.ink.slice(0, 3) : [0, 0, 0])
+      gl.uniform3fv(this.u(ip, 'uPaper'), eg ? eg.paper.slice(0, 3) : [1, 1, 1])
+      gl.uniform1f(this.u(ip, 'uKeep'), eg?.color ?? 0)
+      gl.uniform1f(this.u(ip, 'uWeight'), eg?.weight ?? 1)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      lit = to
+      }
+    }
+    if (!eg) drawInk()
+    // cut paper's shadows and grain, over the lines
+    const co = f.cutout
+    if (co && (co.strength > 0 || co.grain > 0)) {
+      const cp = this.cut, to = other(), a = (co.from * Math.PI) / 180
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(cp)
+      for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth]] as const) {
+        gl.activeTexture(gl.TEXTURE0 + i)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.uniform1i(this.u(cp, name), i)
+      }
+      gl.uniform2f(this.u(cp, 'uWay'), Math.cos(a), Math.sin(a))
+      gl.uniform2f(this.u(cp, 'uHalf'), width / 2, height / 2)
+      gl.uniform1f(this.u(cp, 'uReach'), co.strength > 0 ? co.shadow : 0)
+      gl.uniform1f(this.u(cp, 'uSoft'), co.soft)
+      gl.uniform1f(this.u(cp, 'uStrength'), co.strength)
+      gl.uniform1f(this.u(cp, 'uGrain'), co.grain)
+      gl.uniform1f(this.u(cp, 'uUnit'), unit)
+      gl.uniform1f(this.u(cp, 'uDepth'), depth)
+      gl.uniform2i(this.u(cp, 'uCell'), corner[0], corner[1])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       lit = to
     }
@@ -1488,6 +1630,7 @@ export class SurfelView {
     }
 
     layGlass(wet ? 1 : 0)
+    if (eg) drawInk()
 
     // what falls, over the lit picture and the water
     if (f.fall && f.fall.count > 0) {

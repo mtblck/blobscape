@@ -13,7 +13,7 @@ import { DIORAMAS } from '../diorama/scenes.ts'
 import { SPIKE_SCENES } from './scenes.ts'
 import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
-import { DEFAULT_LIGHT, DEFAULT_LOOK, PIXEL_STYLES, PixelStage, pixelStyle, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
+import { DEFAULT_LIGHT, DEFAULT_LOOK, ENGRAVINGS, PIXEL_STYLES, PixelStage, pixelStyle, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
 import { PALETTES } from '../diorama/scene.ts'
 import type { SpikeCut, SpikeJob } from './cut.worker.ts'
 
@@ -91,12 +91,15 @@ function Spike() {
   const [inked, setInked] = useState(() => params.get('ink') === '1')
   const [flat, setFlat] = useState(() => params.get('flat') === '1')
   const [stepDither, setStepDither] = useState(() => num('stepdither', 0.5))
+  const [cutout, setCutout] = useState(DEFAULT_LOOK.cutout)
+  const [engraving, setEngraving] = useState(DEFAULT_LOOK.engraving)
   const [styleId, setStyleId] = useState(() => pixelStyle(params.get('look')).id)
   /** A style is settings: picking one lays its light and finish over the stage's own, through the same controls as below. */
   const pickStyle = (id: string) => {
     const st = pixelStyle(id), l = { ...DEFAULT_LIGHT, ...(st.light ?? {}) }, k = { ...DEFAULT_LOOK, ...st.look }
     setStyleId(st.id)
     setSteps(l.steps); setStepDither(l.stepDither); setCorners(l.corners); setShift(l.shift); setLampShadow(l.lampShadow)
+    setCutout(k.cutout); setEngraving(k.engraving); setSunPower(l.sunPower); setSkyLight(st.light?.skyLight ?? Math.min(SHADE, 0.45)); setShadows(l.shadows); setLamps(l.lamps); setShafts(l.beams)
     setFlat(k.flat); setDither(k.dither); setLevels(k.levels); setHalo(k.halo)
     setLines(k.lines.outline); setCreases(k.lines.creases); setPartLines(k.lines.parts); setShadowLines(k.lines.shadows); setInked(!!k.lines.ink)
   }
@@ -172,8 +175,8 @@ function Spike() {
   useEffect(() => { if (!OFFSCREEN) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom])
   useEffect(() => {
-    stage.current?.setLook({ size, paint: perPixel, flat, levels, dither, reach, lines: { outline: lines, creases, parts: partLines, shadows: shadowLines, ink: inked ? [0.08, 0.07, 0.1] : undefined }, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
-  }, [size, levels, dither, reach, lines, creases, partLines, shadowLines, inked, flat, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
+    stage.current?.setLook({ size, paint: perPixel, flat, cutout, engraving, levels, dither, reach, lines: { outline: lines, creases, parts: partLines, shadows: shadowLines, ink: inked ? [0.08, 0.07, 0.1] : undefined }, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
+  }, [size, levels, dither, reach, lines, creases, partLines, shadowLines, inked, flat, cutout, engraving, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
   // the stage lights the cut on show itself only when that cut was made with no light in it
   const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, stepDither, shift, ramps, beams: shafts, mist, mistTop } : null)
   useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, stepDither, shift, ramps, shafts, mist, mistTop])
@@ -352,6 +355,25 @@ function Spike() {
       </div>
       <p className="text-xs text-ink-faint">{pixelStyle(styleId).about} A style is settings of the light and the finish, so every control below still adjusts it.</p>
       <Toggle label="Flat paint (each pattern as its commonest color)" checked={flat} onChange={setFlat} />
+      {engraving && (
+        <>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Marks">
+            <span className="text-sm text-ink-soft">Marks</span>
+            {ENGRAVINGS.map((k) => <Chip key={k} small active={engraving.kind === k} onClick={() => setEngraving({ ...engraving, kind: k })}>{k[0].toUpperCase() + k.slice(1)}</Chip>)}
+          </div>
+          <Slider label="Mark spacing" value={engraving.spacing} min={1} max={10} step={0.5} onChange={(v) => setEngraving({ ...engraving, spacing: v })} format={(v) => `${v} px`} />
+          <Slider label="Ink weight" value={engraving.weight} min={0.5} max={1.6} step={0.05} onChange={(v) => setEngraving({ ...engraving, weight: v })} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Their own colors" value={engraving.color} min={0} max={1} step={0.05} onChange={(v) => setEngraving({ ...engraving, color: v })} format={(v) => `${Math.round(v * 100)}%`} />
+        </>
+      )}
+      {cutout && (
+        <>
+          <Slider label="Paper shadow" value={cutout.shadow} min={0} max={16} step={1} onChange={(v) => setCutout({ ...cutout, shadow: v })} format={(v) => `${v} px`} />
+          <Slider label="Shadow strength" value={cutout.strength} min={0} max={1} step={0.05} onChange={(v) => setCutout({ ...cutout, strength: v })} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Light from" value={cutout.from} min={0} max={359} step={5} onChange={(v) => setCutout({ ...cutout, from: v })} format={(v) => `${v}°`} />
+          <Slider label="Paper grain" value={cutout.grain} min={0} max={1} step={0.05} onChange={(v) => setCutout({ ...cutout, grain: v })} format={(v) => `${Math.round(v * 100)}%`} />
+        </>
+      )}
       <p className="text-xs text-ink-faint">Lines, a pixel wide on the art's own grid: every style draws its lines through these four.</p>
       <Slider label="Outlines" value={lines} min={0} max={1} step={0.05} onChange={setLines} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Where a thing ends in front of something further off." />
       <Slider label="Creases" value={creases} min={0} max={1} step={0.05} onChange={setCreases} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Where a surface turns sharply." />

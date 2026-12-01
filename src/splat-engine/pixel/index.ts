@@ -16,5 +16,6 @@ export { PixelStage, DEFAULT_LIGHT, DEFAULT_LOOK, type PixelInfo, type PixelLigh
 export { PIXEL_STYLES, pixelStyle, type PixelStyle } from './styles.ts'
 export { cutPixelScene, pixelSceneBuffers, type PixelCutOptions, type PixelCutSource, type PixelScene } from './cut.ts'
 export { basisOf, eyeOf, panned, pixelOf, snapped, turnStep, type Basis, type IsoView, type Vec3 } from './camera.ts'
-export type { GlassLook, Lamp, LineLook, WaterLook, WindowBeam } from './renderer.ts'
+export { ENGRAVINGS } from './renderer.ts'
+export type { CutoutLook, EngravingLook, GlassLook, Lamp, LineLook, WaterLook, WindowBeam } from './renderer.ts'
 export type { Rgb } from './grade.ts'
