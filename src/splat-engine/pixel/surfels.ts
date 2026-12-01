@@ -218,3 +218,62 @@ export interface WaterInfo {
   /** A ball of radius `r` round the rest point `at`, riding the bone at index `bone`. */
   bodies: { bone: number; at: [number, number, number]; r: number }[]
 }
+
+/** What a loose thing is made of, as the stage takes it: blobs in their rest pose, the bones that carry them, and how much each glows (a byte a blob). An engine `Actor` is one. */
+export interface LooseActor {
+  blobs: { count: number; center: ArrayLike<number>; scale: ArrayLike<number>; quat: ArrayLike<number>; color: ArrayLike<number>; opacity: ArrayLike<number> }
+  skin: { joints: ArrayLike<number>; weights: ArrayLike<number> }
+  skeleton: { matrix: ArrayLike<number> }
+  glow?: ArrayLike<number>
+  /** Weather (clouds, rain, snow) and what lies on the scene: these glow only to keep their own color, so they give no light. */
+  weather?: boolean
+  lies?: boolean
+}
+/** Loose blobs fainter than this are not drawn. */
+export const LOOSE_FROM = 0.03
+
+/**
+ * Loose things as surfels where they stand now: what plays over a scene and is made again or moved every frame (a
+ * fire's flames, clouds, snow lying, the moon and stars), so not part of the cut. Each blob is carried whole by its
+ * heaviest bone, on the CPU, and written as a surfel on bone 0 of a skeleton that stands still; slot 13 is how much
+ * light it gives, slot 14 how solid it is and slot 15 how much it keeps its own color whatever the light, each 0 to 1. Records are written from `at` (a count of surfels) and the count after
+ * them is given back; `out` must have room for every blob.
+ */
+export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
+  const { center, scale, quat, color, opacity } = a.blobs, m = a.skeleton.matrix, { joints, weights } = a.skin
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+  for (let i = 0; i < a.blobs.count; i++) {
+    if (opacity[i] < LOOSE_FROM) continue
+    let first = 0
+    for (let k = 1; k < 4; k++) if (weights[i * 4 + k] > weights[i * 4 + first]) first = k
+    const b = joints[i * 4 + first] * 16
+    // a bone sized to nothing hides what it carries
+    if (m[b] * m[b] + m[b + 1] * m[b + 1] + m[b + 2] * m[b + 2] < 1e-10) continue
+    const x = quat[i * 4], y = quat[i * 4 + 1], z = quat[i * 4 + 2], w = quat[i * 4 + 3]
+    const cols = [
+      [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+      [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+      [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
+    ]
+    const s = [scale[i * 3], scale[i * 3 + 1], scale[i * 3 + 2]]
+    const thin = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
+    let u = (thin + 1) % 3, v = (thin + 2) % 3
+    if (s[v] > s[u]) [u, v] = [v, u]
+    const o = at * SURFEL_FLOATS, cx = center[i * 3], cy = center[i * 3 + 1], cz = center[i * 3 + 2]
+    for (let k = 0; k < 3; k++) {
+      out[o + k] = m[b + k] * cx + m[b + 4 + k] * cy + m[b + 8 + k] * cz + m[b + 12 + k]
+      out[o + 4 + k] = (m[b + k] * cols[u][0] + m[b + 4 + k] * cols[u][1] + m[b + 8 + k] * cols[u][2]) * s[u]
+      out[o + 8 + k] = (m[b + k] * cols[v][0] + m[b + 4 + k] * cols[v][1] + m[b + 8 + k] * cols[v][2]) * s[v]
+    }
+    out[o + 3] = packBones(0, 0, 1)
+    out[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
+    out[o + 11] = 0
+    out[o + 12] = packKind(KIND.surface, 0)
+    const glow = (a.glow?.[i] ?? 0) / 255
+    out[o + 13] = a.weather || a.lies ? 0 : glow
+    out[o + 14] = Math.min(1, opacity[i])
+    out[o + 15] = glow
+    at++
+  }
+  return at
+}

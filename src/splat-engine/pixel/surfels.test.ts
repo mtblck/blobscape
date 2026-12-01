@@ -4,6 +4,7 @@ import { Blobs } from '../../splat-core/blobs.ts'
 import { Skeleton } from '../rig.ts'
 import type { Built } from '../body.ts'
 import { FLAG, KIND, SURFEL_FLOATS, distanceField, packBones, packColor, packIds, packKind, surfelsOf } from './surfels.ts'
+import { looseSurfels as loose_ } from './surfels.ts'
 
 function built(list: { center: number[]; scale: number[]; quat: number[]; color: number[]; opacity: number; joints: number[]; weights: number[] }[]): Built {
   const blobs = new Blobs(list.length)
@@ -82,4 +83,22 @@ test('the distance field is 0 inside a shape, grows with distance and stops at i
   assert.ok(at(0, 1.08, 0) > at(0, 1.02, 0) - 1e-9)
   assert.ok(f.reach > 0 && Math.max(...f.data) <= 255)
   assert.equal(distanceField([]), undefined)
+})
+
+test('loose things are written where their bones stand, and what a bone has sized to nothing is left out', () => {
+  const blobs = { count: 3, center: [1, 0, 0, 0, 2, 0, 0, 0, 3], scale: [0.1, 0.2, 0.01, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1], quat: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], color: [1, 0, 0, 0, 1, 0, 0, 0, 1], opacity: [1, 0.5, 0.01] }
+  const skin = { joints: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], weights: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] }
+  const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+  // bone 0 moved 10 along x, bone 1 sized to nothing
+  const matrix = [...id, 10, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+  const out = new Float32Array(3 * 16)
+  const n = loose_({ blobs, skin, skeleton: { matrix }, glow: [255, 0, 0] }, out)
+  assert.equal(n, 1)
+  assert.deepEqual([out[0], out[1], out[2]], [11, 0, 0])
+  // its long axis is the 0.2 one (y), its short the 0.1 one (x)
+  assert.ok(Math.abs(out[5] - 0.2) < 1e-6 && Math.abs(Math.abs(out[8]) - 0.1) < 1e-6)
+  assert.equal(out[13], 1); assert.equal(out[14], 1)
+  // weather glows only to keep its color
+  loose_({ blobs, skin, skeleton: { matrix }, glow: [255, 0, 0], weather: true }, out)
+  assert.equal(out[13], 0); assert.equal(out[15], 1)
 })

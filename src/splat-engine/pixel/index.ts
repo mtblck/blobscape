@@ -21,3 +21,4 @@ export type { ClayLook, CutoutLook, EngravingLook, GlassLook, StrokeLook, Lamp, 
 export type { Rgb } from './grade.ts'
 export { SCREENS } from './screens.ts'
 export type { AnaglyphScreen, BlueprintScreen, ChalkScreen, CrossStitchScreen, CrtScreen, LinoScreen, PencilScreen, RisoScreen, GlitchScreen, HalftoneScreen, KnitScreen, MosaicScreen, NeonScreen, ScreenLook, TextScreen, ThermalScreen, WashScreen } from './screens.ts'
+export type { LooseActor } from './surfels.ts'

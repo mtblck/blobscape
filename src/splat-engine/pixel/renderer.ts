@@ -216,6 +216,8 @@ export interface WaterBody { x: number; z: number; r: number; over: number }
 /** A drop landing: where, its half width and its depth. */
 export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
+/** Surfels a row of the loose things' table. */
+export const LOOSE_ROW = 256
 export const MAX_LAMPS = 16
 export const MAX_BODIES = 16
 export const MAX_DROPS = 8
@@ -421,6 +423,35 @@ void main() {
   }
   oFacing = vec4(facing * 0.5 + 0.5, uGlass > 0.5 ? vBack : uMark > 0.5 ? markAt(vRest, vRestFacing) : 1.);
   oIds = vIds;
+}`
+
+// Loose things over the lit picture: each a disc in its own color, hidden by what the scene has in front of it. What
+// glows is soft toward its edge and adds its light; the rest is laid over, dimmed by the light of the moment. With
+// \`uOnlyGlow\` only how much each pixel glows is written (the picture's fourth number, which the halo is made from).
+const LOOSE_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uSolid;
+uniform vec3 uTint;
+uniform float uOnlyGlow, uGlowGain;
+in vec2 vQ;
+in vec4 vColor;
+in vec3 vNormal;
+flat in float vWhole, vBack;
+flat in vec4 vIds;
+flat in int vMaterial;
+flat in vec2 vDress;
+flat in vec3 vRestFacing;
+in vec3 vRest;
+out vec4 color;
+void main() {
+  float r2 = dot(vQ, vQ);
+  if (vWhole < 0.5 && r2 > 1.) discard;
+  if (gl_FragCoord.z >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
+  float glow = vColor.a, a = vDress.x * mix(1., vWhole > 0.5 ? 1. : 1. - r2 * 0.75, glow);
+  if (uOnlyGlow > 0.5) { color = vec4(0., 0., 0., glow * a); return; }
+  // premultiplied: what glows covers less than it adds
+  color = vec4(vColor.rgb * mix(mix(uTint, vec3(1.), vDress.y), vec3(uGlowGain), glow) * a, a * (1. - 0.6 * glow));
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1104,6 +1135,12 @@ export class SurfelView {
   /** The two layers the glass surfels are drawn into: the nearest glass at each pixel, and the nearest behind that. */
   private readonly glassPass: WebGLProgram
   private readonly ink: WebGLProgram
+  /** Loose things (fires, clouds, snow lying): their program, their surfels where they stand now, how many, and one bone that stands still. */
+  private readonly loose: WebGLProgram
+  private readonly looseTable: WebGLTexture
+  private readonly still: WebGLTexture
+  private looseCount = 0
+  private looseRows = 0
   private readonly cut: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
   private readonly pane2: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
@@ -1162,6 +1199,10 @@ export class SurfelView {
     this.waterPass = program(gl, FULL_VERT, WATER_FRAG)
     this.glassPass = program(gl, FULL_VERT, GLASS_FRAG)
     this.ink = program(gl, FULL_VERT, INK_FRAG)
+    this.loose = program(gl, VERT, LOOSE_FRAG)
+    this.looseTable = this.texture()
+    this.still = this.texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))
     this.cut = program(gl, FULL_VERT, CUT_FRAG)
     this.wet = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
@@ -1400,6 +1441,21 @@ export class SurfelView {
    * taken away for the view's sake (a room's cut-away walls): the sun's depth map is drawn with it, so a wall the view
    * hides still keeps the sun out. Left out, the sun sees what the view sees.
    */
+  /**
+   * Loose things where they stand now (surfels.ts `looseSurfels`): `count` records at the front of `data`, which must be
+   * whole rows of the table long (`LOOSE_ROW` surfels a row). Sent up every frame they move.
+   */
+  setLoose(data: Float32Array, count: number) {
+    const gl = this.gl, rows = Math.ceil(count / LOOSE_ROW)
+    this.looseCount = count
+    if (!count) return
+    gl.bindTexture(gl.TEXTURE_2D, this.looseTable)
+    const part = data.subarray(0, rows * LOOSE_ROW * SURFEL_FLOATS)
+    if (rows !== this.looseRows) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LOOSE_ROW * 4, rows, 0, gl.RGBA, gl.FLOAT, part)
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LOOSE_ROW * 4, rows, gl.RGBA, gl.FLOAT, part)
+    this.looseRows = rows
+  }
+
   setBones(matrix: Float32Array, count: number, whole?: Float32Array) {
     const gl = this.gl
     for (const [t, m] of [[this.bones, matrix], [this.bonesWhole, whole]] as const) {
@@ -1759,6 +1815,47 @@ export class SurfelView {
     }
 
     layGlass(wet ? 1 : 0)
+
+    // loose things (fires, clouds, snow lying, the moon and stars), over the lit picture where the scene does not hide them
+    if (this.looseCount) {
+      const lp = this.loose
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.useProgram(lp)
+      gl.disable(gl.DEPTH_TEST)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+      for (const [i, name, t] of [[0, 'uBones', this.still], [1, 'uSurfels', this.looseTable], [2, 'uSolid', this.art.depth]] as const) {
+        gl.activeTexture(gl.TEXTURE0 + i)
+        gl.bindTexture(gl.TEXTURE_2D, t)
+        gl.uniform1i(this.u(lp, name), i)
+      }
+      gl.uniform1i(this.u(lp, 'uPerRow'), LOOSE_ROW)
+      gl.uniform1i(this.u(lp, 'uFirst'), 0)
+      gl.uniform1f(this.u(lp, 'uGlass'), 0)
+      gl.uniform3fv(this.u(lp, 'uRight'), b.right)
+      gl.uniform3fv(this.u(lp, 'uUp'), b.up)
+      gl.uniform3fv(this.u(lp, 'uFwd'), b.fwd)
+      gl.uniform3fv(this.u(lp, 'uOrigin'), origin)
+      gl.uniform1f(this.u(lp, 'uInvUnit'), 1 / unit)
+      gl.uniform1f(this.u(lp, 'uDepth'), depth)
+      gl.uniform1f(this.u(lp, 'uReach'), f.reach)
+      gl.uniform2f(this.u(lp, 'uHalf'), width / 2, height / 2)
+      // what does not glow is as bright as the light of the moment leaves it
+      gl.uniform3fv(this.u(lp, 'uTint'), lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, lighting.ambient[k] + 0.5 * lighting.sunColor[k])) ** (1 / 2.2)) : [1, 1, 1])
+      gl.uniform1f(this.u(lp, 'uGlowGain'), 1.2)
+      gl.bindVertexArray(this.vao)
+      // the colors, then how much each pixel glows, which the halo is made from
+      gl.colorMask(true, true, true, false)
+      gl.uniform1f(this.u(lp, 'uOnlyGlow'), 0)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.looseCount)
+      gl.colorMask(false, false, false, true)
+      gl.uniform1f(this.u(lp, 'uOnlyGlow'), 1)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.looseCount)
+      gl.colorMask(true, true, true, true)
+      gl.bindVertexArray(null)
+      gl.disable(gl.BLEND)
+    }
     if (eg) drawInk()
 
     // what falls, over the lit picture and the water

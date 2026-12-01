@@ -132,7 +132,8 @@ export class ScenePlayer {
   private fireClock = 0
   private out = 0
 
-  constructor(scene: PlayedScene, built: Built, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, beams, clouds, floats = true, pokes = true, lights = true, steps }: PlayerOptions = {}) {
+  /** `built` is the scene's cut, of which only its bones are asked. */
+  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, beams, clouds, floats = true, pokes = true, lights = true, steps }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
     this.scene = scene
     this.dressed = dressed

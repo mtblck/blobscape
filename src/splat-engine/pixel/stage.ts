@@ -1,9 +1,9 @@
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
-import { SurfelView, type ClayLook, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
+import { LOOSE_ROW, SurfelView, type ClayLook, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import type { WaterInfo } from './surfels.ts'
+import { SURFEL_FLOATS, looseSurfels, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import type { PixelStyle } from './styles.ts'
 
@@ -195,6 +195,10 @@ export class PixelStage {
   private frames = 0
   private since = performance.now()
   private state: PixelInfo = { surfels: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
+  private extras: LooseActor[] = []
+  private loose = new Float32Array(0)
+  private hostLights: Lamp[] | undefined
+  private hostDim: Vec3 = [1, 1, 1]
   /** Called after each frame the stage draws by itself. */
   onFrame: ((info: PixelInfo) => void) | undefined
 
@@ -218,8 +222,40 @@ export class PixelStage {
     this.player = player
     this.skeleton = new Skeleton(scene.bones)
     this.drops = []
+    this.hostLights = undefined
+    this.hostDim = [1, 1, 1]
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
+    this.dirty = true
+  }
+
+  /** Another player for the cut on show (the same scene under other weather, say): the view stays where it is. */
+  setPlayer(player: PixelPlayer) {
+    this.player = player
+    this.dirty = true
+  }
+
+  /**
+   * Loose things played over the scene, each an engine `Actor` (blobs, the bones that carry them, what glows): a fire's
+   * flames, clouds, snow lying, the moon and stars, a sky effect. They are not part of the cut: each frame they are drawn
+   * where their bones stand, in their own colors, hidden by what the scene has in front of them. A scene player's
+   * `extras` are these (`ScenePlayer`, made with `water: null` and `beams: null`, since the stage has its own).
+   */
+  setExtras(actors: readonly LooseActor[]) {
+    this.extras = [...actors]
+    this.dirty = true
+  }
+
+  /** A scene player's host: an actor it has changed is drawn again (loose things are read afresh every frame). */
+  reshape() { this.dirty = true }
+
+  /**
+   * A scene player's host: the lamps of the moment (in place of the player's `lights`) and the light from all round,
+   * which dims the sun and the sky's light as a time of day or a storm does (1 for full). `setScene` forgets them.
+   */
+  setLights(lights: readonly Lamp[], ambient: number | readonly number[] = 1) {
+    this.hostLights = lights.map((l) => ({ position: l.position, color: l.color, range: l.range }))
+    this.hostDim = typeof ambient === 'number' ? [ambient, ambient, ambient] : [ambient[0], ambient[1], ambient[2]]
     this.dirty = true
   }
 
@@ -352,10 +388,10 @@ export class PixelStage {
     return {
       sun: [Math.sin(a) * Math.cos(h), Math.sin(h), Math.cos(a) * Math.cos(h)],
       // a warm sun over a sky a little its own color; together about what a description's baked light adds up to
-      sunColor: [1, 0.95, 0.85].map((c) => c * (1 - l.skyLight) * 1.5 * l.sunPower) as Vec3,
-      ambient: sky.map((c) => c * l.skyLight) as Vec3,
+      sunColor: [1, 0.95, 0.85].map((c, k) => c * (1 - l.skyLight) * 1.5 * l.sunPower * this.hostDim[k]) as Vec3,
+      ambient: sky.map((c, k) => c * l.skyLight * this.hostDim[k]) as Vec3,
       shadow: l.shadows,
-      lamps: l.lamps > 0 ? (p.lights?.(t) ?? []).map((x) => ({ ...x, color: x.color.map((c) => c * l.lamps) })) : [],
+      lamps: l.lamps > 0 ? (this.hostLights ?? p.lights?.(t) ?? []).map((x) => ({ ...x, color: x.color.map((c) => c * l.lamps) })) : [],
       glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
     }
@@ -381,11 +417,20 @@ export class PixelStage {
       if (p.cutAway) {
         sk.update()
         whole = sk.matrix.slice()
-        p.pose(sk, t)
         p.cutAway(sk, eyeOf(iso, p.view.distance))
       }
       sk.update()
       v.setBones(sk.matrix, sk.bones.length, whole)
+    }
+    // loose things, read where their bones stand now (whatever poses them has run with the scene's pose)
+    if (this.extras.length || this.loose.length) {
+      let most = 0
+      for (const a of this.extras) most += a.blobs.count
+      const room = Math.ceil(most / LOOSE_ROW) * LOOSE_ROW * SURFEL_FLOATS
+      if (this.loose.length < room) this.loose = new Float32Array(room)
+      let n = 0
+      for (const a of this.extras) n = looseSurfels(a, this.loose, n)
+      v.setLoose(this.loose, n)
     }
     // the water moves on by the real time since the last frame while the scene plays (a check steps it itself)
     const wi = this.scene?.water, fall = o.weather && o.weather.amount > 0 ? o.weather : undefined
