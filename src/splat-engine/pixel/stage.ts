@@ -1,7 +1,7 @@
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
-import { SurfelView, type CutoutLook, type EngravingLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
+import { SurfelView, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import type { PixelStyle } from './styles.ts'
@@ -100,6 +100,8 @@ export interface PixelLook {
   cutout: CutoutLook | undefined
   /** The picture as ink on paper in marks attached to the surfaces; or the picture as it is lit. */
   engraving: EngravingLook | undefined
+  /** Paint laid in brush strokes along each surface; or paint a pixel at a time. */
+  strokes: StrokeLook | undefined
 }
 
 /** A stage's view: what it looks at, the way it looks from in degrees, and how far it is zoomed in (1 as the scene starts). */
@@ -136,6 +138,7 @@ export const DEFAULT_LOOK: PixelLook = {
   weather: undefined,
   cutout: undefined,
   engraving: undefined,
+  strokes: undefined,
 }
 
 /** How many times its own color a glowing thing is drawn. */
@@ -382,7 +385,7 @@ export class PixelStage {
     }
     this.lastDrawn = now
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving,
+      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)
     const c = this.canvas

@@ -32,6 +32,16 @@ export const PIXEL_STYLES: PixelStyle[] = [
     look: { flat: true, dither: 0, levels: 256, halo: 0.25, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, cutout: { shadow: 5, strength: 0.5, soft: 0.5, from: 90, grain: 1 } },
   },
   {
+    id: 'oil', label: 'Painted: oil', about: 'Thick strokes laid along each form, each a color of its own with a ridge that catches the light.',
+    light: { steps: 5, stepDither: 0, shift: 0.9, corners: 0.5 },
+    look: { dither: 0, levels: 256, halo: 0.5, strokes: { kind: 'oil', length: 9, width: 3, vary: 0.8, ridges: 0.8 } },
+  },
+  {
+    id: 'gouache', label: 'Painted: gouache', about: 'Short flat strokes of matte paint, a little chalky, breaking up at their ends as a dry brush does.',
+    light: { steps: 3, stepDither: 0, shift: 0.5, corners: 0.3 },
+    look: { dither: 0, levels: 256, halo: 0.3, strokes: { kind: 'gouache', length: 5, width: 3, vary: 0.5, ridges: 0 } },
+  },
+  {
     id: 'engraving', label: 'Engraving', about: 'Ink on paper: lines that run round each form and thicken as the light falls, with a second set across them in deep shade.',
     light: { steps: 0, shift: 0, corners: 0.8 },
     look: { dither: 0, levels: 256, halo: 0, lines: { outline: 1, creases: 0.7, parts: 0.5, shadows: 0 }, engraving: { kind: 'crosshatching', spacing: 4, ink: [0.1, 0.09, 0.12], paper: [0.94, 0.91, 0.84], color: 0, weight: 1 } },

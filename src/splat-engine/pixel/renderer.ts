@@ -41,6 +41,8 @@ export interface Finish {
   cutout?: CutoutLook
   /** The picture as ink on paper, in marks attached to the surfaces; left out, the picture as it is lit. */
   engraving?: EngravingLook
+  /** Paint laid in brush strokes along each surface; left out, paint a pixel at a time. */
+  strokes?: StrokeLook
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
@@ -117,6 +119,22 @@ export interface LineLook {
   creaseAngle?: number
   /** The ink, sRGB 0 to 1; left out, each line is a darker shade of what it is drawn on. */
   ink?: readonly number[]
+}
+
+/**
+ * Brush strokes: each surface is ruled into strokes that run along it, and a stroke is one color, the paint found at
+ * its middle, so paint gathers into masses as a painter lays it.
+ */
+export interface StrokeLook {
+  /** Gouache: matte, flat strokes that break up toward their ends. Oil: a ridge down each stroke and a bead along its edges. */
+  kind: 'gouache' | 'oil'
+  /** A stroke's length and width, in art pixels. */
+  length: number
+  width: number
+  /** How much one stroke differs from the next in lightness and warmth, 0 to 1. */
+  vary: number
+  /** How strong oil's ridges are, 0 to 1. */
+  ridges: number
 }
 
 /** The kinds of engraving, in the order the surfel pass numbers them from 1. */
@@ -293,7 +311,8 @@ ${PAINT_GLSL}
 layout(location = 0) out vec4 oPaint;
 layout(location = 1) out vec4 oFacing;
 layout(location = 2) out vec4 oIds;
-uniform float uMark, uMarkSize;
+uniform float uMark, uMarkSize, uStroke, uStrokeVary, uStrokeRidge;
+uniform vec2 uStrokeSize;
 // Marks attached to the surface: how dark the light must fall here before this pixel takes ink, 0 (never) to 1 (at
 // once), worked out from where the pixel lies on its part in the rest pose, so the marks ride with what moves and
 // stay put as the view slides. Hatching runs as level lines round an upright form and slantwise over a top; a line is
@@ -318,7 +337,32 @@ void main() {
   if (uPeelGap > 0. && gl_FragCoord.z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
   oPaint = vColor;
   // a part whose paint the table holds is painted here, a pixel at a time; the rest keep their surfels' own colors
-  if (uPaintCell > 0. && vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.) oPaint.rgb = mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x);
+  // Brush strokes laid on the surface: the surface is ruled into strokes that run along it (round an upright form, slantwise
+  // over a top), rows set off from one another, and every pixel of a stroke takes the paint found at the stroke's middle,
+  // so paint gathers into masses of one color. Each stroke is a little lighter or darker and warmer or cooler than the
+  // next, and oil's has a ridge down its middle that catches the light and a darker bead along its edges.
+  vec3 at = vRest;
+  float tone = 1., warm = 0.;
+  if (uStroke > 0.5 && uPaintCell > 0.) {
+    vec3 n = vRestFacing;
+    bool top = abs(n.y) > 0.7;
+    vec3 du = top ? vec3(0.7071, 0., 0.7071) : normalize(vec3(-n.z, 0., n.x) + vec3(1e-5, 0., 0.)), dv = top ? vec3(0.7071, 0., -0.7071) : vec3(0., 1., 0.);
+    float u = dot(vRest, du), v = dot(vRest, dv);
+    float row = floor(v / uStrokeSize.y), along = u / uStrokeSize.x + hash3(int(row), 7, 3), col = floor(along);
+    float fu = along - col, fv = v / uStrokeSize.y - row;
+    // the stroke's middle, back on the surface
+    at = vRest + du * ((0.5 - fu) * uStrokeSize.x) + dv * ((0.5 - fv) * uStrokeSize.y);
+    float h = hash3(int(row), int(col), 21), h2 = hash3(int(col), int(row), 22);
+    tone = 1. + (h - 0.5) * 0.32 * uStrokeVary;
+    warm = (h2 - 0.5) * 0.12 * uStrokeVary;
+    // a ridge down the middle and a bead at the edges (oil); a dry brush breaking up toward a stroke's ends (gouache)
+    tone *= 1. + uStrokeRidge * (0.14 * cos((fv - 0.5) * 6.2831853) - 0.1 * step(0.86, abs(fv - 0.5) * 2.));
+    if (uStroke < 1.5 && abs(fu - 0.5) > 0.36 && hash3(int(gl_FragCoord.x), int(gl_FragCoord.y), int(col)) > 0.55) tone *= 1.1;
+  }
+  if (uStroke > 0.5 && uPaintCell > 0.) {
+    vec3 c = vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0. ? mix(paintAt(vMaterial, at, vRestFacing, vDress.y), vColor.rgb, vDress.x) : vColor.rgb;
+    oPaint.rgb = clamp(c * tone * vec3(1. + warm, 1., 1. - warm), 0., 1.);
+  } else if (uPaintCell > 0. && vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.) oPaint.rgb = mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x);
   oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, uGlass > 0.5 ? vBack : uMark > 0.5 ? markAt(vRest, vRestFacing) : 1.);
   oIds = vIds;
 }`
@@ -1009,6 +1053,7 @@ export class SurfelView {
   private hasPaints = false
   private flat = false
   private mark = { kind: 0, size: 4 }
+  private stroke: StrokeLook | undefined
   private readonly field: WebGLTexture
   private perRow = 512
   private hasField: DistanceField | undefined
@@ -1336,6 +1381,12 @@ export class SurfelView {
     gl.uniform1i(this.u(p, 'uPaints'), 4)
     gl.uniform1f(this.u(p, 'uPaintCell'), this.hasPaints ? paintCell : 0)
     gl.uniform1f(this.u(p, 'uPaintFlat'), this.flat ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uStroke'), paintCell > 0 && this.stroke ? (this.stroke.kind === 'oil' ? 2 : 1) : 0)
+    if (this.stroke) {
+      gl.uniform2f(this.u(p, 'uStrokeSize'), Math.max(this.stroke.length * paintCell, 1e-6), Math.max(this.stroke.width * paintCell, 1e-6))
+      gl.uniform1f(this.u(p, 'uStrokeVary'), this.stroke.vary)
+      gl.uniform1f(this.u(p, 'uStrokeRidge'), this.stroke.kind === 'oil' ? this.stroke.ridges : 0)
+    }
     gl.uniform1f(this.u(p, 'uMark'), paintCell > 0 ? this.mark.kind : 0)
     gl.uniform1f(this.u(p, 'uMarkSize'), Math.max(this.mark.size * paintCell, 1e-6))
     gl.uniform3fv(this.u(p, 'uRight'), b.right)
@@ -1377,6 +1428,7 @@ export class SurfelView {
     // paint is worked out a pixel at a time wherever the picture itself is drawn (the sun's maps need no paint, bar the glass's)
     const paintCell = f.paint === false ? 0 : unit
     this.flat = !!f.flat
+    this.stroke = f.strokes
     this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
