@@ -26,6 +26,11 @@ export const PIXEL_STYLES: PixelStyle[] = [
     look: { flat: true, dither: 0, levels: 256, halo: 0.35, lines: { outline: 1, creases: 0.45, parts: 0.6, shadows: 0 } },
   },
   {
+    id: 'clay', label: 'Claymation', about: 'Modelled in clay and shot a frame at a time: soft flat colors, thumbprints the light falls into, and a little boil from frame to frame.',
+    light: { steps: 0, shift: 0.4, corners: 1, skyLight: 0.55, lampShadow: 1 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0.4, hold: 12, clay: { prints: 0.9, size: 9, boil: 0.5 } },
+  },
+  {
     id: 'cutout', label: 'Paper cutout', about: 'Flat sheets of colored paper laid one over another, each casting a shadow on the sheet behind.',
     // paper is lit evenly: the picture's depth comes from the shadows between its layers
     light: { skyLight: 1, sunPower: 0, shadows: 0, lamps: 0.15, lampShadow: 0, corners: 0, steps: 0, shift: 0, beams: 0 },
@@ -136,6 +141,46 @@ export const PIXEL_STYLES: PixelStyle[] = [
   {
     id: 'anaglyph', label: '3D glasses', about: 'Red and cyan pictures slid apart by depth, which come together through 3D glasses.',
     look: { dither: 0, levels: 256, screen: { kind: 'anaglyph', depth: 10, pop: 0.3, colors: 'balanced' } },
+  },
+  {
+    id: 'riso', label: 'Risograph', about: 'Printed in three bright inks, pink, blue and yellow, each a grainy layer a little off true over the others.',
+    light: { steps: 0, corners: 0.4, skyLight: 0.7 },
+    look: { dither: 0, levels: 256, halo: 0.3, screen: { kind: 'riso', inks: [[1, 0.28, 0.55], [0, 0.35, 0.72], [1, 0.86, 0.1]], paper: [0.96, 0.94, 0.88], grain: 0.8, shift: 1, strength: 1 } },
+  },
+  {
+    id: 'linocut', label: 'Linocut', about: 'Cut in lino and printed in one ink: the lights gouged away, white lines cut round every thing, flecks left where the cutter skipped.',
+    light: { steps: 0, shift: 0, corners: 0.7 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'lino', ink: [0.08, 0.09, 0.14], paper: [0.95, 0.92, 0.85], cut: 0.5, gouge: 5, chatter: 0.6, under: 0, underInk: [0.85, 0.42, 0.25] } },
+  },
+  {
+    id: 'linocut2', label: 'Linocut: two blocks', about: 'A linocut with a second block printed under the first in a warm ink for the middle tones.',
+    light: { steps: 0, shift: 0, corners: 0.7 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'lino', ink: [0.08, 0.09, 0.14], paper: [0.95, 0.92, 0.85], cut: 0.36, gouge: 5, chatter: 0.5, under: 0.62, underInk: [0.87, 0.5, 0.3] } },
+  },
+  {
+    id: 'pencil', label: 'Pencil', about: 'A pencil drawing: hatching that comes in set by set as the picture darkens, catching on the paper.',
+    light: { steps: 0, shift: 0, corners: 0.7 },
+    look: { dither: 0, levels: 256, halo: 0, screen: { kind: 'pencil', spacing: 4, soft: 0, lines: 0.9, color: 0, lead: [0.2, 0.2, 0.23], paper: [0.96, 0.95, 0.91] } },
+  },
+  {
+    id: 'colorpencil', label: 'Colored pencil', about: 'The same hatching in the color of each thing drawn.',
+    light: { steps: 0, shift: 0.4, corners: 0.5, skyLight: 0.7 },
+    look: { dither: 0, levels: 256, halo: 0, screen: { kind: 'pencil', spacing: 3, soft: 0.25, lines: 0.6, color: 1, lead: [0.2, 0.2, 0.23], paper: [0.97, 0.96, 0.92] } },
+  },
+  {
+    id: 'charcoal', label: 'Charcoal', about: 'Broad smudged tone rubbed into rough paper, with heavy lines.',
+    light: { steps: 0, shift: 0, corners: 0.8 },
+    look: { dither: 0, levels: 256, halo: 0, screen: { kind: 'pencil', spacing: 6, soft: 1, lines: 1, color: 0, lead: [0.09, 0.09, 0.1], paper: [0.93, 0.91, 0.86] } },
+  },
+  {
+    id: 'crossstitch', label: 'Cross-stitch', about: 'Embroidered on cloth: a cross of thread a square, in a few shades a color.',
+    light: { steps: 3, stepDither: 0, corners: 0.2, skyLight: 0.9, lamps: 0.3 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'crossstitch', stitch: 6, shades: 5, cloth: [0.93, 0.9, 0.82], fill: false } },
+  },
+  {
+    id: 'chalk', label: 'Chalkboard', about: 'Drawn in chalk on a board: dusty lines round every thing, the lights rubbed in with the side of the stick.',
+    light: { steps: 0, shift: 0, corners: 0.5 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'chalk', board: [0.13, 0.2, 0.17], width: 1.5, fill: 0.8, color: 0.6 } },
   },
 ]
 

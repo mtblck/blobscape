@@ -95,13 +95,15 @@ function Spike() {
   const [engraving, setEngraving] = useState(DEFAULT_LOOK.engraving)
   const [strokes, setStrokes] = useState(DEFAULT_LOOK.strokes)
   const [screen, setScreen] = useState(DEFAULT_LOOK.screen)
+  const [clay, setClay] = useState(DEFAULT_LOOK.clay)
+  const [hold, setHold] = useState(DEFAULT_LOOK.hold)
   const [styleId, setStyleId] = useState(() => pixelStyle(params.get('look')).id)
   /** A style is settings: picking one lays its light and finish over the stage's own, through the same controls as below. */
   const pickStyle = (id: string) => {
     const st = pixelStyle(id), l = { ...DEFAULT_LIGHT, ...(st.light ?? {}) }, k = { ...DEFAULT_LOOK, ...st.look }
     setStyleId(st.id)
     setSteps(l.steps); setStepDither(l.stepDither); setCorners(l.corners); setShift(l.shift); setLampShadow(l.lampShadow)
-    setCutout(k.cutout); setEngraving(k.engraving); setStrokes(k.strokes); setScreen(k.screen); setSunPower(l.sunPower); setSkyLight(st.light?.skyLight ?? Math.min(SHADE, 0.45)); setShadows(l.shadows); setLamps(l.lamps); setShafts(l.beams)
+    setCutout(k.cutout); setEngraving(k.engraving); setStrokes(k.strokes); setScreen(k.screen); setClay(k.clay); setHold(k.hold); setSunPower(l.sunPower); setSkyLight(st.light?.skyLight ?? Math.min(SHADE, 0.45)); setShadows(l.shadows); setLamps(l.lamps); setShafts(l.beams)
     setFlat(k.flat); setDither(k.dither); setLevels(k.levels); setHalo(k.halo)
     setLines(k.lines.outline); setCreases(k.lines.creases); setPartLines(k.lines.parts); setShadowLines(k.lines.shadows); setInked(!!k.lines.ink)
   }
@@ -177,8 +179,8 @@ function Spike() {
   useEffect(() => { if (!OFFSCREEN) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom])
   useEffect(() => {
-    stage.current?.setLook({ size, paint: perPixel, flat, cutout, engraving, strokes, screen, levels, dither, reach, lines: { outline: lines, creases, parts: partLines, shadows: shadowLines, ink: inked ? [0.08, 0.07, 0.1] : undefined }, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
-  }, [size, levels, dither, reach, lines, creases, partLines, shadowLines, inked, flat, cutout, engraving, strokes, screen, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
+    stage.current?.setLook({ size, paint: perPixel, flat, cutout, engraving, strokes, screen, clay, hold, levels, dither, reach, lines: { outline: lines, creases, parts: partLines, shadows: shadowLines, ink: inked ? [0.08, 0.07, 0.1] : undefined }, halo, water: { refract, murk, mirror, foam, caustics }, glass: { bend, tint: glassTint, shine, rim }, weather: falling === 'none' ? undefined : { kind: falling, amount: fallBy, wind } })
+  }, [size, levels, dither, reach, lines, creases, partLines, shadowLines, inked, flat, cutout, engraving, strokes, screen, clay, hold, halo, refract, murk, mirror, foam, caustics, bend, glassTint, shine, rim, falling, fallBy, wind, perPixel])
   // the stage lights the cut on show itself only when that cut was made with no light in it
   const lightUp = () => stage.current?.setLight(cutLive.current ? { sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, stepDither, shift, ramps, beams: shafts, mist, mistTop } : null)
   useEffect(() => { lightUp() }, [sunTurn, sunHeight, sunPower, skyLight, shadows, lamps, lampShadow, corners, steps, stepDither, shift, ramps, shafts, mist, mistTop])

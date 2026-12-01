@@ -1,7 +1,7 @@
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
-import { SurfelView, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
+import { SurfelView, type ClayLook, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
 import type { WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
@@ -103,6 +103,10 @@ export interface PixelLook {
   engraving: EngravingLook | undefined
   /** Paint laid in brush strokes along each surface; or paint a pixel at a time. */
   strokes: StrokeLook | undefined
+  /** Thumbprints pressed into every surface, as clay takes them; or none. */
+  clay: ClayLook | undefined
+  /** Stop motion: the scene is held on this many frames a second; 0 for every frame. */
+  hold: number
   /** A style that is a pass over the finished picture at the screen's own size (dots, letters, tiles, a picture tube); or the art as it is. */
   screen: ScreenLook | undefined
 }
@@ -142,6 +146,8 @@ export const DEFAULT_LOOK: PixelLook = {
   cutout: undefined,
   engraving: undefined,
   strokes: undefined,
+  clay: undefined,
+  hold: 0,
   screen: undefined,
 }
 
@@ -365,7 +371,9 @@ export class PixelStage {
     const iso: IsoView = { target: this.at.target, azimuth: this.at.azimuth, elevation: this.at.elevation, unit }
     const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
     const sk = this.skeleton, now = performance.now()
-    const t = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : 0)
+    const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : 0)
+    // stop motion holds the scene on whole frames
+    const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
     if (sk) {
       p.pose(sk, t)
       // a wall the view has taken away still stands in the sun's way: the light is worked out with every wall in place
@@ -389,7 +397,7 @@ export class PixelStage {
     }
     this.lastDrawn = now
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)

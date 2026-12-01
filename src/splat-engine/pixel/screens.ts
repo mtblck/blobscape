@@ -155,11 +155,74 @@ export interface AnaglyphScreen {
   colors: 'balanced' | 'full' | 'half' | 'gray'
 }
 
+/** A risograph print: a few bright spot inks, each laid as grain and a little off true, one over another on paper. */
+export interface RisoScreen {
+  kind: 'riso'
+  /** The inks, at most three, sRGB 0 to 1: each takes the share of the picture's dark that it can make. */
+  inks: readonly Rgb1[]
+  paper: Rgb1
+  /** How grainy the ink lies, 0 (an even tint) to 1; how far each drum is off true, in CSS pixels; how strong the inks are. */
+  grain: number
+  shift: number
+  strength: number
+}
+
+/** A linocut: one ink where the picture is dark, the lights carved away in gouges, with flecks of ink left where the cutter skipped. */
+export interface LinoScreen {
+  kind: 'lino'
+  ink: Rgb1
+  paper: Rgb1
+  /** How dark a place must be to be left uncut, 0 to 1. */
+  cut: number
+  /** The gouges' spacing, in CSS pixels, and how many flecks are left in what was cut away, 0 to 1. */
+  gouge: number
+  chatter: number
+  /** A second block printed under the first: how dark a place must be for it (0 for none), and its ink. */
+  under: number
+  underInk: Rgb1
+}
+
+/** A drawing in pencil or charcoal: hatching that comes in set by set as the picture darkens, catching on the paper's tooth. */
+export interface PencilScreen {
+  kind: 'pencil'
+  /** The hatching's spacing, in CSS pixels. */
+  spacing: number
+  /** 0 a sharp pencil's lines, 1 charcoal: broad smudged tone. */
+  soft: number
+  /** How strong the drawn outlines are, and how much of each thing's own color the marks take, 0 to 1. */
+  lines: number
+  color: number
+  lead: Rgb1
+  paper: Rgb1
+}
+
+/** Cross-stitch: a cross of thread a square of cloth, in a few shades a color. */
+export interface CrossStitchScreen {
+  kind: 'crossstitch'
+  /** A stitch's square, in CSS pixels. */
+  stitch: number
+  /** Shades of thread a color channel (2 and up). */
+  shades: number
+  cloth: Rgb1
+  /** Whether the backdrop is stitched too, or left as bare cloth. */
+  fill: boolean
+}
+
+/** A chalk drawing on a board: dusty lines round every thing, the lights rubbed in with the side of the stick. */
+export interface ChalkScreen {
+  kind: 'chalk'
+  board: Rgb1
+  /** How wide the lines are, in CSS pixels; how much is rubbed in; how much of each thing's own color the chalk takes, 0 to 1. */
+  width: number
+  fill: number
+  color: number
+}
+
 /** A style that is a pass over the finished picture at the screen's own size. */
-export type ScreenLook = HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen | WashScreen | NeonScreen | KnitScreen | GlitchScreen | AnaglyphScreen
+export type ScreenLook = RisoScreen | LinoScreen | PencilScreen | CrossStitchScreen | ChalkScreen | HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen | WashScreen | NeonScreen | KnitScreen | GlitchScreen | AnaglyphScreen
 
 /** The kinds of screen there are. */
-export const SCREENS = ['halftone', 'text', 'mosaic', 'crt', 'thermal', 'blueprint', 'wash', 'neon', 'knit', 'glitch', 'anaglyph'] as const
+export const SCREENS = ['halftone', 'text', 'mosaic', 'crt', 'thermal', 'blueprint', 'wash', 'neon', 'knit', 'glitch', 'anaglyph', 'riso', 'lino', 'pencil', 'crossstitch', 'chalk'] as const
 
 /** What a screen's shader is handed: two sets of four numbers, two colors and a whole number. */
 export interface ScreenUniforms { a: number[]; b: number[]; c0: Rgb1; c1: Rgb1; mode: number; /** Up to `SCREEN_COLORS` more colors, and up to `SCREEN_INTS` whole numbers. */ colors?: readonly Rgb1[]; ints?: readonly number[] }
@@ -181,6 +244,11 @@ export function screenUniforms(s: ScreenLook): ScreenUniforms {
     case 'neon': return { a: [s.reach, s.glow, s.body, s.pace], b: [0, 0, 0, 0], c0: s.ground, c1: ZERO, mode: 0 }
     case 'knit': return { a: [s.stitch, 0, 0, 0], b: [0, 0, 0, 0], c0: ZERO, c1: ZERO, mode: 0, colors: s.yarns.slice(0, SCREEN_COLORS) }
     case 'glitch': return { a: [s.bursts, s.strength, s.split, s.blocks], b: [s.pace, 0, 0, 0], c0: ZERO, c1: ZERO, mode: 0 }
+    case 'riso': return { a: [s.grain, s.shift, 0, s.strength], b: [0, 0, 0, 0], c0: s.paper, c1: ZERO, mode: 0, colors: s.inks.slice(0, 3) }
+    case 'lino': return { a: [s.cut, s.gouge, s.chatter, 0], b: [s.under, 0, 0, 0], c0: s.paper, c1: s.ink, mode: 0, colors: [s.underInk] }
+    case 'pencil': return { a: [s.spacing, s.soft, s.lines, s.color], b: [0, 0, 0, 0], c0: s.paper, c1: s.lead, mode: 0 }
+    case 'crossstitch': return { a: [s.stitch, s.shades, 0, 0], b: [0, 0, 0, 0], c0: s.cloth, c1: ZERO, mode: s.fill ? 1 : 0 }
+    case 'chalk': return { a: [s.width, s.fill, s.color, 0], b: [0, 0, 0, 0], c0: s.board, c1: ZERO, mode: 0 }
     case 'anaglyph': return { a: [s.depth, s.pop, 0, 0], b: [0, 0, 0, 0], c0: ZERO, c1: ZERO, mode: ['balanced', 'full', 'half', 'gray'].indexOf(s.colors) }
   }
 }
@@ -654,5 +722,131 @@ void main() {
   color = vec4(clamp(c, 0., 1.), 1.);
 }`
 
+const RISO = `${HEAD}
+${EDGES}
+void main() {
+  vec2 d = gl_FragCoord.xy, css = d / uRatio;
+  vec3 c = uC0;
+  for (int i = 0; i < 3; i++) {
+    if (i >= uColorCount) break;
+    // each drum is a little off true
+    float turn = float(i) * 2.1 + 0.5;
+    vec2 at = d + uA.y * uRatio * vec2(cos(turn), sin(turn));
+    // how much of this ink the picture (lifted, since rooms are dim and these inks are bright) asks for: the dark it
+    // shows in what this ink soaks up
+    vec3 soaks = 1. - uColors[i];
+    float want = pow(clamp(dot(1. - min(artSmooth(at) * 1.7 + 0.04, 1.), soaks) / max(soaks.r + soaks.g + soaks.b, 1e-3), 0., 1.), 1.15) * uA.w;
+    // soy ink through a stencil lies as grain, not as a flat tint, and the drum inks unevenly
+    float grain = hash(floor(at / max(1., floor(uRatio + 0.5))) + float(i) * 31.) * 0.75 + noise(css * 0.3 + float(i) * 9.) * 0.25;
+    float cover = mix(want, smoothstep(grain - 0.3, grain + 0.3, want * 1.1 - 0.05), uA.x) * (0.9 + 0.1 * noise(css / 70. + float(i) * 4.));
+    c *= mix(vec3(1.), uColors[i], clamp(cover, 0., 1.));
+  }
+  color = vec4(c, 1.);
+}`
+
+const LINO = `${HEAD}
+${EDGES}
+void main() {
+  vec2 d = gl_FragCoord.xy, css = d / uRatio;
+  // a cutter does not follow an edge exactly
+  vec2 at = d + (vec2(noise(css / 6.), noise(css / 6. + 30.)) - 0.5) * 2.5 * uRatio;
+  bool scene = sceneAt(at);
+  float l = scene ? clamp(lum(artSmooth(at)) * 1.2, 0., 1.) : 1.;
+  bool ink = l < uA.x;
+  // an edge is a white line cut into the black, and a black line left standing in the white
+  float line = lineAt(artCell(at));
+  if (ink && line > 0.5) ink = false;
+  else if (!ink && line >= 1.) ink = true;
+  // toward the light the black is opened up with gouges, wider as it gets lighter
+  float g = fract((css.x * 0.6 + css.y * 0.8 + noise(css / 14.) * 5.) / max(uA.y, 1.));
+  if (ink && l > uA.x * 0.6 && abs(g - 0.5) < 0.4 * (l - uA.x * 0.6) / (uA.x * 0.4)) ink = false;
+  // and where the cutter cleared the lights away it skipped: flecks of ink left standing, lying along its way
+  if (!ink && uA.z > 0. && noise(vec2(css.x * 0.6 + css.y * 0.8, css.x * 0.8 - css.y * 0.6) / vec2(7., 1.6) + 50.) > 0.95 - 0.1 * uA.z * (scene ? 1. : 0.4)) ink = true;
+  vec3 c = uC0;
+  // a second block under the first, for the middle tones
+  if (uB.x > 0. && scene && l < uB.x) c *= mix(vec3(1.), uColors[0], 0.85 + 0.15 * noise(css / 3.));
+  // the roller leaves the ink a little uneven, with specks of paper showing through
+  if (ink) c = hash(floor(css)) > 0.985 ? c : mix(c, uC1, 0.9 + 0.1 * noise(css / 5.));
+  color = vec4(c, 1.);
+}`
+
+const PENCIL = `${HEAD}
+${EDGES}
+void main() {
+  vec2 d = gl_FragCoord.xy, css = d / uRatio;
+  float tooth = noise(css * 1.6) * 0.6 + noise(css * 0.6 + 9.) * 0.4;
+  // charcoal is laid broad and smudged: the picture is read softened
+  vec3 a = artSmooth(d);
+  if (uA.y > 0.) {
+    vec3 round_ = vec3(0.);
+    for (int i = 0; i < 8; i++) { float t = float(i) * 0.7854; round_ += artSmooth(d + vec2(cos(t), sin(t)) * 3. * uRatio * uA.y); }
+    a = mix(a, round_ / 8., 0.7 * uA.y);
+  }
+  float dark = sceneAt(d) ? clamp(1. - lum(a) * 1.7, 0., 1.) : 0.;
+  // three sets of hatching, each at its own slant, each coming in as the picture darkens; the hand wavers
+  float mark = 0.;
+  for (int k = 0; k < 3; k++) {
+    float turn = 0.6 + float(k) * 1.05, from = 0.08 + float(k) * 0.27;
+    float along = dot(css, vec2(cos(turn), sin(turn))) + noise(css / 22. + float(k) * 7.) * 3.;
+    float across = abs(fract(along / max(uA.x, 1.)) - 0.5);
+    // a stroke presses harder in places
+    float press = 0.55 + 0.45 * noise(vec2(along, dot(css, vec2(-sin(turn), cos(turn))) / 18.) + float(k) * 3.);
+    if (dark > from) mark = max(mark, (1. - smoothstep(0.16, 0.34, across)) * min(1., (dark - from) * 3. + 0.35) * press);
+  }
+  float sharp = mark * (0.45 + 0.8 * tooth);
+  float smudge = dark * (0.35 + 0.65 * smoothstep(0.3, 0.75, tooth + dark * 0.5));
+  vec2 wander = (vec2(noise(css / 9.), noise(css / 9. + 20.)) - 0.5) * 2. * uRatio;
+  float line = lineAt(artCell(d + wander)) * (0.55 + 0.45 * tooth) * uA.z;
+  float lay = clamp(max(mix(sharp, max(smudge, sharp * 0.6), uA.y), line), 0., 1.);
+  vec3 own = a / max(max(a.r, max(a.g, a.b)), 0.2);
+  vec3 c = mix(uC0, mix(uC1, own * 0.55, uA.w), lay);
+  color = vec4(c * (1. - (1. - tooth) * 0.05), 1.);
+}`
+
+const CROSS = `${HEAD}
+void main() {
+  vec2 d = gl_FragCoord.xy;
+  float side = max(4., floor(uA.x * uRatio + 0.5));
+  vec2 cell = floor(d / side), in_ = d / side - cell, mid = (cell + 0.5) * side;
+  // the cloth: woven, with a hole at every corner for the needle
+  vec3 cloth = uC0 * (0.95 + 0.05 * sin(in_.x * 25.13) * sin(in_.y * 25.13));
+  vec2 corner = in_ - floor(in_ + 0.5);
+  if (dot(corner, corner) < 0.012) cloth *= 0.72;
+  if (!sceneAt(mid) && uMode == 0) { color = vec4(cloth, 1.); return; }
+  // the thread: the picture at the square's middle, lifted, in a few shades a color
+  float shades = max(uA.y, 2.) - 1.;
+  vec3 thread = floor(min(artAt(mid).rgb * 1.5 + 0.03, 1.) * shades + 0.5) / shades;
+  // two strands crossed, the one that rises to the right lying over the other
+  float over = abs(in_.x + in_.y - 1.) * 0.7071, under = abs(in_.x - in_.y) * 0.7071, half_ = 0.17;
+  vec3 c = cloth;
+  if (under < half_) c = thread * (1. - 0.4 * pow(under / half_, 2.)) * 0.84;
+  if (over < half_) c = thread * (1. - 0.4 * pow(over / half_, 2.));
+  // a thread is twisted
+  if (over < half_ || under < half_) c *= 0.93 + 0.07 * sin((in_.x * (over < half_ ? 1. : -1.) + in_.y) * 38.);
+  color = vec4(c, 1.);
+}`
+
+const CHALK = `${HEAD}
+${EDGES}
+float toned(float l) { return clamp((l - 0.04) * 1.9, 0., 1.); }
+void main() {
+  vec2 d = gl_FragCoord.xy, css = d / uRatio;
+  // the board: wiped, with old chalk left in it
+  vec3 board = uC0 * (0.86 + 0.28 * noise(css / 45.)) + 0.035 * noise(css / 11. + 5.);
+  float tooth = noise(css * 1.1) * 0.55 + noise(css * 0.4 + 9.) * 0.45;
+  vec3 a = artSmooth(d);
+  // the lights are rubbed in with the side of the stick: it catches only the board's high places, in streaks
+  float streak = 0.6 + 0.4 * noise(vec2(css.x * 0.8 + css.y * 0.6, (css.x * 0.6 - css.y * 0.8) / 14.));
+  float fill = sceneAt(d) ? smoothstep(0., 0.22, toned(lum(a)) * 1.05 * streak - (1. - tooth)) * uA.y : 0.;
+  // the lines: an edge looked for round about, as wide as the stick's end, wandering as a hand does
+  vec2 at = d + (vec2(noise(css / 10.), noise(css / 10. + 20.)) - 0.5) * 2.4 * uRatio;
+  float r = max(uA.x * uRatio * 0.5, 0.5), line = lineAt(artCell(at));
+  for (int i = 0; i < 4; i++) { float t = float(i) * 1.5708 + 0.4; line = max(line, lineAt(artCell(at + vec2(cos(t), sin(t)) * r))); }
+  line *= 0.5 + 0.5 * smoothstep(0.2, 0.6, tooth);
+  vec3 own = a / max(max(a.r, max(a.g, a.b)), 0.2);
+  vec3 stick = mix(vec3(0.95, 0.95, 0.92), mix(own, vec3(1.), 0.35), uA.z);
+  color = vec4(mix(board, stick, clamp(max(fill * 0.8, line), 0., 1.)), 1.);
+}`
+
 /** Each screen's fragment shader. */
-export const SCREEN_FRAG: Record<ScreenLook['kind'], string> = { halftone: HALFTONE, text: TEXT, mosaic: MOSAIC, crt: CRT, thermal: THERMAL, blueprint: BLUEPRINT, wash: WASH, neon: NEON, knit: KNIT, glitch: GLITCH, anaglyph: ANAGLYPH }
+export const SCREEN_FRAG: Record<ScreenLook['kind'], string> = { halftone: HALFTONE, text: TEXT, mosaic: MOSAIC, crt: CRT, thermal: THERMAL, blueprint: BLUEPRINT, wash: WASH, neon: NEON, knit: KNIT, glitch: GLITCH, anaglyph: ANAGLYPH, riso: RISO, lino: LINO, pencil: PENCIL, crossstitch: CROSS, chalk: CHALK }
