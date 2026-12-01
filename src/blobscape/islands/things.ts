@@ -147,7 +147,7 @@ export function makeThing(t: Thing, i: number, n: number): Piece {
     case 'stump':
       return {
         bones: [{ name: bone, at: v3(x, y, z), prop }],
-        parts: [{ shape: { kind: 'cylinder', at: v3(x, y - 0.03, z), height: r3(0.2 * s), r: r3(0.15 * s), rTop: r3(0.12 * s) }, paint: { kind: 'faces', top: material(t.made.wood).ramp[2], side: dressed(material(t.made.wood), t.seed).paint }, bone }],
+        parts: [{ shape: { kind: 'cylinder', at: v3(x, y - 0.03, z), height: r3(0.2 * s), r: r3(0.15 * s), rTop: r3(0.12 * s) }, paint: { kind: 'faces', top: material(t.made.wood).ramp[2], side: dressed(material(t.made.wood), t.seed).paint! }, bone }],
         moves: [],
         solid: [0],
       }

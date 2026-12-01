@@ -13,6 +13,7 @@ import { MAX_DROPS, arch, butte, hoodoo, land, mud, pebbles } from './erode.ts'
 import { RISES, cluster, columns, crystal, drips, flowstone, geode, icicles } from './forms.ts'
 import { drift, fallAt, fallShare, frost, groundUnder, type Falling } from './weather.ts'
 import { MOST_STARS, withHeavens, type HeavensDoc } from './heavens.ts'
+import { paintOf, withMaterials, type MaterialDoc } from './materials.ts'
 import type { LavaPlan } from './lava.ts'
 import type { PotionPlan } from './potion.ts'
 import { CLOUD_COVERS, WIND_MOST, gustRun, windLevelOf } from './skyRecipes.ts'
@@ -110,6 +111,8 @@ export interface SceneDoc {
   bones?: BoneDoc[]
   /** Everything in the scene, each a shape with its paint. */
   parts: PartDoc[]
+  /** What surfaces are made of, by name (materials.ts): a part names one with `material` in place of a paint of its own. */
+  materials?: Record<string, MaterialDoc>
   /** What moves, each a whole number of times a loop. */
   moves?: MoveDoc[]
   /** Live lights, at most four: they light what is near them, frame by frame. */
@@ -455,8 +458,10 @@ export function moveAxis(a: MoveAxis): Vec3 {
 export interface PartDoc {
   /** Its shape. */
   shape: ShapeDoc
-  /** Its paint. */
-  paint: PaintDoc
+  /** Its paint. May be left out when `material` names one. */
+  paint?: PaintDoc
+  /** One of the scene's `materials`, by name: the part takes its paint, ramp and glass, bar what it says for itself. */
+  material?: string
   /** The bone that carries it; left out, it is part of the land. */
   bone?: string
   /** Gives off light and takes none: lamps, fire, stars, anything that must stay bright. */
@@ -1288,6 +1293,16 @@ export function checkScene(doc: unknown): string[] {
       default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (bands, bricks, hex, speckle, patches, faces, split, near, waves, key, pieces)`)
     }
   }
+  if (doc.materials !== undefined) {
+    if (!obj(doc.materials)) bad('materials', 'must be an object of materials by name')
+    else for (const [name, m] of Object.entries(doc.materials)) {
+      const at = `materials.${name}`
+      if (!obj(m)) { bad(at, 'must be an object'); continue }
+      paint(m.paint, `${at}.paint`, 0)
+      if (m.ramp !== undefined) hexes(m.ramp, `${at}.ramp`, 2, 2)
+      if (m.glass !== undefined && !obj(m.glass)) bad(`${at}.glass`, 'must be an object')
+    }
+  }
   if (!Array.isArray(doc.parts) || !doc.parts.length || doc.parts.length > (huge ? MAX_PARTS * 6 : MAX_PARTS)) bad('parts', `must be a list of 1 to ${huge ? MAX_PARTS * 6 : MAX_PARTS} parts`)
   else doc.parts.forEach((p: unknown, i: number) => {
     const at = `parts[${i}]`
@@ -1302,8 +1317,12 @@ export function checkScene(doc: unknown): string[] {
       if (area > MAX_SURFACE / 2) bad(`${at}.shape`, `is too big: keep a part within about ${huge ? 32 : big ? 6 : 3} units across`)
       surface += area
     }
-    paint(p.paint, `${at}.paint`, 0)
-    const keys = keysIn(p.paint)
+    // a part's paint is its own, or its material's
+    const named = p.material === undefined ? undefined : obj(doc.materials) && typeof p.material === 'string' && obj(doc.materials[p.material]) ? doc.materials[p.material] : null
+    if (named === null) bad(`${at}.material`, `${show(p.material)} is not one of the scene's materials`)
+    const pt = p.paint ?? (named as { paint?: unknown } | null | undefined)?.paint
+    if (pt === undefined) { if (named !== null) bad(`${at}.paint`, 'is missing: give the part a paint or a material') } else if (p.paint !== undefined) paint(p.paint, `${at}.paint`, 0)
+    const keys = keysIn(pt)
     if (keys.length) {
       const sh = p.shape as Record<string, unknown> | undefined
       if (sh?.kind !== 'blocks') bad(`${at}.paint`, 'a key paints a blocks shape only')
@@ -1312,7 +1331,7 @@ export function checkScene(doc: unknown): string[] {
         for (const k of keys) if (obj(k.colors)) for (const c of used) if (!(c in k.colors)) bad(`${at}.paint`, `the key has no color for ${show(c)}`)
       }
     }
-    if (piecesIn(p.paint) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
+    if (piecesIn(pt) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
     if (p.bone !== undefined) bone(p.bone, `${at}.bone`)
     for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
     litWhen(p.lit, `${at}.lit`)
@@ -2353,7 +2372,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   const errs = checkScene(given)
   if (errs.length) throw new Error(`Scene "${String((given as { name?: unknown })?.name)}" has ${errs.length} mistake${errs.length > 1 ? 's' : ''}: ${errs.slice(0, 5).join('; ')}`)
   // the shared moon, sun and stars are parts like any other from here on
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const bones: Bone[] = [{ name: 'land', parent: -1, head: [0, 0, 0] }]
   for (const b of doc.bones ?? []) bones.push({ name: b.name, parent: b.parent ? bones.findIndex((k) => k.name === b.parent) : 0, head: b.at })
   const palette = doc.palette.map(rgb)
@@ -2476,11 +2495,11 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     steps: doc.look?.steps ?? false,
     touching: doc.parts.map((p, i) => (p.touches ? i : -1)).filter((i) => i >= 0),
     paints: doc.parts.map((p, i) => ({
-      paint: p.paint, back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
+      paint: paintOf(p), back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
       dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp,
       near: (() => {
         const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
-        const n = first(p.paint)
+        const n = first(paintOf(p))
         if (!n) return undefined
         let sh: Shape | undefined
         const back = placers[i]?.same === false ? placers[i]!.back : undefined
@@ -2493,7 +2512,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const shapes = solidShapes(thin).out
       const parts: VoxelPart[] = doc.parts.map((p, i) => {
         const shape = shapes[i], t = placers[i]
-        const paint = toPaint(p.paint, spacing / (t?.size ?? 1), 'letterAt' in shape ? (shape.letterAt as (p: Vec3, n: Vec3) => string | undefined) : undefined, shape.pieceAt)
+        const paint = toPaint(paintOf(p), spacing / (t?.size ?? 1), 'letterAt' in shape ? (shape.letterAt as (p: Vec3, n: Vec3) => string | undefined) : undefined, shape.pieceAt)
         return {
         shape, color: t && typeof paint === 'function' ? (q: Vec3, n: Vec3) => paint(t.back(q), t.backDir(n)) : paint, bone: p.bone ?? 'land', glow: p.glow, laid: p.laid, noShadow: p.noShadow,
         grime: p.grime === undefined ? undefined : unit(p.grime), bare: p.bare,
@@ -2713,7 +2732,7 @@ const repaint = (p: PaintDoc, f: (c: string) => string): PaintDoc => {
  */
 export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' | undefined = given.lamps): SceneDoc {
   // the shared moon and stars wait for the night, and the sun for the day, as parts written out do
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const on = (w: LitWhen | undefined) => isLit(w, dark, lamps)
   if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.air?.windows ?? []).every((k) => on(k.lit ?? 'day')) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
   // a fire that is out is not there, and the lights that name the ones still burning follow them to their new places in the list
@@ -2727,7 +2746,7 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
       const { glow: _glow, lit: _lit, unlit, ...rest } = p
       if (unlit) added.add(unlit)
       // its face stays whole over whatever it lies on (`laid`), or a pane and its frame would each lose the face inside the other
-      parts.push({ ...rest, paint: unlit ?? repaint(p.paint, dull), ...(p.glow ? { laid: true } : {}) })
+      parts.push({ ...rest, paint: unlit ?? repaint(paintOf(p), dull), ...(p.glow ? { laid: true } : {}) })
     }
   }
   const palette = [...doc.palette]

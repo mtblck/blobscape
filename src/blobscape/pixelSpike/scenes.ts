@@ -26,6 +26,14 @@ export const FISH_TANK: SceneDoc = {
   look: { dither: 0.5, glow: 1.1, outline: true },
   sky: [P.night, P.dusk],
   camera: { target: [0, 0.85, 0], distance: 6.2, azimuth: 18, elevation: 16, swing: 8 },
+  // what things are made of, by name: one edit here changes every part of it
+  materials: {
+    floorboards: { paint: { kind: 'bands', axis: 'x', size: 0.22, colors: [P.wood, P.woodDark, P.wood, P.woodLight] }, ramp: ['#3a1c3c', '#ffc070'] },
+    wood: { paint: { kind: 'faces', top: P.woodLight, side: P.wood, under: P.woodDark }, ramp: ['#3a1c3c', '#ffc070'] },
+    plaster: { paint: { kind: 'bands', axis: 'y', size: 0.12, colors: [P.wall, P.wall, P.wallLight, P.wall, P.dusk] }, ramp: ['#141a44', '#b8c4e8'] },
+    rock: { paint: { kind: 'patches', size: 0.07, colors: [P.rock, P.rockLight, P.rock] }, ramp: ['#20283c', '#d8dce0'] },
+    clearGlass: { paint: P.white, glass: { see: 0.85, mirror: 0.6 } },
+  },
   bones: [
     ...FISH.map(([name]) => ({ name, at: [0, 0.9, 0] as [number, number, number] })),
     { name: 'weed0', at: [-0.55, 0.61, -0.1] }, { name: 'weed1', at: [0.5, 0.61, -0.12] }, { name: 'weed2', at: [0.12, 0.61, -0.16] },
@@ -34,14 +42,14 @@ export const FISH_TANK: SceneDoc = {
   ],
   parts: [
     // the room: a floor and a back wall
-    { shape: { kind: 'box', at: [0, -0.1, 0], half: [1.7, 0.1, 1.2] }, paint: { kind: 'bands', axis: 'x', size: 0.22, colors: [P.wood, P.woodDark, P.wood, P.woodLight] }, ramp: ['#3a1c3c', '#ffc070'] },
-    { shape: { kind: 'box', at: [0, 1, -1.12], half: [1.7, 1, 0.08] }, paint: { kind: 'bands', axis: 'y', size: 0.12, colors: [P.wall, P.wall, P.wallLight, P.wall, P.dusk] }, ramp: ['#141a44', '#b8c4e8'] },
+    { shape: { kind: 'box', at: [0, -0.1, 0], half: [1.7, 0.1, 1.2] }, material: 'floorboards' },
+    { shape: { kind: 'box', at: [0, 1, -1.12], half: [1.7, 1, 0.08] }, material: 'plaster' },
     // the stand and the tank on it
     { shape: { kind: 'box', at: [0, 0.26, 0], half: [0.92, 0.26, 0.4] }, paint: { kind: 'faces', top: P.woodLight, side: { kind: 'bands', axis: 'x', size: 0.3, colors: [P.wood, P.woodDark] }, under: P.woodDark } },
     { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 0.9, 0], half: [0.82, 0.38, 0.33] }, hole: { kind: 'box', at: [0, 0.95, 0], half: [0.78, 0.4, 0.29] } }, paint: P.tank, glass: { see: 0.72, mirror: 0.45 }, noShadow: true, bare: true },
     { shape: { kind: 'rough', shape: { kind: 'box', at: [0, 0.58, 0], half: [0.77, 0.04, 0.28] }, by: 0.012, scale: 0.15 }, paint: { kind: 'patches', size: 0.08, colors: [P.sand, P.sand, P.sandDark, P.sand] } },
-    { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.3, 0.66, -0.08], r: [0.16, 0.1, 0.12] }, by: 0.02, scale: 0.12 }, paint: { kind: 'patches', size: 0.07, colors: [P.rock, P.rockLight, P.rock] } },
-    { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.34, 0.65, 0.06], r: [0.1, 0.07, 0.09] }, by: 0.015, scale: 0.1 }, paint: { kind: 'patches', size: 0.06, colors: [P.rock, P.rockLight, P.rock] } },
+    { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.3, 0.66, -0.08], r: [0.16, 0.1, 0.12] }, by: 0.02, scale: 0.12 }, material: 'rock' },
+    { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.34, 0.65, 0.06], r: [0.1, 0.07, 0.09] }, by: 0.015, scale: 0.1 }, material: 'rock' },
     ...[0, 1, 2].flatMap((i) => {
       const [x, z] = [[-0.55, -0.1], [0.5, -0.12], [0.12, -0.16]][i]
       return [-1, 0, 1].map((k) => ({ shape: { kind: 'cone' as const, from: [x + k * 0.03, 0.61, z] as [number, number, number], to: [x + k * 0.07, 0.9 + (k === 0 ? 0.16 : 0.04) + i * 0.03, z] as [number, number, number], r: 0.022, rTo: 0.008 }, paint: k === 0 ? P.leafLight : P.leaf, bone: `weed${i}`, noShadow: true }))
@@ -57,14 +65,14 @@ export const FISH_TANK: SceneDoc = {
     { shape: { kind: 'box', at: [0, 1.31, 0], half: [0.84, 0.03, 0.35] }, paint: P.metal },
     { shape: { kind: 'box', at: [0, 1.275, 0], half: [0.6, 0.008, 0.05] }, paint: P.bubble, glow: true, noShadow: true, lit: 'always' },
     // a shelf of bottles, one with a spark in it
-    { shape: { kind: 'box', at: [-0.98, 1.5, -0.94], half: [0.42, 0.025, 0.14] }, paint: { kind: 'faces', top: P.woodLight, side: P.wood, under: P.woodDark } },
+    { shape: { kind: 'box', at: [-0.98, 1.5, -0.94], half: [0.42, 0.025, 0.14] }, material: 'wood' },
     ...BOTTLES.flatMap(([x, r, h, color]) => [
       { shape: { kind: 'cut' as const, shape: { kind: 'join' as const, shapes: [{ kind: 'cylinder' as const, at: [x, 1.525, -0.92] as [number, number, number], height: h, r }, { kind: 'cylinder' as const, at: [x, 1.525 + h, -0.92] as [number, number, number], height: 0.09, r: r * 0.42 }] }, hole: { kind: 'cylinder' as const, at: [x, 1.55, -0.92] as [number, number, number], height: h - 0.05, r: r - 0.03 } }, paint: color, glass: { see: 0.55, mirror: 0.5 }, noShadow: true, bare: true },
     ]),
     { shape: { kind: 'sphere', at: [-0.98, 1.66, -0.92], r: 0.02 }, paint: P.lamp, bone: 'spark', glow: true, noShadow: true, lit: 'always' },
     // a side table with a glass dome over a crystal
-    { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [1.3, 0, 0.35], height: 0.5, r: 0.07 }, { kind: 'cylinder', at: [1.3, 0.5, 0.35], height: 0.05, r: 0.3 }, { kind: 'cylinder', at: [1.3, 0, 0.35], height: 0.04, r: 0.2 }] }, paint: { kind: 'faces', top: P.woodLight, side: P.wood, under: P.woodDark } },
-    { shape: { kind: 'cut', shape: { kind: 'sphere', at: [1.3, 0.62, 0.35], r: 0.25 }, hole: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.3, 0.62, 0.35], r: 0.215 }, { kind: 'box', at: [1.3, 0.3, 0.35], half: [0.3, 0.25, 0.3] }] } }, paint: P.white, glass: { see: 0.85, mirror: 0.6 }, noShadow: true, bare: true },
+    { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [1.3, 0, 0.35], height: 0.5, r: 0.07 }, { kind: 'cylinder', at: [1.3, 0.5, 0.35], height: 0.05, r: 0.3 }, { kind: 'cylinder', at: [1.3, 0, 0.35], height: 0.04, r: 0.2 }] }, material: 'wood' },
+    { shape: { kind: 'cut', shape: { kind: 'sphere', at: [1.3, 0.62, 0.35], r: 0.25 }, hole: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.3, 0.62, 0.35], r: 0.215 }, { kind: 'box', at: [1.3, 0.3, 0.35], half: [0.3, 0.25, 0.3] }] } }, material: 'clearGlass', noShadow: true, bare: true },
     { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [1.3, 0.55, 0.35], to: [1.3, 0.76, 0.35], r: 0.045, rTo: 0.008 }, { kind: 'cone', from: [1.3, 0.55, 0.35], to: [1.38, 0.68, 0.38], r: 0.03, rTo: 0.006 }, { kind: 'cone', from: [1.3, 0.55, 0.35], to: [1.23, 0.66, 0.31], r: 0.03, rTo: 0.006 }] }, paint: { kind: 'bands', axis: 'y', size: 0.05, colors: [P.crystal, P.crystalLight] }, glow: true, noShadow: true, lit: 'always' },
   ],
   // the tank is filled nearly to the brim: real water, seen through the open top

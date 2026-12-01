@@ -6,6 +6,7 @@ import { Skeleton, mulQ, type Bone } from './rig.ts'
 import { daylight } from './daylight.ts'
 import { checkScene, compileScene, litFor, type CompiledScene, type LightDoc, type MoveDoc, type SceneDoc, type SpeckDoc } from './sceneDoc.ts'
 import { CLOUD_COVERS, WEATHERS, WINDS, falling, type CloudId, type WeatherId, type WindId } from './skyRecipes.ts'
+import { withMaterials } from './materials.ts'
 import { withHeavens } from './heavens.ts'
 import { checkTags, tagged, type Tag } from './tags.ts'
 import { placedPart, placer, type Placement, type Placer } from './place.ts'
@@ -432,7 +433,7 @@ function refired(l: LightDoc, fires: readonly number[]): LightDoc {
  */
 export function splitScene(given: SceneDoc, picks: PropPick[]): { land: PropDoc; props: PropDoc[]; project: SceneProject } {
   // the shared moon, sun and stars are written out after every other part, so a pick's numbers still name the same parts, and stay with the land
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const taken = new Set<number>()
   const lightsLeft = new Set((doc.lights ?? []).map((_, i) => i))
   const firesLeft = new Set((doc.fires ?? []).map((_, i) => i))
