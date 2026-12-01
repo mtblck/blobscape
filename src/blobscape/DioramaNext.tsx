@@ -272,7 +272,7 @@ export function DioramaNext() {
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={diorama.about} role="img" />
             {failed && (
-              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}</p>
+              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>
             )}
             {cutting && !failed && <LoadingMark testid="diorama-next-loading" />}
             {cutting && cutting.seconds > 2 && (

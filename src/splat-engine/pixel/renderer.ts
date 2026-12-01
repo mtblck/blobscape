@@ -1216,6 +1216,8 @@ export class SurfelView {
     this.looseTable = this.texture()
     this.still = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))
+    // a second bone sized to nothing, for records that are not in use
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, 2, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
     this.cut = program(gl, FULL_VERT, CUT_FRAG)
     this.wet = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
@@ -1456,17 +1458,21 @@ export class SurfelView {
    */
   /**
    * Loose things where they stand now (surfels.ts `looseSurfels`): `count` records at the front of `data`, which must be
-   * whole rows of the table long (`LOOSE_ROW` surfels a row). Sent up every frame they move.
+   * whole rows of the table long (`LOOSE_ROW` surfels a row); `sent` are the rows that changed, from and to (all of them
+   * when left out). A record on bone 1 is hidden.
    */
-  setLoose(data: Float32Array, count: number) {
-    const gl = this.gl, rows = Math.ceil(count / LOOSE_ROW)
+  setLoose(data: Float32Array, count: number, sent?: readonly (readonly [number, number])[]) {
+    const gl = this.gl, room = Math.floor(data.length / (LOOSE_ROW * SURFEL_FLOATS))
     this.looseCount = count
     if (!count) return
     gl.bindTexture(gl.TEXTURE_2D, this.looseTable)
-    const part = data.subarray(0, rows * LOOSE_ROW * SURFEL_FLOATS)
-    if (rows !== this.looseRows) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LOOSE_ROW * 4, rows, 0, gl.RGBA, gl.FLOAT, part)
-    else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LOOSE_ROW * 4, rows, gl.RGBA, gl.FLOAT, part)
-    this.looseRows = rows
+    // the table is made once for all the room there is and only the rows that changed are sent up: making it again
+    // whenever the count crossed a row (snow lying deeper every frame) churned graphics memory until a phone dropped the context
+    const whole = room !== this.looseRows
+    if (whole) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LOOSE_ROW * 4, room, 0, gl.RGBA, gl.FLOAT, null); this.looseRows = room }
+    for (const [from, to] of whole || !sent ? [[0, Math.ceil(count / LOOSE_ROW)]] : sent) {
+      if (to > from) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, LOOSE_ROW * 4, to - from, gl.RGBA, gl.FLOAT, data.subarray(from * LOOSE_ROW * SURFEL_FLOATS, to * LOOSE_ROW * SURFEL_FLOATS))
+    }
   }
 
   setBones(matrix: Float32Array, count: number, whole?: Float32Array) {

@@ -3,7 +3,7 @@ import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } fr
 import { gradeLut, type Rgb } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type ClayLook, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import { SURFEL_FLOATS, looseSurfels, type LooseActor, type WaterInfo } from './surfels.ts'
+import { SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import type { PixelStyle } from './styles.ts'
 
@@ -119,6 +119,8 @@ export interface PixelInfo {
   /** Surfels on show, and how many of them are glass. */
   surfels: number
   glass: number
+  /** Loose things drawn over the scene just now (flames, clouds, flakes, snow lying), as surfels. */
+  loose: number
   /** How many paints are worked out a pixel at a time. */
   paints: number
   /** Whether the scene has water, and whether this device can run its waves. */
@@ -151,6 +153,8 @@ export const DEFAULT_LOOK: PixelLook = {
   screen: undefined,
 }
 
+/** What lies on the scene is read afresh once in this many frames while nothing changed it (it only rides the bones it lies on). */
+const LIES_EVERY = 4
 /** How many times its own color a glowing thing is drawn. */
 const GLOW = 1.6
 /** Raindrops a second that ring the water when the most rain falls, and the most streaks and flakes in the air. */
@@ -194,8 +198,11 @@ export class PixelStage {
   private lastDrawn = performance.now()
   private frames = 0
   private since = performance.now()
-  private state: PixelInfo = { surfels: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
+  private state: PixelInfo = { surfels: 0, loose: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
   private extras: LooseActor[] = []
+  private looseEnds = new Map<LooseActor, number>()
+  private changed = new Set<LooseActor>()
+  private looseTick = 0
   private loose = new Float32Array(0)
   private hostLights: Lamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
@@ -258,11 +265,12 @@ export class PixelStage {
    */
   setExtras(actors: readonly LooseActor[]) {
     this.extras = [...actors]
+    this.loose = new Float32Array(0)
     this.dirty = true
   }
 
   /** A scene player's host: an actor it has changed is drawn again (loose things are read afresh every frame). */
-  reshape() { this.dirty = true }
+  reshape(actor?: LooseActor) { if (actor) this.changed.add(actor); this.dirty = true }
 
   /**
    * A scene player's host: the lamps of the moment (in place of the player's `lights`) and the light from all round,
@@ -441,13 +449,36 @@ export class PixelStage {
     }
     // loose things, read where their bones stand now (whatever poses them has run with the scene's pose)
     if (this.extras.length || this.loose.length) {
-      let most = 0
-      for (const a of this.extras) most += a.blobs.count
-      const room = Math.ceil(most / LOOSE_ROW) * LOOSE_ROW * SURFEL_FLOATS
-      if (this.loose.length < room) this.loose = new Float32Array(room)
-      let n = 0
-      for (const a of this.extras) n = looseSurfels(a, this.loose, n)
-      v.setLoose(this.loose, n)
+      // each actor has whole rows of the table to itself, so only the rows of those read afresh are sent up. What lies
+      // on the scene (snow, tens of thousands of blobs) is read when it was changed and otherwise every few frames,
+      // since sending it all every frame cost a phone several megabytes a frame
+      let rows = 0
+      const lay = this.extras.map((a) => { const from = rows; rows += Math.ceil(a.blobs.count / LOOSE_ROW); return from })
+      const room = rows * LOOSE_ROW * SURFEL_FLOATS
+      if (this.loose.length !== room) {
+        this.loose = new Float32Array(room)
+        // every record starts on the bone that hides it
+        for (let k = 3; k < room; k += SURFEL_FLOATS) this.loose[k] = packBones(1, 1, 1)
+        this.looseEnds = new Map()
+        this.changed = new Set(this.extras)
+      }
+      this.looseTick++
+      const sent: [number, number][] = []
+      let shown = 0
+      this.extras.forEach((a, i) => {
+        const first = lay[i] * LOOSE_ROW, was = this.looseEnds.get(a)
+        if (a.lies && was !== undefined && !this.changed.has(a) && this.looseTick % LIES_EVERY !== 0) { shown += was - first; return }
+        const end = looseSurfels(a, this.loose, first)
+        // what it no longer fills is put on the bone that hides it
+        for (let k = end; k < (was ?? first + a.blobs.count); k++) this.loose[k * SURFEL_FLOATS + 3] = packBones(1, 1, 1)
+        this.looseEnds.set(a, end)
+        shown += end - first
+        const until = Math.max(end, was ?? first + a.blobs.count)
+        if (until > first) sent.push([lay[i], Math.ceil(until / LOOSE_ROW)])
+      })
+      this.changed.clear()
+      v.setLoose(this.loose, rows * LOOSE_ROW, sent)
+      this.state.loose = shown
     }
     // the water moves on by the real time since the last frame while the scene plays (a check steps it itself)
     const wi = this.scene?.water, fall = o.weather && o.weather.amount > 0 ? o.weather : undefined
