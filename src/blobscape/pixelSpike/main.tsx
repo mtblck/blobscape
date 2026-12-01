@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
 import '../../shared/theme.css'
 import { Chip, Slider, Toggle } from '../../shared/ui.tsx'
+import { LoadingMark } from '../../shared/BlobLoader.tsx'
 import { DIORAMAS } from '../diorama/scenes.ts'
 import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { Skeleton } from '../../splat-engine/rig.ts'
@@ -35,10 +36,22 @@ const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** How many times finer than Finest the cut is, each way. */
 const DENSITIES = [1, 2, 3, 4]
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+/** About how long each detail's cut of the cabin room took on a desktop, in seconds: what the waiting line measures against. */
+const EXPECTED: Record<number, number> = { 1: 3, 2: 13, 3: 32, 4: 80 }
+/** A cut this many times over its expected time has most likely been stopped by the device for want of memory. */
+const OVERDUE = 5
 /** Half the field of view Diorama's camera has, so the spike starts framed as Diorama does. */
 const HALF_FOV = (20 * Math.PI) / 180
 const num = (name: string, start: number) => { const v = Number(params.get(name)); return params.has(name) && Number.isFinite(v) ? v : start }
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
+
+/** What the page says while a cut is on its way: which one, how long so far, and what to do when it is long overdue. */
+function waiting(c: { density: number; seconds: number }): string {
+  const about = EXPECTED[c.density] ?? 30
+  const what = c.density === 1 ? 'at Finest' : `${c.density}× finer than Finest`
+  if (c.seconds > about * OVERDUE) return `Still cutting ${what} after ${c.seconds} s. That is far longer than it should take: this device has probably run out of memory for it. Pick a lower detail.`
+  return `Cutting the scene ${what}: ${c.seconds} s so far (about ${about} s on a desktop, longer on a phone)`
+}
 
 function Spike() {
   const box = useRef<HTMLDivElement>(null)
@@ -53,6 +66,8 @@ function Spike() {
   const [playing, setPlaying] = useState(!OFFSCREEN)
   const [note, setNote] = useState('Starting…')
   const [failed, setFailed] = useState<string>()
+  // the cut being waited for: its detail and how long so far, counted up each second so the page is seen to be working
+  const [cutting, setCutting] = useState<{ density: number; seconds: number }>()
   const start = SCENE.views[0].orbit
   const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
   const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
@@ -128,9 +143,16 @@ function Spike() {
   useEffect(() => {
     const worker = new Worker(new URL('./cut.worker.ts', import.meta.url), { type: 'module' })
     const job: SpikeJob = { id: density, scene: SCENE.id, spacing: FINEST / density }
-    setNote(`Cutting ${SCENE.label} ${density}× finer than Finest${density > 2 ? ' (this one takes a minute or more)' : ''}…`)
+    const began = performance.now()
+    setFailed(undefined)
+    setCutting({ density, seconds: 0 })
+    const clock = setInterval(() => setCutting({ density, seconds: Math.round((performance.now() - began) / 1000) }), 1000)
+    const stop = () => { clearInterval(clock); setCutting(undefined) }
+    // a worker the device stops for want of memory may say so, or may say nothing: the waiting line covers that case
+    worker.onerror = (e) => { stop(); setFailed(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`) }
     worker.onmessage = (ev: MessageEvent<SpikeCut | { id: number; error: string }>) => {
       const m = ev.data
+      stop()
       if ('error' in m) { setFailed(m.error); return }
       surfels.current?.setSurfels(m.data, m.count, m.reach)
       skeleton.current = new Skeleton(m.bones)
@@ -140,7 +162,7 @@ function Spike() {
       if (window.__spike) { window.__spike.count = m.count; if (OFFSCREEN) window.__spike.draw(0); window.__spike.ready = true }
     }
     worker.postMessage(job)
-    return () => worker.terminate()
+    return () => { clearInterval(clock); worker.terminate() }
   }, [density])
 
   // drag slides the view (or turns it), the wheel zooms in whole steps
@@ -179,8 +201,14 @@ function Spike() {
         onWheel={(e) => zoomBy(e.deltaY < 0 ? 1 : -1)}
       >
         <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} />
+        {cutting && <LoadingMark testid="spike-loading" />}
+        {cutting && (
+          <p aria-hidden className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-sm">
+            <span className="rounded-full bg-paper/80 px-3 py-1 text-ink">Cutting {cutting.density === 1 ? 'Finest' : `${cutting.density}× finer`}: {cutting.seconds} s</span>
+          </p>
+        )}
       </div>
-      <p role="status" className="text-xs text-ink-faint">{failed ? `Could not draw: ${failed}` : note}</p>
+      <p role="status" className="text-xs text-ink-faint">{failed ? `Could not draw: ${failed}` : cutting ? waiting(cutting) : note}</p>
 
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Detail">
         <span className="text-sm text-ink-muted">Detail</span>
@@ -214,7 +242,8 @@ function Spike() {
 }
 
 function Page() {
-  const [beside, setBeside] = useState(() => params.get('beside') !== '0' && !OFFSCREEN)
+  // on a phone today's Diorama starts hidden: two scenes cut and drawn at once is a slow start there
+  const [beside, setBeside] = useState(() => (params.has('beside') ? params.get('beside') !== '0' : typeof matchMedia === 'undefined' || !matchMedia('(pointer: coarse)').matches) && !OFFSCREEN)
   return (
     <main id="main" className="mx-auto grid max-w-[1800px] gap-4 p-4">
       <header className="grid gap-1">
