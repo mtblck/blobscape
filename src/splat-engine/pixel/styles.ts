@@ -101,6 +101,34 @@ export const PIXEL_STYLES: PixelStyle[] = [
     light: { steps: 0, shift: 0, corners: 0.6 },
     look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'blueprint', paper: [0.11, 0.29, 0.56], ink: [0.93, 0.96, 1], grid: 12, fill: 0.6 } },
   },
+  {
+    id: 'watercolor', label: 'Watercolor', about: 'Thin paint on rough paper: washes that run past their edges and dry darker there, the lights left as bare paper.',
+    light: { steps: 0, corners: 0.3, shift: 0.8, skyLight: 0.85, lamps: 0.4 },
+    look: { dither: 0, levels: 256, halo: 0.3, screen: { kind: 'wash', bleed: 3, edges: 0.5, grain: 0.7, strength: 0.6, pencil: 0.35, paper: [0.97, 0.95, 0.9], line: [0.3, 0.28, 0.3] } },
+  },
+  {
+    id: 'inkwash', label: 'Ink and wash', about: 'A pen drawing with pale washes of color laid loosely under it.',
+    light: { steps: 0, corners: 0.3, shift: 0.5, skyLight: 0.7 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0.2, screen: { kind: 'wash', bleed: 4, edges: 0.3, grain: 0.5, strength: 0.4, pencil: 1, paper: [0.96, 0.94, 0.88], line: [0.1, 0.09, 0.12] } },
+  },
+  {
+    id: 'neon', label: 'Neon', about: 'Tubes of light round every thing, each in its own color, glowing onto dark bodies as a brightness runs along them.',
+    light: { steps: 0, corners: 0.4 },
+    look: { flat: true, dither: 0, levels: 256, halo: 1, screen: { kind: 'neon', reach: 9, glow: 1, body: 0.22, pace: 1, ground: [0.02, 0.02, 0.05] } },
+  },
+  {
+    id: 'knit', label: 'Ugly sweater', about: 'The picture knitted into a sweater, a stitch at a time.',
+    light: { steps: 3, stepDither: 0, corners: 0.2, skyLight: 1, lamps: 0.3 },
+    look: { flat: true, dither: 0, levels: 8, halo: 0, screen: { kind: 'knit', stitch: 7, snow: 0.5, body: [0.62, 0.1, 0.12], dots: [0.95, 0.94, 0.9] } },
+  },
+  {
+    id: 'glitch', label: 'Tech glitch', about: 'Pixel art with a bad signal: bursts of rows slid sideways, colors split apart and blocks read from elsewhere.',
+    look: { screen: { kind: 'glitch', bursts: 0.35, strength: 0.6, split: 1, blocks: 0.6, pace: 8 } },
+  },
+  {
+    id: 'anaglyph', label: '3D glasses', about: 'Red and cyan pictures slid apart by depth, which come together through 3D glasses.',
+    look: { dither: 0, levels: 256, screen: { kind: 'anaglyph', depth: 10, pop: 0.3, colors: 'balanced' } },
+  },
 ]
 
 /** The style called `id`, or the first. */

@@ -85,11 +85,73 @@ export interface BlueprintScreen {
   fill: number
 }
 
+/** The picture as watercolor: thin paint that runs, pools at its edges and gathers in the paper's tooth, bare paper for the lights. */
+export interface WashScreen {
+  kind: 'wash'
+  /** How far paint runs, in CSS pixels. */
+  bleed: number
+  /** How much darker paint dries where a wash ends, how much the paper's tooth shows, and how strong the paint is, 0 to 1 and up. */
+  edges: number
+  grain: number
+  strength: number
+  /** A drawn line where things end and meet, 0 (none) to 1, in `line`. */
+  pencil: number
+  paper: Rgb1
+  line: Rgb1
+}
+
+/** The picture as tubes of light round every thing, glowing onto dark bodies, a brightness running along them. */
+export interface NeonScreen {
+  kind: 'neon'
+  /** How far the tubes' light reaches, in CSS pixels, and how strong it is. */
+  reach: number
+  glow: number
+  /** How much of each body's own color shows, 0 to 1. */
+  body: number
+  /** How fast the brightness runs along the tubes; 0 holds still. */
+  pace: number
+  ground: Rgb1
+}
+
+/** The picture knitted: a stitch a cell, each a V of yarn lying over the one below. */
+export interface KnitScreen {
+  kind: 'knit'
+  /** A stitch's width, in CSS pixels. */
+  stitch: number
+  /** How often a dot of `dots` is knitted into the plain body round the picture, 0 (never) to 1. */
+  snow: number
+  body: Rgb1
+  dots: Rgb1
+}
+
+/** Pixel art with a bad signal: rows slid sideways, colors split apart, blocks read from elsewhere, in bursts. */
+export interface GlitchScreen {
+  kind: 'glitch'
+  /** The share of the time a burst is on, and how strong one is, 0 to 1. */
+  bursts: number
+  strength: number
+  /** How far red and blue part, in art pixels, and how many blocks break, 0 to 1. */
+  split: number
+  blocks: number
+  /** Steps a second. */
+  pace: number
+}
+
+/** The picture for red and cyan glasses: each eye's view slid apart by how far a thing is from the screen's own depth. */
+export interface AnaglyphScreen {
+  kind: 'anaglyph'
+  /** How far apart the eyes' pictures slide at most, in CSS pixels. */
+  depth: number
+  /** How much of the scene comes out of the screen toward the eye, 0 (all behind it) to 1. */
+  pop: number
+  colors: 'balanced' | 'full' | 'half' | 'gray'
+}
+
 /** A style that is a pass over the finished picture at the screen's own size. */
-export type ScreenLook = HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen
+export type ScreenLook = HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen | WashScreen | NeonScreen | KnitScreen | GlitchScreen | AnaglyphScreen
 
 /** The kinds of screen there are. */
-export const SCREENS = ['halftone', 'text', 'mosaic', 'crt', 'thermal', 'blueprint'] as const
+export const SCREENS = ['halftone', 'text', 'mosaic', 'crt', 'thermal', 'blueprint', 'wash', 'neon', 'knit', 'glitch', 'anaglyph'] as const
 
 /** What a screen's shader is handed: two sets of four numbers, two colors and a whole number. */
 export interface ScreenUniforms { a: number[]; b: number[]; c0: Rgb1; c1: Rgb1; mode: number }
@@ -105,6 +167,11 @@ export function screenUniforms(s: ScreenLook): ScreenUniforms {
     case 'crt': return { a: [s.curve, s.scan, s.bleed, s.noise], b: [s.wobble, 0, 0, 0], c0: ZERO, c1: ZERO, mode: 0 }
     case 'thermal': return { a: [s.spread, s.noise, 0, 0], b: [0, 0, 0, 0], c0: ZERO, c1: ZERO, mode: s.ramp === 'iron' ? 0 : s.ramp === 'rainbow' ? 1 : 2 }
     case 'blueprint': return { a: [s.grid, s.fill, 0, 0], b: [0, 0, 0, 0], c0: s.paper, c1: s.ink, mode: 0 }
+    case 'wash': return { a: [s.bleed, s.edges, s.grain, s.strength], b: [s.pencil, 0, 0, 0], c0: s.paper, c1: s.line, mode: 0 }
+    case 'neon': return { a: [s.reach, s.glow, s.body, s.pace], b: [0, 0, 0, 0], c0: s.ground, c1: ZERO, mode: 0 }
+    case 'knit': return { a: [s.stitch, s.snow, 0, 0], b: [0, 0, 0, 0], c0: s.body, c1: s.dots, mode: 0 }
+    case 'glitch': return { a: [s.bursts, s.strength, s.split, s.blocks], b: [s.pace, 0, 0, 0], c0: ZERO, c1: ZERO, mode: 0 }
+    case 'anaglyph': return { a: [s.depth, s.pop, 0, 0], b: [0, 0, 0, 0], c0: ZERO, c1: ZERO, mode: ['balanced', 'full', 'half', 'gray'].indexOf(s.colors) }
   }
 }
 
@@ -138,6 +205,31 @@ bool sceneAt(vec2 d) { return texelFetch(uDepthMap, artCell(d), 0).r < 1.; }
 float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float hash(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) / 16777216.; }
 `
+
+// Where lines run on the art: between two art pixels, and at one (looked for right and up, so a line is a pixel wide)
+const EDGES = `
+int partAt(ivec2 p) { vec2 i = texelFetch(uIds, p, 0).rg; return int(i.r * 255. + 0.5) + int(i.g * 255. + 0.5) * 256; }
+float depthAt(ivec2 p) { return texelFetch(uDepthMap, p, 0).r; }
+// whether a line runs between two art pixels: one is scene and the other not, they are parts apart, or one is clearly nearer
+float between(ivec2 a, ivec2 b) {
+  float da = depthAt(a), db = depthAt(b);
+  if ((da < 1.) != (db < 1.)) return 1.;
+  if (da >= 1.) return 0.;
+  if (abs(da - db) > 0.004) return 1.;
+  return partAt(a) != partAt(b) ? 0.6 : 0.;
+}
+float lineAt(ivec2 p) {
+  ivec2 top = textureSize(uArt, 0) - 1;
+  p = clamp(p, ivec2(0), top);
+  if (depthAt(p) >= 1.) return 0.;
+  if (depthAt(max(p - ivec2(1, 0), ivec2(0))) >= 1. || depthAt(max(p - ivec2(0, 1), ivec2(0))) >= 1.) return 1.;
+  return max(between(p, min(p + ivec2(1, 0), top)), between(p, min(p + ivec2(0, 1), top)));
+}
+// smooth noise, 0 to 1
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
+}`
 
 const HALFTONE = `${HEAD}
 const float PI = 3.14159265;
@@ -309,20 +401,11 @@ void main() {
 }`
 
 const BLUEPRINT = `${HEAD}
-int partAt(ivec2 p) { vec2 i = texelFetch(uIds, p, 0).rg; return int(i.r * 255. + 0.5) + int(i.g * 255. + 0.5) * 256; }
-float depthAt(ivec2 p) { return texelFetch(uDepthMap, p, 0).r; }
-// whether a line runs between two art pixels: one is scene and the other not, they are parts apart, or one is clearly nearer
-float between(ivec2 a, ivec2 b) {
-  float da = depthAt(a), db = depthAt(b);
-  if ((da < 1.) != (db < 1.)) return 1.;
-  if (da >= 1.) return 0.;
-  if (abs(da - db) > 0.004) return 1.;
-  return partAt(a) != partAt(b) ? 0.6 : 0.;
-}
+${EDGES}
 float gridLine(float v, float every) { float m = mod(v, every); return m < max(1., floor(uRatio + 0.5)) ? 1. : 0.; }
 void main() {
   vec2 d = gl_FragCoord.xy;
-  ivec2 p = artCell(d), top = textureSize(uArt, 0) - 1;
+  ivec2 p = artCell(d);
   vec3 c = uC0;
   // a wash of each thing's own light and dark under the lines
   if (depthAt(p) < 1.) c = mix(c, uC1, uA.y * 0.35 * lum(texelFetch(uArt, p, 0).rgb));
@@ -331,15 +414,141 @@ void main() {
     float minor = max(gridLine(d.x, e), gridLine(d.y, e)), major = max(gridLine(d.x, e * 5.), gridLine(d.y, e * 5.));
     c = mix(c, uC1, max(minor * 0.16, major * 0.32));
   }
-  float l = 0.;
-  if (depthAt(p) < 1.) {
-    // a step is looked for to the right and up, so a line is one art pixel wide; where the scene ends, on every side
-    l = max(between(p, min(p + ivec2(1, 0), top)), between(p, min(p + ivec2(0, 1), top)));
-    if (depthAt(max(p - ivec2(1, 0), ivec2(0))) >= 1. || depthAt(max(p - ivec2(0, 1), ivec2(0))) >= 1.) l = 1.;
-  }
+  float l = lineAt(p);
   c = mix(c, uC1, l);
   color = vec4(c, 1.);
 }`
 
+const WASH = `${HEAD}
+${EDGES}
+void main() {
+  vec2 d = gl_FragCoord.xy, css = d / uRatio;
+  float r = uA.x * uRatio;
+  // a wash's edge runs unevenly: the picture is read a little to one side, by a slow wander fixed on the paper
+  vec2 at = d + (vec2(noise(css / 19.), noise(css / 19. + 40.)) - 0.5) * r * 2.4;
+  vec3 near = artSmooth(at), far = vec3(0.);
+  for (int i = 0; i < 8; i++) {
+    float t = float(i) * 0.7854;
+    vec2 way = vec2(cos(t), sin(t));
+    near += artSmooth(at + way * r * 0.7);
+    far += artSmooth(at + way * r * 2.4);
+  }
+  near /= 9.; far /= 8.;
+  float tooth = noise(css * 1.4) * 0.6 + noise(css * 0.5 + 9.) * 0.4;
+  // how much paint lies here: thinner and thicker as the water carried it, more where a wash ends, gathered in the tooth
+  float lay = uA.w * (0.75 + 0.5 * noise(css / 55. + 7.)) * (1. + uA.y * 7. * length(near - far)) * (1. + (tooth - 0.5) * uA.z);
+  // the lightest places are bare paper
+  float white = (max(near.r, max(near.g, near.b)) + min(near.r, min(near.g, near.b))) * 0.5;
+  lay *= 1. - smoothstep(0.8, 0.96, white);
+  // see-through paint only darkens the paper
+  vec3 c = uC0 * pow(max(near, vec3(0.03)), vec3(lay));
+  c *= 1. - (1. - tooth) * 0.07 * uA.z;
+  if (uB.x > 0.) c = mix(c, uC1, lineAt(artCell(d)) * uB.x * (0.45 + 0.55 * tooth));
+  color = vec4(c, 1.);
+}`
+
+const NEON = `${HEAD}
+${EDGES}
+vec3 full(vec3 c) { return c / max(max(c.r, max(c.g, c.b)), 0.12); }
+void main() {
+  vec2 d = gl_FragCoord.xy;
+  vec3 own = artAt(d).rgb;
+  float r = uA.x * uRatio;
+  // the tubes' light that reaches here: tubes looked for round about, each in its own color
+  vec3 light = vec3(0.);
+  for (int i = 0; i < 12; i++) {
+    float t = float(i) * 0.5236;
+    vec2 way = vec2(cos(t), sin(t));
+    for (int k = 1; k <= 3; k++) {
+      vec2 q = d + way * r * float(k) / 3.;
+      light += lineAt(artCell(q)) * full(artAt(q).rgb) / float(k);
+    }
+  }
+  light *= uA.y / 14.;
+  // a brightness runs along the tubes, across the picture
+  float run = fract((d.x + d.y * 0.6) / (uSize.x * 0.7) - uTime * uA.w * 0.2);
+  float shine = 0.5 + 0.5 * pow(1. - run, 3.);
+  vec3 c = sceneAt(d) ? own * (uA.z + light * 1.6) : uC0 + light * 0.35;
+  c += light * 0.5;
+  float tube = lineAt(artCell(d));
+  c = mix(c, mix(full(own), vec3(1.), 0.4) * shine, tube);
+  color = vec4(clamp(c, 0., 1.), 1.);
+}`
+
+const KNIT = `${HEAD}
+// the distance to the nearer leg of a stitch's V (splat-core/knit.ts \`stitchAt\`)
+float leg(vec2 p) {
+  vec2 q = vec2(abs(p.x - 0.5), p.y * 0.8), a = vec2(0.37, -0.064), b = vec2(0.1, 1.016), ab = b - a;
+  return length(q - a - ab * clamp(dot(q - a, ab) / dot(ab, ab), 0., 1.));
+}
+// a stitch's yarn: the picture where its middle shows the scene, else the plain body with a dot knitted in now and then
+vec3 yarn(vec2 cell, vec2 size) {
+  vec2 mid = (cell + 0.5) * size, at = vec2(mid.x, uSize.y - mid.y);
+  vec3 c = sceneAt(at) ? artAt(at).rgb : (uA.y > 0. && mod(cell.x + 2. * mod(floor(cell.y / 4.), 2.), 4.) < 0.5 && mod(cell.y, 4.) < 0.5 && hash(cell) < uA.y ? uC1 : uC0);
+  return c * (0.93 + 0.14 * hash(cell + 31.));
+}
+void main() {
+  float w = max(4., floor(uA.x * uRatio + 0.5)), h = max(3., floor(w * 0.8 + 0.5));
+  vec2 size = vec2(w, h), d = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y), cell = floor(d / size), in_ = d / size - cell;
+  // the tip of the stitch above lies over this one
+  float over = leg(in_ + vec2(0., 1.)), mine = leg(in_);
+  bool above = over < 0.2;
+  float t = (above ? over : mine) / 0.2;
+  vec3 y = yarn(above ? cell - vec2(0., 1.) : cell, size);
+  float shade = t >= 1. ? 0.42 : mix(0.42, 1. - 0.4 * t * t, min(1., (1. - t) / 0.18));
+  color = vec4(y * shade, 1.);
+}`
+
+const GLITCH = `${HEAD}
+vec3 at(ivec2 p) { ivec2 s = textureSize(uArt, 0); return texelFetch(uArt, ivec2((p.x % s.x + s.x) % s.x, clamp(p.y, 0, s.y - 1)), 0).rgb; }
+void main() {
+  ivec2 p = artCell(gl_FragCoord.xy);
+  float step_ = floor(uTime * uB.x);
+  if (hash(vec2(step_, 3.)) >= uA.x) { color = vec4(at(p), 1.); return; }
+  // bands of rows slide sideways, and wrap
+  float band = floor(float(p.y) / (3. + 9. * hash(vec2(step_, 11.))));
+  int slide = hash(vec2(band, step_ + 5.)) < 0.4 ? int((hash(vec2(band, step_)) - 0.5) * 60. * uA.y) : 0;
+  int split = int(uA.z * (1. + 3. * hash(vec2(step_, 23.))) + 0.5);
+  ivec2 q = p + ivec2(slide, 0);
+  vec3 c = vec3(at(q + ivec2(split, 0)).r, at(q).g, at(q - ivec2(split, 0)).b);
+  // blocks read from somewhere else, some with their channels turned
+  vec2 block = floor(vec2(p) / vec2(28., 9.));
+  if (hash(block + step_ * 7.) < uA.w * 0.1) {
+    c = at(p + ivec2(int((hash(block + 3.) - 0.5) * 90.), int((hash(block + 9.) - 0.5) * 30.)));
+    if (hash(block + 17.) < 0.5) c = c.gbr;
+  }
+  color = vec4(c, 1.);
+}`
+
+const ANAGLYPH = `${HEAD}
+float depthAt(vec2 d) { return texelFetch(uDepthMap, artCell(d), 0).r; }
+// what one eye sees at a place: the picture slid by how far each thing is from the screen's own depth, found by stepping
+vec3 eye(vec2 d, float way, float screen, float far) {
+  float x = d.x;
+  for (int i = 0; i < 5; i++) x = d.x - way * uA.x * uRatio * clamp((min(depthAt(vec2(x, d.y)), far) - screen) / max(far - screen, 1e-4), -1.5, 1.);
+  return artAt(vec2(x, d.y)).rgb;
+}
+void main() {
+  vec2 d = gl_FragCoord.xy;
+  // the scene's nearest and furthest depths, from looks spread over the picture
+  float near = 1., far = 0.;
+  for (int i = 0; i < 36; i++) {
+    float z = depthAt(uSize * (vec2(float(i % 6), float(i / 6)) + 0.5) / 6.);
+    if (z < 1.) { near = min(near, z); far = max(far, z); }
+  }
+  if (far <= near) { near = 0.4; far = 0.6; }
+  float screen = mix(far, near, 1. - uA.y);
+  vec3 l = eye(d, 1., screen, far), r = eye(d, -1., screen, far);
+  vec3 c;
+  if (uMode == 1) c = vec3(l.r, r.g, r.b);
+  else if (uMode == 2) c = vec3(lum(l), r.g, r.b);
+  else if (uMode == 3) c = vec3(lum(l), lum(r), lum(r));
+  else c = vec3(
+    dot(l, vec3(0.456, 0.5, 0.176)) + dot(r, vec3(-0.043, -0.088, -0.002)),
+    dot(l, vec3(-0.04, -0.038, -0.016)) + dot(r, vec3(0.378, 0.734, -0.018)),
+    dot(l, vec3(-0.015, -0.021, -0.005)) + dot(r, vec3(-0.072, -0.113, 1.226)));
+  color = vec4(clamp(c, 0., 1.), 1.);
+}`
+
 /** Each screen's fragment shader. */
-export const SCREEN_FRAG: Record<ScreenLook['kind'], string> = { halftone: HALFTONE, text: TEXT, mosaic: MOSAIC, crt: CRT, thermal: THERMAL, blueprint: BLUEPRINT }
+export const SCREEN_FRAG: Record<ScreenLook['kind'], string> = { halftone: HALFTONE, text: TEXT, mosaic: MOSAIC, crt: CRT, thermal: THERMAL, blueprint: BLUEPRINT, wash: WASH, neon: NEON, knit: KNIT, glitch: GLITCH, anaglyph: ANAGLYPH }
