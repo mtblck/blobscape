@@ -6,7 +6,7 @@ import { distanceField, surfelsOf, type DistanceField, type WaterInfo } from './
 
 /** `plain` cuts the scene with no light baked into its colors, for the view to light itself. */
 export interface SpikeJob { id: number; scene: string; spacing: number; plain?: boolean }
-export interface SpikeCut { id: number; count: number; data: Float32Array; reach: number; bones: Bone[]; seconds: number; field?: DistanceField; water?: WaterInfo }
+export interface SpikeCut { id: number; count: number; data: Float32Array; reach: number; bones: Bone[]; seconds: number; field?: DistanceField; water?: WaterInfo; windows?: { at: number[]; half: [number, number]; facing: 'x' | 'z'; floor: number; color: string; seen: number }[] }
 
 /** Moments of the loop a bone is looked at to see whether it ever moves. */
 const LOOKS = 12
@@ -60,7 +60,8 @@ self.onmessage = (ev: MessageEvent<SpikeJob>) => {
     const c = d.doc ? compileScene(d.byDay ? litFor(d.doc, false, 'always') : d.doc) : undefined
     const field = plain && c ? distanceField(stillShapes(d, c, spacing, bones)) : undefined
     const water = c ? waterOf(c) : undefined
-    const out: SpikeCut = { id, count: s.count, data: s.data, reach: s.reach, bones, seconds: (performance.now() - from) / 1000, field, water }
+    const windows = c?.windows.map((w) => ({ at: [...w.at], half: [...w.half] as [number, number], facing: w.facing, floor: w.floor ?? 0, color: w.color, seen: w.seen ?? 0.5 }))
+    const out: SpikeCut = { id, count: s.count, data: s.data, reach: s.reach, bones, seconds: (performance.now() - from) / 1000, field, water, windows }
     ;(self as unknown as Worker).postMessage(out, [s.data.buffer as ArrayBuffer, ...(field ? [field.data.buffer as ArrayBuffer] : []), ...(water ? [water.wet.buffer as ArrayBuffer] : [])])
   } catch (e) {
     ;(self as unknown as Worker).postMessage({ id, error: e instanceof Error ? e.message : String(e) })

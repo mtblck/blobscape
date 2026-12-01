@@ -34,6 +34,8 @@ export interface Finish {
   grade?: number
   /** How the scene's water is drawn, where it has some. */
   water?: WaterLook
+  /** What falls: rain or snow, how many of them, the wind's push across x and z as a share of the fall, and the time in seconds. */
+  fall?: { kind: 'rain' | 'snow'; count: number; wind: [number, number]; time: number }
 }
 
 /** A lamp: where, its color times its strength (linear), and its reach (the engine's `PointLight`). */
@@ -61,9 +63,15 @@ export interface Lighting {
   stepDither: number
   /** How far shade leans cool and full light warm, 0 to 1. */
   shift: number
-  /** How much the sun lights the air itself, so its beams show: 0 for none. */
+  /** How strongly the sun's beams through the scene's windows show in the air: 0 for none. */
   shafts: number
+  /** Ground mist: how thick (0 for none), and the height of its top. */
+  mist: number
+  mistTop: number
 }
+
+/** A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen. */
+export interface WindowBeam { at: readonly number[]; half: readonly [number, number]; facing: 'x' | 'z'; floor: number; color: readonly number[]; seen: number }
 
 /** How the scene's water is drawn; every amount is 0 for none. */
 export interface WaterLook {
@@ -200,7 +208,10 @@ uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
 uniform vec3 uTop, uBottom;
-uniform float uSteps, uStepDither, uShift, uShafts, uAirReach;
+uniform float uSteps, uStepDither, uShift, uShafts, uAirReach, uMist, uMistTop;
+uniform int uWindows;
+uniform vec4 uWinAt[4], uWinHalf[4];
+uniform vec3 uWinColor[4];
 uniform sampler2D uSim;
 uniform vec4 uWaterGrid;
 uniform vec2 uWaterCells;
@@ -253,22 +264,55 @@ float lampReaches(vec3 w, vec3 n, vec3 lamp) {
   }
   return clamp(open, 0., 1.);
 }
-// Light in the air: a walk along the pixel's line of sight through the scene's ball, counting how much of the way the
-// sun reaches (by its own depth map), so its beams show wherever something carves shade out of lit air. The walk
-// starts a different share of a step in on each pixel of the pattern, which hides its steps.
-float sunInAir(vec3 from, float until) {
+// Sunbeams: light in the air behind each of the scene's windows. A beam is the window's opening carried along the
+// sun's way down to the floor; where a pixel's line of sight runs through it, a short walk counts how much of that
+// stretch the sun really reaches (by its own depth map, so the wall round the window and the furniture in the beam
+// shape it). The walk starts a different share of a step in on each pixel of the pattern, which hides its steps.
+vec3 beamsAlong(vec3 from, float until) {
+  vec3 sum = vec3(0.), go = -uSunWay;
+  for (int i = 0; i < uWindows; i++) {
+    vec3 c = uWinAt[i].xyz;
+    bool alongX = uWinAt[i].w > 0.5;
+    // the wall's way out, and the way its width runs
+    vec3 n = alongX ? vec3(1., 0., 0.) : vec3(0., 0., 1.), a = alongX ? vec3(0., 0., 1.) : vec3(1., 0., 0.);
+    float through = dot(go, n);
+    if (abs(through) < 0.05) continue;
+    // a point's place in the beam: how far the light has come since the window, and where on the opening it came in
+    // (all three change evenly along a line of sight, so two readings give the whole line)
+    vec3 p0 = from - c, p1 = p0 + uFwd;
+    float t0 = dot(p0, n) / through, t1 = dot(p1, n) / through;
+    vec3 q0 = p0 - go * t0, q1 = p1 - go * t1;
+    vec3 at0 = vec3(dot(q0, a), q0.y, t0), by = vec3(dot(q1, a), q1.y, t1) - at0;
+    vec3 low = vec3(-uWinHalf[i].x, -uWinHalf[i].y, 0.), high = vec3(uWinHalf[i].x, uWinHalf[i].y, 1e4);
+    float enter = 0., leave = until;
+    for (int k = 0; k < 3; k++) {
+      if (abs(by[k]) < 1e-6) { if (at0[k] < low[k] || at0[k] > high[k]) leave = -1.; continue; }
+      float x = (low[k] - at0[k]) / by[k], y = (high[k] - at0[k]) / by[k];
+      enter = max(enter, min(x, y)); leave = min(leave, max(x, y));
+    }
+    // and no lower than the floor it lands on
+    if (uFwd.y < -1e-4) leave = min(leave, (uWinHalf[i].z - from.y) / uFwd.y);
+    if (leave <= enter) continue;
+    float step = (leave - enter) / 10., lit = 0.;
+    for (int k = 0; k < 10; k++) {
+      vec3 q = from + uFwd * (enter + (float(k) + 0.5 + bayerAt(uCell)) * step);
+      ivec2 px = ivec2(floor(vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf));
+      lit += texelFetch(uShadow, clamp(px, ivec2(0), ivec2(int(uSunHalf) * 2 - 1)), 0).r < dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 ? 0. : 1.;
+    }
+    sum += uWinColor[i] * (lit / 10.) * (leave - enter) * uWinHalf[i].w;
+  }
+  return sum;
+}
+// Ground mist: how much of a pixel's line of sight, inside the scene's ball, runs under the mist's top
+float mistAlong(vec3 from, float until) {
   float along = dot(from, uFwd), c = dot(from, from) - uAirReach * uAirReach, disc = along * along - c;
   if (disc <= 0.) return 0.;
   float root = sqrt(disc), t0 = -along - root, t1 = min(-along + root, until);
-  if (t1 <= t0) return 0.;
-  float step = (t1 - t0) / 20., sum = 0.;
-  for (int i = 0; i < 20; i++) {
-    vec3 q = from + uFwd * (t0 + (float(i) + 0.5 + bayerAt(uCell)) * step);
-    ivec2 at = ivec2(floor(vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf));
-    if (at.x < 0 || at.y < 0 || at.x >= int(uSunHalf) * 2 || at.y >= int(uSunHalf) * 2) { sum += 1.; continue; }
-    sum += texelFetch(uShadow, at, 0).r < dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 ? 0. : 1.;
-  }
-  return sum / 20. * (t1 - t0) / uAirReach;
+  // the stretch of it under the top
+  if (uFwd.y < -1e-4) t0 = max(t0, (uMistTop - from.y) / uFwd.y);
+  else if (uFwd.y > 1e-4) t1 = min(t1, (uMistTop - from.y) / uFwd.y);
+  else if (from.y > uMistTop) return 0.;
+  return max(t1 - t0, 0.);
 }
 vec3 placeOf(ivec2 p, float depth) {
   vec2 s = vec2(p) + 0.5 - uHalf;
@@ -307,12 +351,12 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   float depth = texelFetch(uDepthMap, p, 0).r;
   vec3 beams = vec3(0.);
-  if (uLive > 0.5 && uShafts > 0. && depth < 1.) {
-    vec2 s0 = gl_FragCoord.xy - uHalf;
-    beams = uSunColor * uShafts * 0.5 * sunInAir(uOrigin + (uRight * s0.x + uUp * s0.y) * uUnit, depth >= 1. ? 1e6 : (depth * 2. - 1.) / uDepth);
-  }
-  // the backdrop is left clear: lit air over it would draw the edge of the scene's ball on the sky
-  if (depth >= 1.) { color = vec4(mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.)), 0.); return; }
+  vec2 s0 = gl_FragCoord.xy - uHalf;
+  vec3 eye = uOrigin + (uRight * s0.x + uUp * s0.y) * uUnit;
+  float reach = depth >= 1. ? 1e4 : (depth * 2. - 1.) / uDepth;
+  if (uLive > 0.5 && uShafts > 0. && uWindows > 0) beams = uSunColor * uShafts * beamsAlong(eye, reach);
+  // a beam is seen against the backdrop too, where a line of sight passes through it and out the other side
+  if (depth >= 1.) { color = vec4(1. - (1. - mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.))) * (1. - clamp(beams, 0., 1.)), 0.); return; }
   vec4 paint = texelFetch(uPaint, p, 0);
   float line = uLines > 0. ? 1. - uLines * edge(p, depth) : 1.;
   if (uLive < 0.5) { color = vec4(paint.rgb * line, paint.a); return; }
@@ -359,7 +403,10 @@ void main() {
   vec3 lit = base * light;
   // what glows gives its own light whatever falls on it
   lit = mix(lit, max(lit, base * uGlow), paint.a);
-  color = vec4(toDisplay(rolledOff(lit + beams)) * line, paint.a);
+  lit += beams;
+  // mist takes the color of the light it stands in
+  if (uMist > 0.) lit = mix(lit, (uAmbient + uSunColor * 0.25) * 0.85, 1. - exp(-uMist * mistAlong(eye, reach)));
+  color = vec4(toDisplay(rolledOff(lit)) * line, paint.a);
 }`
 
 // One tick of the water: heights and how fast they are changing, a cell a texel. A cell is pulled toward the mean of its
@@ -464,6 +511,47 @@ void main() {
   color = vec4(toDisplay(c), lit.a * keep * 0.25);
 }`
 
+// What falls: rain as streaks and snow as flakes, a line or a dot an instance, placed from the time alone (a hash of
+// its number says where over the scene it comes down, how fast and when), so nothing is kept between frames. Drawn over
+// the lit picture and hidden by whatever is nearer, by the scene's own depths.
+const FALL_VERT = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 corner;
+uniform vec3 uRight, uUp, uFwd, uOrigin, uBoxMin, uBoxSpan;
+uniform float uInvUnit, uDepth, uTime, uSnow;
+uniform vec2 uHalf, uWind;
+float hash(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
+void main() {
+  float i = float(gl_InstanceID);
+  float speed = mix(uBoxSpan.y * 1.6, uBoxSpan.y * 0.22, uSnow) * (0.8 + 0.4 * hash(i * 3.1));
+  float fallen = mod(uTime * speed + hash(i * 7.3) * uBoxSpan.y, uBoxSpan.y);
+  vec3 way = normalize(vec3(uWind.x, -1., uWind.y));
+  // where it would land with no wind, carried back up its slanted way by how far it has still to fall
+  vec3 foot = uBoxMin + vec3(hash(i) * uBoxSpan.x, 0., hash(i * 1.7 + 4.) * uBoxSpan.z);
+  vec3 at = foot - way * ((uBoxSpan.y - fallen) / -way.y);
+  // a flake wanders a little as it comes down
+  at.xz += uSnow * 0.02 * uBoxSpan.y * vec2(sin(uTime * 1.3 + i), cos(uTime * 1.1 + i * 1.9));
+  vec3 tail = at - way * mix(uBoxSpan.y * 0.05, 0., uSnow);
+  vec2 a = vec2(dot(at - uOrigin, uRight), dot(at - uOrigin, uUp)) * uInvUnit, b = vec2(dot(tail - uOrigin, uRight), dot(tail - uOrigin, uUp)) * uInvUnit;
+  vec2 along = b - a;
+  float l = length(along);
+  vec2 dir = l > 1e-4 ? along / l : vec2(0., 1.), side = vec2(-dir.y, dir.x);
+  // a pixel wide and at least a pixel long
+  vec2 px = mix(a - dir * 0.5, a + dir * max(l, 0.5), corner.y * 0.5 + 0.5) + side * 0.5 * corner.x;
+  gl_Position = vec4(px / uHalf, dot(at - uOrigin, uFwd) * uDepth, 1.);
+}`
+
+const FALL_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uDepthMap;
+uniform vec4 uTint;
+out vec4 color;
+void main() {
+  if (gl_FragCoord.z > texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r) discard;
+  color = uTint;
+}`
+
 // A blur one way, nine looks: with \`uGlowOnly\` it reads only what glows (the lit picture's color times its glow)
 const BLUR_FRAG = `#version 300 es
 precision highp float;
@@ -547,11 +635,14 @@ export class SurfelView {
   /** The lit picture with the water drawn over it, when the scene has water. */
   private wetLit: Target | undefined
   private readonly sim: WebGLProgram
+  private readonly fall: WebGLProgram
+  private readonly quad: WebGLVertexArrayObject
   private readonly waterPass: WebGLProgram
   private readonly wet: WebGLTexture
   /** The water's heights and their speeds, two to step between; undefined where the device cannot draw into float textures. */
   private simAt: Target[] = []
   private water: WaterInfo | undefined
+  private windows: WindowBeam[] = []
   private waterOwed = 0
   private readonly vao: WebGLVertexArrayObject
   private readonly table: WebGLTexture
@@ -575,6 +666,14 @@ export class SurfelView {
     this.blur = program(gl, FULL_VERT, BLUR_FRAG)
     this.last = program(gl, FULL_VERT, LAST_FRAG)
     this.sim = program(gl, FULL_VERT, SIM_FRAG)
+    this.fall = program(gl, FALL_VERT, FALL_FRAG)
+    this.quad = gl.createVertexArray()!
+    gl.bindVertexArray(this.quad)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()!)
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+    gl.bindVertexArray(null)
     this.waterPass = program(gl, FULL_VERT, WATER_FRAG)
     this.wet = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
@@ -685,6 +784,9 @@ export class SurfelView {
       done += run
     }
   }
+
+  /** Takes the scene's windows, at most four: the sun's beams show in the air behind them. */
+  setWindows(w: WindowBeam[]) { this.windows = w.slice(0, 4) }
 
   /** Takes the scene's water, or none. Its surface starts flat. */
   setWater(w?: WaterInfo) {
@@ -868,6 +970,14 @@ export class SurfelView {
     }
     gl.uniform1f(this.u(p, 'uSteps'), lighting?.steps ?? 0)
     gl.uniform1f(this.u(p, 'uShafts'), lighting?.shafts ?? 0)
+    gl.uniform1f(this.u(p, 'uMist'), lighting?.mist ?? 0)
+    gl.uniform1f(this.u(p, 'uMistTop'), lighting?.mistTop ?? 0)
+    gl.uniform1i(this.u(p, 'uWindows'), this.windows.length)
+    if (this.windows.length) {
+      gl.uniform4fv(this.u(p, 'uWinAt'), this.windows.flatMap((x) => [x.at[0], x.at[1], x.at[2], x.facing === 'x' ? 1 : 0]))
+      gl.uniform4fv(this.u(p, 'uWinHalf'), this.windows.flatMap((x) => [x.half[0], x.half[1], x.floor, x.seen]))
+      gl.uniform3fv(this.u(p, 'uWinColor'), this.windows.flatMap((x) => [x.color[0], x.color[1], x.color[2]]))
+    }
     gl.uniform1f(this.u(p, 'uAirReach'), this.reach)
     gl.uniform1f(this.u(p, 'uStepDither'), lighting?.stepDither ?? 0)
     gl.uniform1f(this.u(p, 'uShift'), lighting?.shift ?? 0)
@@ -940,6 +1050,39 @@ export class SurfelView {
       gl.uniform3fv(this.u(wp, 'uSunColor'), lighting ? lighting.sunColor : [0, 0, 0])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       lit = this.wetLit!
+    }
+
+    // what falls, over the lit picture and the water
+    if (f.fall && f.fall.count > 0) {
+      const fp = this.fall, fd = this.hasField
+      // over the scene's own box where it is known, else its ball
+      const min = fd ? fd.min : [-this.reach, -this.reach * 0.3, -this.reach], span = fd ? [fd.size[0] * fd.cell, fd.size[1] * fd.cell * 1.3, fd.size[2] * fd.cell] : [this.reach * 2, this.reach * 1.6, this.reach * 2]
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.useProgram(fp)
+      gl.enable(gl.BLEND)
+      // the picture's fourth number is how much a pixel glows: what falls leaves it be
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.art.depth)
+      gl.uniform1i(this.u(fp, 'uDepthMap'), 0)
+      gl.uniform3fv(this.u(fp, 'uRight'), b.right)
+      gl.uniform3fv(this.u(fp, 'uUp'), b.up)
+      gl.uniform3fv(this.u(fp, 'uFwd'), b.fwd)
+      gl.uniform3fv(this.u(fp, 'uOrigin'), origin)
+      gl.uniform3fv(this.u(fp, 'uBoxMin'), min)
+      gl.uniform3fv(this.u(fp, 'uBoxSpan'), span)
+      gl.uniform1f(this.u(fp, 'uInvUnit'), 1 / unit)
+      gl.uniform1f(this.u(fp, 'uDepth'), depth)
+      gl.uniform2f(this.u(fp, 'uHalf'), width / 2, height / 2)
+      gl.uniform2fv(this.u(fp, 'uWind'), f.fall.wind)
+      gl.uniform1f(this.u(fp, 'uTime'), f.fall.time)
+      gl.uniform1f(this.u(fp, 'uSnow'), f.fall.kind === 'snow' ? 1 : 0)
+      gl.uniform4fv(this.u(fp, 'uTint'), f.fall.kind === 'snow' ? [0.97, 0.98, 1, 0.92] : [0.78, 0.85, 0.93, 0.5])
+      gl.bindVertexArray(this.quad)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, Math.round(f.fall.count))
+      gl.bindVertexArray(null)
+      gl.disable(gl.BLEND)
     }
 
     // the halo: what glows, blurred across then up at a half of the art's size, and again at a quarter for its reach

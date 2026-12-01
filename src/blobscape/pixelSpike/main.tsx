@@ -50,6 +50,8 @@ const num = (name: string, start: number) => { const v = Number(params.get(name)
 const SUN = (() => { const [x, y, z] = SCENE.sun ?? [-0.45, 0.75, 0.5]; return { turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI } })()
 /** The share of its light the scene's description gives to the sky (the rest is the sun's); the page starts no higher than 45%, since a room lit mostly from all round shows little of its shadows. */
 const SHADE = SCENE.shade ?? 0.35
+/** A color written as #rrggbb, as linear light. */
+const hexLinear = (h: string): Vec3 => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as Vec3
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 
 /** What the page says while a cut is on its way: which one, how long so far, and what to do when it is long overdue. */
@@ -61,7 +63,7 @@ function waiting(c: { density: number; seconds: number }): string {
 }
 
 /** The light of the moment: the sky's share from all round, the sun for the rest, and the scene's own lamps. */
-function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number; lampShadow: number; corners: number; steps: number; shift: number; shafts: number }, t: number): Lighting {
+function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; shadows: number; lamps: number; skyLight: number; lampShadow: number; corners: number; steps: number; shift: number; shafts: number; mist: number; mistTop: number }, t: number): Lighting {
   const a = (o.sunTurn * Math.PI) / 180, h = (o.sunHeight * Math.PI) / 180
   const sky = srgb(SCENE.sky[0]).map((c) => 0.6 + 0.4 * c ** 2.2) as Vec3
   return {
@@ -78,6 +80,8 @@ function lighting(o: { sunTurn: number; sunHeight: number; sunPower: number; sha
     stepDither: 0.5,
     shift: o.shift,
     shafts: o.shafts,
+    mist: o.mist,
+    mistTop: o.mistTop,
   }
 }
 
@@ -124,8 +128,13 @@ function Spike() {
   const [shift, setShift] = useState(() => num('shift', 0.5))
   const [theme, setTheme] = useState(() => params.get('theme') ?? 'none')
   const [themeBy, setThemeBy] = useState(() => num('themeby', 1))
-  const [shafts, setShafts] = useState(() => num('shafts', 0))
-  const [rain, setRain] = useState(() => num('rain', 0))
+  const [shafts, setShafts] = useState(() => num('shafts', 1))
+  const [mist, setMist] = useState(() => num('mist', 0))
+  const [mistTop, setMistTop] = useState(() => num('misttop', 0.25))
+  const [hasWindows, setHasWindows] = useState(false)
+  const [falling, setFalling] = useState<'none' | 'rain' | 'snow'>(() => (params.get('falling') === 'rain' || params.get('falling') === 'snow' ? (params.get('falling') as 'rain' | 'snow') : 'none'))
+  const [fallBy, setFallBy] = useState(() => num('fallby', 0.5))
+  const [wind, setWind] = useState(() => num('wind', 0.15))
   const [refract, setRefract] = useState(() => num('refract', 0.5))
   const [murk, setMurk] = useState(() => num('murk', 4))
   const [mirror, setMirror] = useState(() => num('mirror', 2))
@@ -141,8 +150,8 @@ function Spike() {
   const start = SCENE.views[0].orbit
   const view = useRef<Omit<IsoView, 'unit'>>({ target: [...start.target] as Vec3, azimuth: num('azimuth', start.azimuth), elevation: num('elevation', start.elevation) })
   const [facing, setFacing] = useState({ azimuth: view.current.azimuth, elevation: view.current.elevation })
-  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, rain, refract, murk, mirror, foam, caustics, shafts })
-  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, rain, refract, murk, mirror, foam, caustics, shafts }
+  const opts = useRef({ size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop })
+  opts.current = { size, zoom, levels, dither, reach, playing, drag, live, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, falling, fallBy, wind, refract, murk, mirror, foam, caustics, shafts, mist, mistTop }
   // the light of the cut on show: a cut made for the other kind of light waits to be replaced
   const cutLive = useRef(live)
   const dirty = useRef(true)
@@ -153,7 +162,7 @@ function Spike() {
   // drops waiting to land: taps on the water, and the rain's
   const drops = useRef<WaterDrop[]>([])
 
-  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, refract, murk, mirror, foam, caustics, shafts])
+  useEffect(() => { dirty.current = true }, [size, zoom, levels, dither, reach, playing, sunTurn, sunHeight, sunPower, shadows, lamps, skyLight, lampShadow, corners, lines, halo, steps, shift, theme, themeBy, refract, murk, mirror, foam, caustics, shafts, mist, mistTop, falling, fallBy, wind])
 
   // the renderer and its frame loop
   useEffect(() => {
@@ -183,11 +192,11 @@ function Spike() {
       if (wi && at === undefined && o.playing) {
         const dt = Math.min(0.1, (now - lastDrawn) / 1000)
         // rain: drops a second over the whole pond, landing on wet cells
-        for (let n = o.rain * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) drops.current.push(d) }
+        for (let n = (o.falling === 'rain' ? o.fallBy * 30 : 0) * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) drops.current.push(d) }
         v.stepWater(dt, sk ? pressing(wi, sk) : [], drops.current.splice(0))
       }
       lastDrawn = now
-      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy, water: { refract: o.refract, murk: o.murk, mirror: o.mirror, foam: o.foam, caustics: o.caustics } }, s.cell, cutLive.current ? lighting(o, t) : undefined)
+      v.draw(w, h, s.origin, b, unit, { levels: o.levels, dither: o.dither, reach: o.reach, sky: [srgb(SCENE.sky[0]), srgb(SCENE.sky[1])], lines: o.lines, halo: o.halo, grade: o.theme === 'none' ? 0 : o.themeBy, water: { refract: o.refract, murk: o.murk, mirror: o.mirror, foam: o.foam, caustics: o.caustics }, fall: o.falling === 'none' ? undefined : { kind: o.falling, count: o.fallBy * (o.falling === 'snow' ? 900 : 700), wind: [o.wind, o.wind * 0.4], time: at ?? (now - from) / 1000 } }, s.cell, cutLive.current ? lighting(o, t) : undefined)
       const c = canvas.current!
       c.style.width = `${w * px}px`
       c.style.height = `${h * px}px`
@@ -255,9 +264,10 @@ function Spike() {
       const m = ev.data
       stop()
       if ('error' in m) { setFailed(m.error); return }
-      try { surfels.current?.setSurfels(m.data, m.count, m.reach); surfels.current?.setField(m.field); surfels.current?.setWater(m.water) } catch (e) { setFailed((e as Error).message); return }
+      try { surfels.current?.setSurfels(m.data, m.count, m.reach); surfels.current?.setField(m.field); surfels.current?.setWater(m.water); surfels.current?.setWindows((m.windows ?? []).map((w) => ({ ...w, color: hexLinear(w.color) }))) } catch (e) { setFailed((e as Error).message); return }
       skeleton.current = new Skeleton(m.bones)
       water.current = m.water
+      setHasWindows(!!m.windows?.length)
       setPond(m.water ? { waves: !!surfels.current?.hasWater.waves } : undefined)
       cutLive.current = live
       cut.current = { count: m.count, seconds: m.seconds }
@@ -364,7 +374,9 @@ function Spike() {
           <Slider label="Shadows" value={shadows} min={0} max={1} step={0.05} onChange={setShadows} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Light in steps" value={steps} min={0} max={8} step={1} onChange={setSteps} format={(v) => (v < 2 ? 'Smooth' : `${v} steps`)} hint="The light's strength moved onto a few even steps, as a painted ramp has." />
           <Slider label="Warm light, cool shade" value={shift} min={0} max={1} step={0.05} onChange={setShift} format={(v) => `${Math.round(v * 100)}%`} />
-          <Slider label="Sunbeams in the air" value={shafts} min={0} max={0.6} step={0.02} onChange={setShafts} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="The sun lights the air along each pixel's line of sight wherever nothing shades it, so beams show through windows and between trees. A first try: it also veils everything in front of the scene, since the air is lit all the way to the eye." />
+          {hasWindows && <Slider label="Sunbeams through windows" value={shafts} min={0} max={3} step={0.05} onChange={setShafts} format={(v) => (v ? `${Math.round(v * 100)}%` : 'None')} hint="Light in the air behind each window, shaped by the wall round it and whatever stands in the beam. Turn the sun to move them." />}
+          <Slider label="Ground mist" value={mist} min={0} max={3} step={0.05} onChange={setMist} format={(v) => (v ? v.toFixed(2) : 'None')} />
+          {mist > 0 && <Slider label="Mist reaches up to" value={mistTop} min={-0.5} max={2} step={0.05} onChange={setMistTop} format={(v) => v.toFixed(2)} />}
           <Slider label="Sky light" value={skyLight} min={0} max={1} step={0.05} onChange={setSkyLight} format={(v) => `${Math.round(v * 100)}%`} hint="The light from all round. The sun has the rest, so less sky is deeper shadows." />
           <Slider label="Lamps and fire" value={lamps} min={0} max={2} step={0.05} onChange={setLamps} format={(v) => `${Math.round(v * 100)}%`} hint="The scene's own lamps, lighting each art pixel by distance and facing. Shadows from them are found by a march through the scene's own shapes." />
           <Slider label="Lamp shadows" value={lampShadow} min={0} max={1} step={0.05} onChange={setLampShadow} format={(v) => `${Math.round(v * 100)}%`} />
@@ -374,12 +386,21 @@ function Spike() {
       {pond && (
         <>
           <p className="text-xs text-ink-faint">{pond.waves ? 'This scene has water: its waves are worked out on the graphics card each frame. Tap the water to drop something in.' : 'This scene has water, but this device cannot work its waves out here, so it is drawn flat.'}</p>
-          <Slider label="Rain" value={rain} min={0} max={40} step={1} onChange={setRain} format={(v) => (v ? `${v} drops a second` : 'None')} hint="Only the rings: falling drops come with the weather." />
           <Slider label="Ripples bend the view" value={refract} min={0} max={2} step={0.05} onChange={setRefract} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Murk" value={murk} min={0} max={20} step={0.5} onChange={setMurk} format={(v) => v.toFixed(1)} hint="How fast what is under the water takes the water's own color with depth." />
           <Slider label="Mirror" value={mirror} min={0} max={12} step={0.5} onChange={setMirror} format={(v) => `${v.toFixed(1)}×`} hint="How much more than real water it mirrors the sky and what stands over it." />
           <Slider label="Foam at the banks" value={foam} min={0} max={0.05} step={0.002} onChange={setFoam} format={(v) => (v ? v.toFixed(3) : 'None')} />
           <Slider label="Light gathered on the bed" value={caustics} min={0} max={3} step={0.1} onChange={setCaustics} format={(v) => `${Math.round(v * 100)}%`} hint="Ripples gather the sun into bright lines on what lies under the water. It needs the light worked out each frame." />
+        </>
+      )}
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Weather">
+        <span className="text-sm text-ink-muted">Weather</span>
+        {(['none', 'rain', 'snow'] as const).map((k) => <Chip key={k} small active={falling === k} onClick={() => setFalling(k)}>{k === 'none' ? 'None' : k === 'rain' ? 'Rain' : 'Snow'}</Chip>)}
+      </div>
+      {falling !== 'none' && (
+        <>
+          <Slider label="How much falls" value={fallBy} min={0.05} max={2} step={0.05} onChange={setFallBy} format={(v) => `${Math.round(v * 100)}%`} hint="Each drop or flake is placed from the time alone on the graphics card. Rain rings the water where the scene has some." />
+          <Slider label="Wind" value={wind} min={-0.8} max={0.8} step={0.05} onChange={setWind} format={(v) => v.toFixed(2)} />
         </>
       )}
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Palette">
