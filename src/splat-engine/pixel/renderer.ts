@@ -1,4 +1,4 @@
-import { SCREEN_FRAG, screenFont, screenUniforms, type ScreenLook } from './screens.ts'
+import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
 import { FLAG, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
@@ -348,7 +348,7 @@ void main() {
   // so paint gathers into masses of one color. Each stroke is a little lighter or darker and warmer or cooler than the
   // next, and oil's has a ridge down its middle that catches the light and a darker bead along its edges.
   vec3 at = vRest;
-  float tone = 1., warm = 0.;
+  float tone = 1., warm = 0., dry = 0.;
   if (uStroke > 0.5 && uPaintCell > 0.) {
     vec3 n = vRestFacing;
     bool top = abs(n.y) > 0.7;
@@ -363,11 +363,25 @@ void main() {
     warm = (h2 - 0.5) * 0.12 * uStrokeVary;
     // a ridge down the middle and a bead at the edges (oil); a dry brush breaking up toward a stroke's ends (gouache)
     tone *= 1. + uStrokeRidge * (0.14 * cos((fv - 0.5) * 6.2831853) - 0.1 * step(0.86, abs(fv - 0.5) * 2.));
-    if (uStroke < 1.5 && abs(fu - 0.5) > 0.36 && hash3(int(gl_FragCoord.x), int(gl_FragCoord.y), int(col)) > 0.55) tone *= 1.1;
+    if (uStroke < 1.5) {
+      // gouache: the brush runs dry toward a stroke's end, in streaks a bristle wide that let the paint under it show
+      // (the paint of the place itself), and where one stroke laps the next the paint lies double, a shade darker
+      float bristle = hash3(int(floor(fv * uStrokeSize.y / uPaintCell)), int(col), int(row) + 40);
+      dry = smoothstep(0.3, 0.5, abs(fu - 0.5)) * step(0.62, bristle);
+      tone *= 1. - 0.09 * step(fv, 0.16) - 0.06 * step(fu, 0.08);
+    }
   }
   if (uStroke > 0.5 && uPaintCell > 0.) {
-    vec3 c = vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0. ? mix(paintAt(vMaterial, at, vRestFacing, vDress.y), vColor.rgb, vDress.x) : vColor.rgb;
-    oPaint.rgb = clamp(c * tone * vec3(1. + warm, 1., 1. - warm), 0., 1.);
+    bool table = vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.;
+    vec3 c = table ? mix(paintAt(vMaterial, at, vRestFacing, vDress.y), vColor.rgb, vDress.x) : vColor.rgb;
+    c = clamp(c * tone * vec3(1. + warm, 1., 1. - warm), 0., 1.);
+    if (uStroke < 1.5) {
+      // matte and a little chalky; under a dry streak, the place's own paint, lighter
+      c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * 0.9 + 0.1, 0.14);
+      vec3 under = table ? mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x) : vColor.rgb;
+      c = mix(c, min(under * 1.1 + 0.02, 1.), dry * 0.55);
+    }
+    oPaint.rgb = c;
   } else if (uPaintCell > 0. && vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.) oPaint.rgb = mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x);
   oFacing = vec4(normalize(vNormal) * 0.5 + 0.5, uGlass > 0.5 ? vBack : uMark > 0.5 ? markAt(vRest, vRestFacing) : 1.);
   oIds = vIds;
@@ -582,8 +596,12 @@ void main() {
   // pattern between two steps if asked; and shade leans cool while full light leans warm, as a painted ramp does
   float level = dot(light, vec3(0.2126, 0.7152, 0.0722)), seen = sqrt(max(level, 0.));
   if (uSteps >= 2.) {
-    float to = max(floor(seen * uSteps / 1.2 + 0.5 + bayerAt(uCell) * uStepDither), 0.6) * 1.2 / uSteps;
+    // never more steps than asked for: by a lamp the light would otherwise climb through band after band
+    float to = min(max(floor(seen * uSteps / 1.2 + 0.5 + bayerAt(uCell) * uStepDither), 0.6), uSteps) * 1.2 / uSteps;
     light *= to * to / max(level, 1e-4);
+    // hard steps want hard changes of color too: where a lamp's warmth meets the sky's light the hue is moved onto steps
+    // of its own, or each band fades from one to the other across its width
+    if (uStepDither < 0.01) { vec3 hue = light / max(dot(light, vec3(0.2126, 0.7152, 0.0722)), 1e-4); light *= (floor(hue * 4. + 0.5) / 4.) / max(hue, vec3(1e-4)); }
     seen = to;
   }
   // the part's own ramp, if its description gave it one: its material's first texel in the paints' table
@@ -796,7 +814,11 @@ void main() {
     int other = int(idq.r * 255. + 0.5) | (int(idq.g * 255. + 0.5) << 8);
     if (other != part) { if (part < other) line = max(line, uStrength.z); continue; }
     // on one surface: a crease is looked for to the right and above only, so it is one pixel wide
-    if ((i == 0 || i == 2) && uStrength.y > 0. && dot(n, normalize(texelFetch(uFacing, q, 0).xyz * 2. - 1.)) < uCreaseCos) line = max(line, uStrength.y);
+    // and only where two even faces meet (each agrees with the pixel beyond it), so grass and leaves are not all creases
+    if ((i == 0 || i == 2) && uStrength.y > 0.) {
+      vec3 nq = normalize(texelFetch(uFacing, q, 0).xyz * 2. - 1.);
+      if (dot(n, nq) < uCreaseCos && dot(n, normalize(texelFetch(uFacing, o, 0).xyz * 2. - 1.)) > 0.94 && dot(nq, normalize(texelFetch(uFacing, clamp(q + d, ivec2(0), most), 0).xyz * 2. - 1.)) > 0.94) line = max(line, uStrength.y);
+    }
     // a shadow's edge, on the dark side: a clear step down in light where the paint and the facing are the same
     if (uStrength.w > 0.) { float there = lightAt(q); if (mine < there * 0.72 && there - mine > 0.12 && dot(n, normalize(texelFetch(uFacing, q, 0).xyz * 2. - 1.)) > 0.9) line = max(line, uStrength.w); }
   }
@@ -1042,6 +1064,7 @@ export class SurfelView {
   private shown: Target | undefined
   private readonly screens = new Map<string, WebGLProgram>()
   private font: WebGLTexture | undefined
+  private fontKey = ''
   /** The two layers the glass surfels are drawn into: the nearest glass at each pixel, and the nearest behind that. */
   private readonly glassPass: WebGLProgram
   private readonly ink: WebGLProgram
@@ -1777,17 +1800,20 @@ export class SurfelView {
     // a screen: one more pass, at the canvas's own size, that reads the finished art
     let sp = this.screens.get(sc.look.kind)
     if (!sp) this.screens.set(sc.look.kind, sp = program(gl, FULL_VERT, SCREEN_FRAG[sc.look.kind]))
-    if (!this.font) {
-      const a = screenFont()
-      this.font = this.texture()
+    // the bytes it reads beside the art (a font, a sweater's chart), made again only when they would differ
+    this.font ??= this.texture()
+    const sd = screenData(sc.look, across, down, sc.ratio)
+    if (sd && sd.key !== this.fontKey) {
+      this.fontKey = sd.key
+      gl.bindTexture(gl.TEXTURE_2D, this.font)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.width, a.height, 0, gl.RED, gl.UNSIGNED_BYTE, a.data)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, sd.width, sd.height, 0, gl.RED, gl.UNSIGNED_BYTE, sd.make())
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, across, down)
     gl.useProgram(sp)
-    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uFont', this.font]] as const) {
+    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uData', this.font]] as const) {
       gl.activeTexture(gl.TEXTURE0 + i)
       gl.bindTexture(gl.TEXTURE_2D, t)
       gl.uniform1i(this.u(sp, name), i)
@@ -1802,6 +1828,20 @@ export class SurfelView {
     gl.uniform3fv(this.u(sp, 'uC0'), su.c0)
     gl.uniform3fv(this.u(sp, 'uC1'), su.c1)
     gl.uniform1i(this.u(sp, 'uMode'), su.mode)
+    const cs = new Float32Array(SCREEN_COLORS * 3), is = new Int32Array(SCREEN_INTS)
+    su.colors?.forEach((c, i) => cs.set(c, i * 3))
+    su.ints?.forEach((v, i) => { is[i] = v })
+    gl.uniform3fv(this.u(sp, 'uColors[0]'), cs)
+    gl.uniform1iv(this.u(sp, 'uInts[0]'), is)
+    gl.uniform1i(this.u(sp, 'uColorCount'), su.colors?.length ?? 0)
+    gl.uniform1i(this.u(sp, 'uIntCount'), su.ints?.length ?? 0)
+    gl.uniform3fv(this.u(sp, 'uOrigin'), origin)
+    gl.uniform3fv(this.u(sp, 'uRight'), b.right)
+    gl.uniform3fv(this.u(sp, 'uUp'), b.up)
+    gl.uniform3fv(this.u(sp, 'uFwd'), b.fwd)
+    gl.uniform1f(this.u(sp, 'uUnit'), unit)
+    gl.uniform1f(this.u(sp, 'uDepth'), depth)
+    gl.uniform1f(this.u(sp, 'uReach'), this.reach)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
   }
 

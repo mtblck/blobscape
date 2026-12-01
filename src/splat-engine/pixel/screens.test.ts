@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spotLevel } from '../../splat-core/halftone.ts'
-import { SCREENS, SCREEN_FRAG, screenFont, screenUniforms, spotCut } from './screens.ts'
+import { SCREENS, SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenFont, screenUniforms, spotCut, stitchPixels } from './screens.ts'
 import { PIXEL_STYLES } from './styles.ts'
 
 test('every kind of screen has a shader, and every style with a screen names a kind there is', () => {
@@ -13,7 +13,10 @@ test('every kind of screen has a shader, and every style with a screen names a k
     assert.ok((SCREENS as readonly string[]).includes(sc.kind), s.id)
     const u = screenUniforms(sc)
     assert.equal(u.a.length, 4); assert.equal(u.b.length, 4); assert.equal(u.c0.length, 3); assert.equal(u.c1.length, 3)
-    for (const v of [...u.a, ...u.b, ...u.c0, ...u.c1, u.mode]) if (!Number.isFinite(v)) assert.fail(`${s.id}: a uniform is not a number`)
+    for (const v of [...u.a, ...u.b, ...u.c0, ...u.c1, u.mode, ...(u.ints ?? []), ...(u.colors ?? []).flat()]) if (!Number.isFinite(v)) assert.fail(`${s.id}: a uniform is not a number`)
+    assert.ok((u.colors?.length ?? 0) <= SCREEN_COLORS && (u.ints?.length ?? 0) <= SCREEN_INTS, s.id)
+    const data = screenData(sc, 640, 480, 2)
+    if (data) assert.equal(data.make().length, data.width * data.height, s.id)
   }
 })
 
@@ -30,4 +33,15 @@ test('the font is a strip of whole characters', () => {
   const f = screenFont()
   assert.equal(f.data.length, f.width * f.height)
   assert.equal(f.width % 6, 0)
+})
+
+test('the sweater has a chart a stitch a byte, with a pattern in it, made again only when it would differ', () => {
+  const knit = PIXEL_STYLES.find((s) => s.id === 'knit')!.look!.screen!
+  const a = screenData(knit, 640, 480, 2)!, b = screenData(knit, 640, 480, 2)!, c = screenData(knit, 700, 480, 2)!
+  const [w, h] = stitchPixels(7, 2)
+  assert.equal(a.width, Math.ceil(640 / w)); assert.equal(a.height, Math.ceil(480 / h))
+  assert.equal(a.key, b.key); assert.notEqual(a.key, c.key)
+  const chart = a.make()
+  assert.ok(chart.some((v) => v === 1) && chart.some((v) => v === 0))
+  assert.ok(chart.every((v) => v <= 2))
 })

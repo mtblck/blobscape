@@ -39,7 +39,7 @@ export const PIXEL_STYLES: PixelStyle[] = [
   {
     id: 'gouache', label: 'Painted: gouache', about: 'Short flat strokes of matte paint, a little chalky, breaking up at their ends as a dry brush does.',
     light: { steps: 3, stepDither: 0, shift: 0.5, corners: 0.3 },
-    look: { dither: 0, levels: 256, halo: 0.3, strokes: { kind: 'gouache', length: 5, width: 3, vary: 0.5, ridges: 0 } },
+    look: { dither: 0, levels: 256, halo: 0.3, strokes: { kind: 'gouache', length: 8, width: 3, vary: 0.8, ridges: 0 } },
   },
   {
     id: 'engraving', label: 'Engraving', about: 'Ink on paper: lines that run round each form and thicken as the light falls, with a second set across them in deep shade.',
@@ -72,11 +72,19 @@ export const PIXEL_STYLES: PixelStyle[] = [
   },
   {
     id: 'text', label: 'Text', about: 'The picture typed in rows of characters, each chosen by how much ink it lays down, in the colors of what it stands for.',
-    look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'ascii', size: 1, color: 1, ink: [0.85, 0.9, 0.85], ground: [0.04, 0.05, 0.07] } },
+    look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'ascii', strokes: true, size: 1, color: 1, ink: [0.85, 0.9, 0.85], ground: [0.04, 0.05, 0.07] } },
   },
   {
     id: 'braille', label: 'Text: braille', about: 'Braille cells, eight dots each, a dot on wherever its own part of the picture is light.',
     look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'braille', size: 1, color: 0.6, ink: [0.9, 0.92, 0.88], ground: [0.04, 0.05, 0.07] } },
+  },
+  {
+    id: 'words', label: 'Text: words', about: 'A few words written over and over along every row, each letter as bright as the picture under it.',
+    look: { dither: 0, levels: 256, halo: 0.6, screen: { kind: 'text', set: 'words', words: 'BLOBSCAPE', size: 1, color: 1, ink: [0.85, 0.9, 0.85], ground: [0.04, 0.05, 0.07] } },
+  },
+  {
+    id: 'typewriter', label: 'Text: typewriter', about: 'Typed on paper: one key or two struck over one another, a little off line, on a worn ribbon.',
+    look: { dither: 0, levels: 256, halo: 0.4, screen: { kind: 'text', set: 'typed', size: 1, color: 0, ink: [0.13, 0.12, 0.16], ground: [0.93, 0.91, 0.85] } },
   },
   {
     id: 'boxart', label: 'Box art', about: 'Quarter blocks and even patterns of them, the squarest characters a terminal has.',
@@ -119,7 +127,7 @@ export const PIXEL_STYLES: PixelStyle[] = [
   {
     id: 'knit', label: 'Ugly sweater', about: 'The picture knitted into a sweater, a stitch at a time.',
     light: { steps: 3, stepDither: 0, corners: 0.2, skyLight: 1, lamps: 0.3 },
-    look: { flat: true, dither: 0, levels: 8, halo: 0, screen: { kind: 'knit', stitch: 7, snow: 0.5, body: [0.62, 0.1, 0.12], dots: [0.95, 0.94, 0.9] } },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'knit', stitch: 7, snow: true, bands: ['line', 'checks', 'line', 'star', 'zigzag'], yarns: [[0.765, 0.133, 0.176], [0.957, 0.925, 0.859], [0.122, 0.51, 0.263], [0.059, 0.302, 0.169], [0.89, 0.678, 0.184], [0.435, 0.259, 0.133], [0.541, 0.086, 0.133], [0.149, 0.149, 0.173], [0.455, 0.702, 0.847], [0.788, 0.573, 0.353]] } },
   },
   {
     id: 'glitch', label: 'Tech glitch', about: 'Pixel art with a bad signal: bursts of rows slid sideways, colors split apart and blocks read from elsewhere.',
