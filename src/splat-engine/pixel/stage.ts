@@ -117,7 +117,7 @@ export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower
 export const DEFAULT_LOOK: PixelLook = {
   size: 2, levels: 32, dither: 0.5, reach: 1.4, lines: 0, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
-  glass: { bend: 2, tint: 1, shine: 1, rim: 0.6 },
+  glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
   weather: undefined,
 }
 

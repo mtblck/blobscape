@@ -179,6 +179,8 @@ export function distanceField(shapes: Shape[], across = 128): DistanceField | un
  */
 export interface WaterInfo {
   level: number
+  /** The height of its lowest bed: seen from the side, the water lies between this and its level. */
+  floor: number
   x0: number
   z0: number
   nx: number

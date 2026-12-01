@@ -184,7 +184,7 @@ export const STONE_FIREPLACE = made('Stone fireplace', 2.3, [
   // a clock and a jar on the mantel
   { shape: { kind: 'box', at: [-0.42, 1.52, 0.24], half: [0.1, 0.11, 0.05], round: 0.02 }, paint: '#6b4024' },
   { shape: { kind: 'ball', at: [-0.42, 1.53, 0.29], r: [0.065, 0.065, 0.012] }, paint: '#f2e6cc', noShadow: true, laid: true },
-  { shape: { kind: 'cylinder', at: [0.44, 1.41, 0.24], height: 0.14, r: 0.045, rTop: 0.035 }, paint: '#3e6a3c' },
+  { shape: { kind: 'cylinder', at: [0.44, 1.41, 0.24], height: 0.14, r: 0.045, rTop: 0.035 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#3e6a3c' },
 ], {
   // the fire is going whatever the hour: a fireplace is for a room, which is lit by it day and night
   fires: [{ at: [0, 0.16, 0.08], r: 0.15, height: 0.48, sparks: 1.2, lit: 'always', seed: 3, sheltered: true }],
@@ -341,7 +341,7 @@ export const LAMP_TABLE = made('Lamp table', 0.85, [
   // the oil lamp: a brass foot and font, its glass chimney glowing once lit
   { shape: { kind: 'cylinder', at: [0.04, 0.58, 0.02], height: 0.03, r: 0.06 }, paint: '#b8902c' },
   { shape: { kind: 'ball', at: [0.04, 0.65, 0.02], r: [0.055, 0.045, 0.055] }, paint: '#b8902c' },
-  { shape: { kind: 'cylinder', at: [0.04, 0.69, 0.02], height: 0.15, r: 0.032, rTop: 0.026 }, paint: '#ffe68a', glow: true, lit: 'dark', unlit: '#d6ccbe', noShadow: true },
+  { shape: { kind: 'cylinder', at: [0.04, 0.69, 0.02], height: 0.15, r: 0.032, rTop: 0.026 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#ffe68a', glow: true, lit: 'dark', unlit: '#d6ccbe', noShadow: true },
   // a red book lying on the table
   { shape: { kind: 'box', at: [-0.09, 0.59, -0.05], half: [0.07, 0.015, 0.095] }, paint: { kind: 'split', axis: 'y', at: 0.588, below: '#f2e6cc', above: '#a8322a' } },
 ], {
@@ -415,7 +415,7 @@ function cabinBookshelf(name: string, seed: number): PropDoc {
   const things: { shelf: number; at: number; parts: (x: number, y: number) => PartDoc[]; w: number }[] = [
     // a glass jar with a cork
     { shelf: 1, at: 0.12 + rand() * 0.2, w: 0.1, parts: (x, y) => [
-      { shape: { kind: 'cylinder', at: [x, y, -0.02], height: 0.15, r: 0.042 }, paint: '#9cc4e4', noShadow: true },
+      { shape: { kind: 'cylinder', at: [x, y, -0.02], height: 0.15, r: 0.042 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#9cc4e4', noShadow: true },
       { shape: { kind: 'cylinder', at: [x, y + 0.15, -0.02], height: 0.03, r: 0.03 }, paint: '#b07a45', noShadow: true },
     ] },
     // a little potted plant, its leaves hanging over the board

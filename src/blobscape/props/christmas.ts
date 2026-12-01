@@ -133,7 +133,7 @@ export const ORNAMENT = made('Ornament on a candy cane', 1.6, [
   { shape: { kind: 'ring', at: [0, 1.12, 0], r: 0.03, tube: 0.01 }, paint: '#e8b530', bone: 'swing', noShadow: true },
   { shape: { kind: 'cylinder', at: [0, 1.01, 0], height: 0.09, r: 0.085, rTop: 0.07 }, paint: { kind: 'bands', axis: 'x', size: 0.022, colors: ['#e8b530', '#b9801c'] }, bone: 'swing' },
   // the ball: red, with a wide cream band that carries a zigzag of gold dots, and thin gold lines either side
-  { shape: { kind: 'sphere', at: [0, 0.64, 0], r: 0.39 }, paint: { kind: 'split', axis: 'y', at: 0.5, below: { kind: 'split', axis: 'y', at: 0.46, below: '#d42a33', above: '#e8b530' }, above: { kind: 'split', axis: 'y', at: 0.78, below: '#f4ecdb', above: { kind: 'split', axis: 'y', at: 0.82, below: '#e8b530', above: '#d42a33' } } }, bone: 'swing' },
+  { shape: { kind: 'sphere', at: [0, 0.64, 0], r: 0.39 }, glass: { see: 0.2, mirror: 0.25 }, paint: { kind: 'split', axis: 'y', at: 0.5, below: { kind: 'split', axis: 'y', at: 0.46, below: '#d42a33', above: '#e8b530' }, above: { kind: 'split', axis: 'y', at: 0.78, below: '#f4ecdb', above: { kind: 'split', axis: 'y', at: 0.82, below: '#e8b530', above: '#d42a33' } } }, bone: 'swing' },
   ...Array.from({ length: 10 }, (_, i): PartDoc => {
     const a = (i * 36 * Math.PI) / 180, y = 0.64 + (i % 2 ? 0.06 : -0.06), r = Math.sqrt(0.39 * 0.39 - (y - 0.64) ** 2) + 0.004
     return { shape: { kind: 'sphere', at: [+(Math.sin(a) * r).toFixed(3), +y.toFixed(3), +(Math.cos(a) * r).toFixed(3)], r: 0.04 }, paint: i % 2 ? '#22863f' : '#d42a33', bone: 'swing', noShadow: true }

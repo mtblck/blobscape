@@ -77,8 +77,15 @@ function waterOf(c: CompiledScene): WaterInfo | undefined {
   if (!w || (w as { lava?: unknown }).lava || (w as { potion?: unknown }).potion) return undefined
   const wet = new Uint8Array(w.nx * w.nz)
   for (let z = 0; z < w.nz; z++) for (let x = 0; x < w.nx; x++) if (w.wet(w.x0 + (x + 0.5) * w.cell, w.z0 + (z + 0.5) * w.cell)) wet[z * w.nx + x] = 255
+  // the lowest ground under the water, asked every few cells: where the water stops when it is seen from the side
+  let floor = w.level
+  const every = Math.max(1, Math.round(Math.max(w.nx, w.nz) / 40))
+  for (let z = 0; z < w.nz; z += every) for (let x = 0; x < w.nx; x += every) {
+    if (wet[z * w.nx + x]) floor = Math.min(floor, c.ground(w.x0 + (x + 0.5) * w.cell, w.z0 + (z + 0.5) * w.cell, w.level + w.cell, w.level - 4))
+  }
+  if (!Number.isFinite(floor)) floor = w.level - 4
   return {
-    level: w.level, x0: w.x0, z0: w.z0, nx: w.nx, nz: w.nz, cell: w.cell, speed: w.speed, damping: w.damping, ripple: w.ripple, splash: { ...w.splash },
+    level: w.level, floor, x0: w.x0, z0: w.z0, nx: w.nx, nz: w.nz, cell: w.cell, speed: w.speed, damping: w.damping, ripple: w.ripple, splash: { ...w.splash },
     body: [...w.body] as WaterInfo['body'], sky: [...w.sky] as WaterInfo['sky'], horizon: [...w.horizon] as WaterInfo['horizon'], wet,
     bodies: w.bodies.map((b) => ({ bone: b.bone, at: [...b.at] as [number, number, number], r: b.r })),
   }
