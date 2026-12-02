@@ -357,6 +357,7 @@ export function SceneCreatorNext() {
 
   const open = (o: Opened, hash = '') => {
     fresh.current = true
+    keptId.current = undefined
     setOpened(o)
     setHist(o.kind === 'project' ? begin(o.project) : undefined)
     setPicked(undefined)
@@ -403,6 +404,8 @@ export function SceneCreatorNext() {
   const [choice, setChoice] = useState<NextExportChoice>({ kind: 'mp4', fps: 24, side: 1080 })
   const stopExport = useRef(false)
   const savedId = opened.kind === 'project' && 'saved' in opened.from ? opened.from.saved : undefined
+  // the id the open scene is first kept under, until `opened` says so
+  const keptId = useRef<string | undefined>(undefined)
   /**
    * Opens a scene shared as a link (#386): unkept, as an opened scene is, until its first edit keeps it here. The link
    * stays in the address until then, so a reload opens it again.
@@ -475,7 +478,8 @@ export function SceneCreatorNext() {
     // nothing is kept until a scene has been changed
     if (!shelf || !project || !hist || (!savedId && !hist.past.length)) return
     const timer = setTimeout(async () => {
-      const id = savedId ?? newId()
+      // the id is taken before anything is awaited, so a second save while the first is under way keeps the same one
+      const id = savedId ?? (keptId.current ??= newId())
       let picture: string | undefined
       try { const st = stage.current; if (st && canvas.current) picture = pictureOf(st, canvas.current, 240).toDataURL('image/jpeg', 0.7) } catch { /* no picture */ }
       try {

@@ -600,7 +600,7 @@ export function DioramaNext() {
                     </Field>
                   </>
                 {lit ? <div className="grid gap-4" data-testid="diorama-next-light">
-                  <h3 className="text-sm font-semibold">Light</h3>
+                  <h2 className="text-sm font-semibold">Light</h2>
                 <div className="grid gap-2">
                   <Slider label="Sun from" value={sun.turn ?? sunFrom.turn} min={0} max={360} step={5} onChange={(v) => setSun({ ...sun, turn: v })} format={(v) => `${Math.round(v)}°`} />
                   <Slider label="Sun height" value={sun.height ?? sunFrom.height} min={5} max={85} step={1} onChange={(v) => setSun({ ...sun, height: v })} format={(v) => `${Math.round(v)}°`} />
@@ -613,7 +613,7 @@ export function DioramaNext() {
                   <Slider label="Sunbeams" value={sun.beams ?? base.beams} min={0} max={2} step={0.05} onChange={(v) => setSun({ ...sun, beams: v })} format={pct} hint="Through a room's windows, where it has them." />
                 </div>
                 <div><Button small onClick={() => setSun({})}>The scene's own light</Button></div>
-                </div> : <div className="grid gap-1.5"><h3 className="text-sm font-semibold">Light</h3><p className="text-sm text-ink-muted">This style works out no light.</p></div>}
+                </div> : <div className="grid gap-1.5"><h2 className="text-sm font-semibold">Light</h2><p className="text-sm text-ink-muted">This style works out no light.</p></div>}
                 <Field label="Changing scenes">
                   <Select testId="diorama-next-transitions" value={calm ? 'cut' : transition} onChange={(id) => setTransition(id as typeof transition)} options={[{ id: 'cut', label: 'Cut' }, ...TRANSITIONS.map((t) => ({ id: t.id, label: t.name, disabled: calm }))]} />
                   <p className="mt-1.5 text-xs text-ink-faint">{calm ? 'Your device asks for less motion, so scenes change with a cut.' : 'How the last scene gives way to the next.'}</p>

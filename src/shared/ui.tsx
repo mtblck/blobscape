@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 
 /** Shared controls for every experiment, so hover, cursor and focus states match across pages. */
 
@@ -63,13 +63,18 @@ export function Panel({ note, children }: { note: string; children: ReactNode })
   )
 }
 
+/** The name of the `Field` a control sits in, so a lone control inside it (a `Select`) is named for a screen reader without saying so itself. */
+const FieldName = createContext<string | undefined>(undefined)
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   const id = useId()
   return (
+    <FieldName.Provider value={label}>
     <div role="group" aria-labelledby={id} className="field-row grid gap-1.5 text-sm sm:grid-cols-[8.5rem_1fr] sm:items-center">
       <span id={id} className="text-ink-muted">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
+    </FieldName.Provider>
   )
 }
 
@@ -113,10 +118,11 @@ export interface SelectGroup { label: string; options: SelectOption[] }
  * section under its own heading. `label` names it for a screen reader where no `Field` does.
  */
 export function Select({ value, onChange, options, label, disabled, testId }: { value: string; onChange: (id: string) => void; options: (SelectOption | SelectGroup)[]; label?: string; disabled?: boolean; testId?: string }) {
+  const named = useContext(FieldName)
   const one = (o: SelectOption) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>
   return (
     <select
-      aria-label={label}
+      aria-label={label ?? named}
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}

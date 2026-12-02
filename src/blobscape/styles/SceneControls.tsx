@@ -78,7 +78,7 @@ export function WeatherControls({ weather, clouds, wind, overhead, onPick, onOve
   return (
     <>
       <Named label="Weather" headed={headed}>
-        {drop ? <Select testId={`${prefix}-weather`} value={weather ? `weather:${weather}` : clouds ? `clouds:${clouds}` : ''}
+        {drop ? <Select label="Weather" testId={`${prefix}-weather`} value={weather ? `weather:${weather}` : clouds ? `clouds:${clouds}` : ''}
           onChange={(v) => { const [key, id] = v.split(':'); onPick(key === 'clouds' ? 'clouds' : 'weather', id || undefined) }}
           options={[{ id: '', label: 'No weather' }, { label: 'Clouds', options: CLOUD_COVERS.map((c) => ({ id: `clouds:${c.id}`, label: c.label, disabled: noWeather })) }, { label: 'Weather', options: WEATHERS.map((w) => ({ id: `weather:${w.id}`, label: w.label, disabled: noWeather })) }]} /> : <div className="flex flex-wrap gap-1.5" data-testid={`${prefix}-weather`}>
           <Chip active={!weather && !clouds} onClick={() => onPick('weather', undefined)}>No weather</Chip>
@@ -88,7 +88,7 @@ export function WeatherControls({ weather, clouds, wind, overhead, onPick, onOve
         <p className="mt-1.5 text-xs text-ink-faint">Each weather comes with its own clouds, light, haze and wind. The same recipes for every scene and every style, laid over the scene: the sky eases from one to the next without the scene being made again.{weather === 'thunderstorm' ? (calm ? ' Lightning is left out, as your device asks for less motion.' : ' Lightning flashes every few seconds.') : ''}</p>
       </Named>
       <Named label="Wind" headed={headed}>
-        {drop ? <Select testId={`${prefix}-wind`} value={WINDS[Math.max(0, windNow)].id} onChange={(id) => onPick('wind', id)} options={WINDS.map((w, i) => ({ id: w.id, label: i ? w.label : 'No wind', disabled: noWind && i > 0 }))} /> : <div className="flex flex-wrap gap-1.5" data-testid={`${prefix}-wind`}>
+        {drop ? <Select label="Wind" testId={`${prefix}-wind`} value={WINDS[Math.max(0, windNow)].id} onChange={(id) => onPick('wind', id)} options={WINDS.map((w, i) => ({ id: w.id, label: i ? w.label : 'No wind', disabled: noWind && i > 0 }))} /> : <div className="flex flex-wrap gap-1.5" data-testid={`${prefix}-wind`}>
           {WINDS.map((w, i) => <Chip key={w.id} disabled={noWind && i > 0} active={noWind ? i === 0 : wind ? wind === w.id : (WEATHERS.find((k) => k.id === weather)?.wind ?? 0) === i} onClick={() => onPick('wind', w.id)}>{i ? w.label : 'No wind'}</Chip>)}
         </div>}
         <p className="mt-1.5 text-xs text-ink-faint">Wind blows rain, snow and falling leaves at a slant, in gusts, sways trees and stalks, and raises waves on a scene's water. Picking a weather brings its own wind back.</p>

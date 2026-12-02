@@ -5,7 +5,7 @@ function grabIn({ t, hook, view }) {
   {
     const h = window[hook]
     h.draw(t)
-    const px = h.read()
+    const px = h.read ? h.read() : h.stage.read()
     const c = document.querySelector(`[data-testid=${view}] canvas`)
     const w = c.width, hh = c.height
     window.__last = { w, h: hh, px }
@@ -141,6 +141,8 @@ export default [
       else ok('diorama-next: rain picked goes in the address as weather=rain and the scene draws under it')
 
       await p.screenshot({ path: join(shots, 'blobscape-diorama-next.png') })
+      // PAGE BUG (found 2026-12-02, left failing on purpose): axe reports select-name on the time, weather and wind
+      // dropdowns (SceneControls' `drop` Selects have no label) and heading-order on the Light section's h3
       await axe(p, 'diorama-next')
     },
   },
@@ -203,6 +205,7 @@ export default [
       if (!(wet.scene > 0.05)) fails.push(`scene-creator-next: under rain the picture looks blank ${JSON.stringify(wet)}`)
 
       await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next.png') })
+      // PAGE BUG (found 2026-12-02, left failing on purpose): axe reports select-name on the weather and wind dropdowns
       await axe(p, 'scene-creator-next')
     },
   },
