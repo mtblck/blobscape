@@ -1,2 +1,0 @@
-- Veggie Slayer: a slow, mellow music loop made in the browser plays once you press Play, with a Music switch and volume in Settings and a button by the score to turn it off.
-- Recording: videos now keep a view's layered and radial backgrounds (Veggie Slayer's sky, sun and dots), Veggie Slayer's hearts, score and popping words, and the game's music and sounds.
