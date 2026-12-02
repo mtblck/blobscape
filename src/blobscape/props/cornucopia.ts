@@ -157,7 +157,9 @@ export const CORNUCOPIA: PropDoc = made('Cornucopia', [-0.5, 0, -0.12], 1.1, [
     shape: {
       kind: 'cut',
       shape: { kind: 'sweep', path: HORN_PATH, r: HORN_R[0], rTo: HORN_R[1] },
-      hole: { kind: 'sweep', path: [add(MOUTH, [0.25, 0, 0]), MOUTH, hornAt(1), hornAt(2), hornAt(3)], r: 0.5175, rTo: 0.28 },
+      // the hollow, and everything past the mouth's own plane: a sweep ends in a round cap, and cut by the hollow alone
+      // the cap left the lip a feather edge that came out ragged
+      hole: { kind: 'join', shapes: [{ kind: 'sweep', path: [add(MOUTH, [0.25, 0, 0]), MOUTH, hornAt(1), hornAt(2), hornAt(3)], r: 0.5175, rTo: 0.28 }, { kind: 'box', at: add(MOUTH, [0.7, 0, 0]), half: [0.7, 1.4, 1.4] }] },
     },
     paint: WICKER,
     strokes: 0.4,
@@ -167,7 +169,7 @@ export const CORNUCOPIA: PropDoc = made('Cornucopia', [-0.5, 0, -0.12], 1.1, [
     shape: {
       kind: 'cut',
       shape: { kind: 'sweep', path: [add(MOUTH, [-0.03, 0, 0]), hornAt(1), hornAt(2), hornAt(3)], r: 0.476, rTo: 0.28 },
-      hole: { kind: 'sweep', path: [add(MOUTH, [0.2, 0, 0]), MOUTH, hornAt(1), hornAt(2), hornAt(3)], r: 0.468, rTo: 0.24 },
+      hole: { kind: 'join', shapes: [{ kind: 'sweep', path: [add(MOUTH, [0.2, 0, 0]), MOUTH, hornAt(1), hornAt(2), hornAt(3)], r: 0.468, rTo: 0.24 }, { kind: 'box', at: add(MOUTH, [0.7, 0, 0]), half: [0.7, 1.4, 1.4] }] },
     },
     paint: { kind: 'bricks', size: [0.1, 0.05], colors: ['#5c3a20', '#7a4f24'], line: '#3a2416' },
     noShadow: true,
