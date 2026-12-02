@@ -60,7 +60,7 @@ export interface PlayerOptions {
   surface?: boolean
   /** The sky effect behind the scene, if any. */
   skyEffect?: SkyEffectId
-  /** True where the host draws the aurora itself from `aurora()` (the pixel stage's backdrop): its blobs are then left out of `extras`. */
+  /** True where the host draws the sky effect itself from `aurora()` and `meteors()` (the pixel stage's backdrop): its blobs are then left out of `extras`. */
   effectDrawn?: boolean
   /** True where the host draws the clouds itself from `clouds()` (the pixel stage marches them): the cloud actor is then left out of `extras`. */
   cloudsDrawn?: boolean
@@ -195,7 +195,7 @@ export class ScenePlayer {
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
-    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []).filter((_, i) => !(cloudsDrawn && i === 0)), ...(this.effect && !(effectDrawn && this.effect.id === 'aurora') ? [this.effect.actor] : [])]
+    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []).filter((_, i) => !(cloudsDrawn && i === 0)), ...(this.effect && !effectDrawn ? [this.effect.actor] : [])]
   }
 
   /**
@@ -288,6 +288,12 @@ export class ScenePlayer {
   aurora(): { rows: Float32Array; out: number; share: number } | undefined {
     const c = this.out > 0 ? this.effect?.curtains() : undefined
     return c && { ...c, out: this.out }
+  }
+
+  /** The meteors in the sky just now, for a host that draws them itself (`effectDrawn`), with how much of the shower is out. Nothing where there is no shower. */
+  meteors(): { streaks: Float32Array; count: number; out: number } | undefined {
+    const m = this.out > 0 ? this.effect?.streaks() : undefined
+    return m && { ...m, out: this.out }
   }
 
   /** The light the sky effect throws just now, for a page that gathers the lights itself. */

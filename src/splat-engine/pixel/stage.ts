@@ -242,6 +242,7 @@ export class PixelStage {
   private swing = 0
   private aurora: PixelAurora | undefined
   private clouds: PixelClouds | undefined
+  private meteors: { streaks: Float32Array; count: number; out: number } | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
   private loose = new Float32Array(0)
@@ -286,6 +287,7 @@ export class PixelStage {
     this.field = undefined
     this.aurora = undefined
     this.clouds = undefined
+    this.meteors = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
@@ -396,6 +398,16 @@ export class PixelStage {
   setAurora(aurora: PixelAurora | undefined) {
     if (!aurora && !this.aurora) return
     this.aurora = aurora
+    this.dirty = true
+  }
+
+  /**
+   * The meteors in the sky just now, worked out by what plays the scene (meteors.ts, a scene player's `meteors`): six
+   * numbers each, how many, and how much of the shower is out. Drawn on the backdrop. Set every frame; `undefined` for none.
+   */
+  setMeteors(meteors: { streaks: Float32Array; count: number; out: number } | undefined) {
+    if (!meteors && !this.meteors) return
+    this.meteors = meteors
     this.dirty = true
   }
 
@@ -681,6 +693,7 @@ export class PixelStage {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds,
+      meteors: this.meteors && { ...this.meteors, turn: rocked / 360 },
       aurora: this.aurora && this.aurora.out > 0 ? { rows: this.aurora.rows, bands: AURORA_BANDS, points: AURORA_POINTS, out: this.aurora.out, turn: rocked / 360, share: this.aurora.share, colors: this.aurora.colors ?? AURORA_SHADES } : undefined,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)

@@ -1,4 +1,5 @@
 import { auroraAt, auroraPower, runAurora, type AuroraRun } from './aurora.ts'
+import { METEORS_MOST, METEOR_FLOATS, meteorsAt, runMeteors, type MeteorRun } from './meteors.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import type { PixelLook, Rgb } from '../splat-core/pixel.ts'
 import type { Actor, PointLight } from './engine.ts'
@@ -118,6 +119,8 @@ export class SceneSkyEffect {
   private blobs: Actor | undefined
   private run: AuroraRun | undefined
   private rows: Float32Array | undefined
+  private shower: MeteorRun | undefined
+  private readonly flying = new Float32Array(METEORS_MOST * METEOR_FLOATS)
   private t = 0
 
   constructor(d: PlayedScene, id: SkyEffectId) {
@@ -157,6 +160,17 @@ export class SceneSkyEffect {
     this.run ??= runAurora(this.d.loop)
     this.rows = auroraAt(this.run, this.t, this.rows)
     return { rows: this.rows, share: (((this.t / this.d.loop) % 1) + 1) % 1 }
+  }
+
+  /**
+   * The meteor shower simulated (meteors.ts) as it stands at the moment last posed: the meteors in the sky, the
+   * brightest first (`METEOR_FLOATS` numbers each), and how many. For a host that draws them itself; nothing for
+   * another effect.
+   */
+  streaks(): { streaks: Float32Array; count: number } | undefined {
+    if (this.id !== 'meteors') return undefined
+    this.shower ??= runMeteors(this.d.loop)
+    return { streaks: this.flying, count: meteorsAt(this.shower, this.t, this.flying) }
   }
 
   /** The light it throws onto the scene, if any: brighter and dimmer with a simulated aurora. */

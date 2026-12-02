@@ -249,6 +249,7 @@ export function SceneCreatorNext() {
           pixel.sky = [srgb(now[0]), srgb(now[1])]
           st.setHaze(dressed.hazeAt ? dressed.hazeAt(view.distance) : dressed.haze)
           st.setAurora(player.aurora())
+          st.setMeteors(player.meteors())
           st.setClouds(player.clouds())
           if (player.water) {
             player.wet(t, eye, st)

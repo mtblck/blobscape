@@ -62,6 +62,12 @@ export interface Finish {
    */
   aurora?: { rows: Float32Array; bands: number; points: number; out: number; turn: number; share: number; colors: [Vec3, Vec3, Vec3] }
   /**
+   * The meteors in the sky (meteors.ts `meteorsAt`): six numbers each (the head's place round the sky in turns and up
+   * the picture in shares of its height, the far end of its train's, how bright the head is and the train), how many,
+   * how much of the shower is out and how far round the sky the view has turned. Drawn on the backdrop only.
+   */
+  meteors?: { streaks: Float32Array; count: number; out: number; turn: number }
+  /**
    * The clouds over the scene (cloudField.ts): how much cloud stands over each cell of a square grid (a byte a cell),
    * the level cloud stands over, where the grid lies (its middle x and z, half its side), the height of the clouds' flat
    * undersides, how tall the tallest heap is, their colors underneath and on top (sRGB 0 to 1) and the share of the loop
@@ -567,7 +573,7 @@ float cloud(vec3 q) {
   float over = (texture(uCells, u * 0.5 + 0.5).r - uLevel) / max(0.12, 1. - uLevel) * edge;
   if (over <= 0.) return 0.;
   // a heap's height: quick to stand up, slow to its full height
-  float tall = sqrt(min(1., over * 1.6));
+  float tall = 1. - pow(1. - min(1., over * 1.8), 2.5);
   vec3 p = q * (2.6 / uThick) + 0.35 * vec3(sin(uShare * 6.2831853), 0., cos(uShare * 6.2831853));
   float n = 0.65 * noise(p) + 0.35 * noise(p * 2.3 + 7.);
   return smoothstep(0., 0.14, tall - y - (n - 0.5) * 0.5 * (0.35 + y)) * smoothstep(0., 0.05, y + 0.02);
@@ -601,11 +607,45 @@ void main() {
   }
   float alpha = 1. - through;
   if (alpha < 0.004) discard;
+  // a cloud's edge is a few pixels of thinning cloud, not a wide veil (which the finish would dither into a checker)
+  alpha = smoothstep(0.12, 0.62, alpha);
   // a few flat tones, as a cloud is painted
-  vec3 c = sum / alpha;
+  vec3 c = sum / (1. - through);
   float tone = dot(c - uUnder, uTop - uUnder) / max(1e-4, dot(uTop - uUnder, uTop - uUnder));
   c = mix(uUnder, uTop, clamp(floor(tone * 4. + 0.5) / 4., 0., 1.));
   color = vec4(c * alpha, alpha);
+}`
+
+// Meteors, on the backdrop alone: each a head, a small round light, and a train behind it that narrows and fades
+// toward its far end. Laid on as light, and the head glows.
+const METEOR_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uDepthMap;
+uniform int uCount;
+uniform vec4 uEnds[8];
+uniform vec2 uLit[8];
+uniform float uOut;
+out vec4 color;
+void main() {
+  if (texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r < 1.) discard;
+  vec2 p = gl_FragCoord.xy;
+  vec3 sum = vec3(0.);
+  float glow = 0.;
+  for (int i = 0; i < uCount; i++) {
+    vec2 head = uEnds[i].xy, tail = uEnds[i].zw, run = head - tail;
+    float far = max(1e-3, dot(run, run)), h = clamp(dot(p - tail, run) / far, 0., 1.);
+    float d = length(p - tail - run * h), wide = mix(0.45, 0.85, h);
+    float train = uLit[i].y * h * h * exp(-(d * d) / (wide * wide));
+    vec2 q = p - head;
+    float spot = uLit[i].x * exp(-dot(q, q) / mix(0.8, 2.6, uLit[i].x));
+    sum += vec3(1., 0.96, 0.85) * spot + mix(vec3(0.66, 0.85, 1.), vec3(1., 0.91, 0.66), h) * train;
+    glow += spot + train * 0.4;
+  }
+  sum = min(sum * uOut, vec3(1.));
+  if (max(sum.r, max(sum.g, sum.b)) < 0.004) discard;
+  color = vec4(sum, min(1., glow * uOut) * 0.6);
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1331,6 +1371,7 @@ export class SurfelView {
   private looseCount = 0
   private readonly auroraPass: WebGLProgram
   private readonly cloudPass: WebGLProgram
+  private readonly meteorPass: WebGLProgram
   private readonly cloudCells: WebGLTexture
   private readonly auroraRows: WebGLTexture
   private auroraData = new Float32Array(0)
@@ -1402,6 +1443,7 @@ export class SurfelView {
     this.loose = program(gl, VERT, LOOSE_FRAG)
     this.auroraPass = program(gl, FULL_VERT, AURORA_FRAG)
     this.cloudPass = program(gl, FULL_VERT, CLOUD_FRAG)
+    this.meteorPass = program(gl, FULL_VERT, METEOR_FRAG)
     this.cloudCells = gl.createTexture()!
     this.auroraRows = gl.createTexture()!
     this.looseTable = this.texture()
@@ -1990,6 +2032,33 @@ export class SurfelView {
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       gl.disable(gl.BLEND)
     }
+    // meteors, on the backdrop as the aurora is
+    const me = f.meteors
+    if (me && me.count > 0 && me.out > 0.003) {
+      const mp = this.meteorPass, n = Math.min(8, me.count), ends = new Float32Array(32), lights = new Float32Array(16)
+      // a place round the sky is across the picture by how far it is from where the view faces
+      const across = (u: number) => { let d = (u - me.turn) % 1; if (d > 0.5) d -= 1; if (d < -0.5) d += 1; return (0.5 - d / 0.3) * width }
+      for (let i = 0; i < n; i++) {
+        const o = i * 6
+        ends.set([across(me.streaks[o]), me.streaks[o + 1] * height, across(me.streaks[o + 2]), me.streaks[o + 3] * height], i * 4)
+        lights.set([me.streaks[o + 4], me.streaks[o + 5]], i * 2)
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(mp)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.art.depth)
+      gl.uniform1i(this.u(mp, 'uDepthMap'), 0)
+      gl.uniform1i(this.u(mp, 'uCount'), n)
+      gl.uniform4fv(this.u(mp, 'uEnds'), ends)
+      gl.uniform2fv(this.u(mp, 'uLit'), lights)
+      gl.uniform1f(this.u(mp, 'uOut'), me.out)
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.disable(gl.BLEND)
+    }
     // the lines, on the scene itself: before the water and the glass, which are then seen over them
     const ln = f.lines
     const eg = f.engraving
@@ -2166,8 +2235,10 @@ export class SurfelView {
       gl.uniform1f(this.u(cp, 'uBase'), cl.base)
       gl.uniform1f(this.u(cp, 'uThick'), cl.thick)
       gl.uniform1f(this.u(cp, 'uShare'), cl.share)
-      gl.uniform3fv(this.u(cp, 'uUnder'), cl.under)
-      gl.uniform3fv(this.u(cp, 'uTop'), cl.top)
+      // as bright as the light of the moment leaves them, as the loose things are
+      const dim = lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, (lighting.ambient[k] + 0.5 * lighting.sunColor[k]) * 1.6)) ** (1 / 2.2)) : [1, 1, 1]
+      gl.uniform3fv(this.u(cp, 'uUnder'), cl.under.map((v, k) => v * dim[k]))
+      gl.uniform3fv(this.u(cp, 'uTop'), cl.top.map((v, k) => v * dim[k]))
       gl.uniform3fv(this.u(cp, 'uSunWay'), norm(lighting?.sun ?? [0.3, 1, 0.2]))
       // over the picture; and over what glows behind them, which then glows less
       gl.enable(gl.BLEND)

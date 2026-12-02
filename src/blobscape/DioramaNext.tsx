@@ -255,6 +255,7 @@ export function DioramaNext() {
         // and the air: a scene's own haze, or the weather's, measured from the view's target so it stays put on the scene
         st.setHaze(dressed.hazeAt ? dressed.hazeAt(pixel.view.distance) : dressed.haze)
         st.setAurora(player.aurora())
+        st.setMeteors(player.meteors())
         st.setClouds(player.clouds())
         // the scene's own water as it stands now: its swells, the wind's waves, the rain's rings, foam and spray. The stage
         // draws its surface from these heights (lava and potions, which are not water to it, keep their own)
