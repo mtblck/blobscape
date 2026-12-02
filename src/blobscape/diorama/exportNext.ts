@@ -69,3 +69,27 @@ export async function loopOf(stage: PixelStage, canvas: HTMLCanvasElement, loop:
   }
   return video ? video.finish() : apng!.finish()
 }
+
+/**
+ * A flight along a camera path, `seconds` long: before each frame `view(u)` sets the stage's view for `u` of the way
+ * along (0 to 1), and the scene plays on from `from` as the camera flies. `going` is told how far along it is and may
+ * stop it by answering false.
+ */
+export async function flightOf(stage: PixelStage, canvas: HTMLCanvasElement, seconds: number, from: number, choice: NextExportChoice, view: (u: number) => void, going: (share: number) => boolean): Promise<Uint8Array | undefined> {
+  const n = Math.max(2, Math.round(seconds * choice.fps) + 1), mp4 = choice.kind === 'mp4'
+  const at = (i: number) => { view(i / (n - 1)); stage.frame(from + i / choice.fps) }
+  at(0)
+  const first = pictureOf(stage, canvas, choice.side, mp4)
+  const video = mp4 ? await startVideo(first.width, first.height, choice.fps) : undefined
+  const apng = mp4 ? undefined : startApng(first.width, first.height, n, choice.fps, browserDeflate)
+  for (let i = 0; i < n; i++) {
+    if (i) { stage.stepWater(1 / choice.fps); at(i) }
+    const pic = pictureOf(stage, canvas, choice.side, mp4)
+    if (pic.width !== first.width || pic.height !== first.height) throw new Error('the view changed size while it was exported')
+    if (video) await video.add(pic)
+    else await apng!.add({ width: pic.width, height: pic.height, data: pic.getContext('2d')!.getImageData(0, 0, pic.width, pic.height).data })
+    if (!going((i + 1) / n)) return undefined
+    await new Promise((r) => setTimeout(r, 0))
+  }
+  return video ? video.finish() : apng!.finish()
+}

@@ -19,18 +19,26 @@ import { SKY_EFFECTS, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { SkyEase, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
 import { WeatherControls } from './styles/SceneControls.tsx'
 import { described, type Diorama } from './diorama/scenes.ts'
-import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
+import { download, flightOf, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
-import { AUTOSAVE_MS, cleanName, copyName, fileName, fileText, newId, newestFirst, openShelf, readFile, renamed, type SavedScene, type Shelf } from './creator/store.ts'
+import { AUTOSAVE_MS, type ModelFile, cleanName, copyName, fileName, fileText, newId, newestFirst, openShelf, readFile, renamed, type SavedScene, type Shelf } from './creator/store.ts'
 import { isLink, linkFor, readLink } from './creator/link.ts'
 import { PACKS, packAdded } from './creator/packs.ts'
 import { clock, lampAdded, lampChanged, lampLights, lampRemoved, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
 import { MAX_PROJECT_LAMPS, PlacedPoser, SIZE_RANGE, compileProject, projectDark, type ProjectLight, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { CARDS, added, cardsFound, groundOf, heightAt, landSwapped, liftOn } from './creator/adding.ts'
+import { CARDS, added, cardsFound, groundOf, heightAt, joinedRoom, landSwapped, liftOn, spanOf, whyNot } from './creator/adding.ts'
 import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, stepFor, turned, undo, wrapTurn, type History } from './creator/arrange.ts'
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
-import { isModel } from './creator/models.ts'
+import { forgetKept, isModel, keepModel, keptModels, modelClip, modelId, modelJob, modelOf, modelSize, poseModel, type ModelProp } from './creator/models.ts'
+import { readModel } from './creator/openModel.ts'
+import { sceneRig } from './creator/engineFile.ts'
+import type { CutJob } from './creator/cut.ts'
+import { unpack, type PackedCut } from './creator/pack.ts'
+import { writeRiggedGlb } from '../splat-engine/glb.ts'
+import type { Built } from '../splat-engine/body.ts'
+import { MAX_STOPS, pathAt, pathSeconds } from './cameraPath.ts'
+import type { Orbit } from '../splat-core/orbit.ts'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
 import { START_LANDS, START_SCENES, nameFor, slug, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
 
@@ -57,6 +65,10 @@ const MODES: Mode<CreatorMode>[] = [
 const HOURS = [{ hour: 6.5, label: 'Dawn' }, { hour: 9, label: 'Morning' }, { hour: 12, label: 'Noon' }, { hour: 15, label: 'Afternoon' }, { hour: 18.5, label: 'Dusk' }, { hour: 22, label: 'Night' }]
 const DEG = Math.PI / 180
 const CARD_BY_ID = new Map(CARDS.map((e) => [e.id, e]))
+/** What a library card carries when it is dragged onto the view (as on today's page). */
+const DRAG_TYPE = 'application/x-blobscape-prop'
+/** How far the turn handle stands out from the picked prop's foot on the picture, in CSS pixels. */
+const HANDLE_OUT = 34
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 
 /** Whether a prop is written as a description: cut once where it was written and set down by the page. */
@@ -70,7 +82,7 @@ function keyOf(project: SceneProject, i: number, spacing: number): string {
   const p = project.props[i]
   return describedRef(p.prop)
     ? `P|${JSON.stringify([p.prop, p.size, p.lit ?? null])}|${light}|${spacing}`
-    : `C|${JSON.stringify([p.prop, p.at, p.turn, p.size])}|${light}|${spacing}`
+    : `C|${JSON.stringify([p.prop, p.at, p.turn, p.size])}|${isModel(p.prop) && !!modelOf(p.prop)}|${light}|${spacing}`
 }
 
 /**
@@ -117,6 +129,11 @@ export function SceneCreatorNext() {
   const [failed, setFailed] = useState('')
   const [note, setNote] = useState('')
   const [query, setQuery] = useState('')
+  // the visitor's own models: a number that changes when one is opened or forgotten, and each one's own file
+  const [modelsVersion, setModelsVersion] = useState(0)
+  const [modelNote, setModelNote] = useState('')
+  const modelFiles = useRef(new Map<string, ModelFile>())
+  const modelInput = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const work = useRef<HTMLDivElement>(null)
   useWorkspaceScreen(work)
@@ -197,11 +214,16 @@ export function SceneCreatorNext() {
     // a creature's own move, played on its cut's bones taken back to where they stood before it was placed
     const creatures: { poser: PlacedPoser; into: number[] }[] = []
     project.props.forEach((placed, i) => {
-      if (typeof placed.prop !== 'string' || !isCreature(placed.prop)) return
-      const move = creatureMove(placed.prop, cp.loop), piece = joined.pieces[i + 1], cut = have[i + 1]!.scene
-      if (!move) return
+      if (typeof placed.prop !== 'string') return
+      // a creature's move, or the clip of a rigged model of the visitor's own
+      const model = isModel(placed.prop) ? modelOf(placed.prop) : undefined
+      const move = isCreature(placed.prop) ? creatureMove(placed.prop, cp.loop) : undefined
+      const posed = move ? (sk: Skeleton, time: number) => move.pose(sk, time)
+        : model?.kind === 'splats' && modelClip(model) ? (sk: Skeleton, time: number) => poseModel(model, sk, cp.loop, time) : undefined
+      if (!posed) return
+      const piece = joined.pieces[i + 1], cut = have[i + 1]!.scene
       const t = placer([0, 0, 0], placed)
-      const posable = { bones: cut.bones.map((x) => ({ ...x, head: t.back(x.head), tail: x.tail && t.back(x.tail) })), pose: (sk: Skeleton, time: number) => move.pose(sk, time), lights: () => [] }
+      const posable = { bones: cut.bones.map((x) => ({ ...x, head: t.back(x.head), tail: x.tail && t.back(x.tail) })), pose: posed, lights: () => [] }
       creatures.push({ poser: new PlacedPoser(posable, [0, 0, 0], placed, placed.still), into: Array.from({ length: piece.bones }, (_, j) => piece.bone + j) })
     })
     const o = shown.orbit
@@ -324,15 +346,19 @@ export function SceneCreatorNext() {
       w.postMessage({ id, job } satisfies PixelPieceAsk)
     }
     want(-1, { kind: 'land', project, spacing })
-    project.props.forEach((_, i) => want(i, { kind: 'prop', project, i, spacing }))
+    project.props.forEach((x, i) => {
+      // a model of the visitor's own goes to the cutter with its job (one the page no longer has is cut as a speck)
+      const m = isModel(x.prop) ? modelOf(x.prop) : undefined
+      want(i, { kind: 'prop', project, i, spacing, model: m && modelJob(m) })
+    })
     // a change to the light alone (a lamp, the sun's place, the weather) sets nothing down again: the stage lights the
     // scene itself, and the weather has its own effect
-    const sig = JSON.stringify([{ ...project, light: undefined }, projectDark(project.light) ?? null, project.light?.lit ?? null, project.light?.live?.hour ?? null, spacing])
+    const sig = JSON.stringify([{ ...project, light: undefined }, projectDark(project.light) ?? null, project.light?.lit ?? null, project.light?.live?.hour ?? null, spacing, modelsVersion])
     if (on.current && sig === lastSig.current) { stage.current?.invalidate(); return }
     lastSig.current = sig
     assemble()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, spacing])
+  }, [project, spacing, modelsVersion])
 
   // other weather, played over the cuts on show
   useEffect(() => { if (on.current) assemble() }, [weathered, overhead, hour, skyEffect]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -371,6 +397,8 @@ export function SceneCreatorNext() {
 
   // a ring on the picture at the picked prop's foot, where it stands or is being dragged to
   const marker = useRef<HTMLDivElement>(null)
+  const handle = useRef<HTMLDivElement>(null)
+  const handleLine = useRef<HTMLDivElement>(null)
   const dots = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let raf = 0
@@ -384,6 +412,19 @@ export function SceneCreatorNext() {
       const s = at && st && r ? st.screenAt(at) : undefined
       el.hidden = !s
       if (s && r) { el.style.left = `${s.x - r.left}px`; el.style.top = `${s.y - r.top}px` }
+      // the turn handle stands out from the ring the way the prop faces, as the picture shows that way
+      const hd = handle.current, ln = handleLine.current
+      const turn = p && (pv && pv.i === picked ? pv.at.turn : p.turn)
+      const f = s && at && st && turn !== undefined ? st.screenAt([at[0] + Math.sin(turn * DEG) * 0.1, at[1], at[2] + Math.cos(turn * DEG) * 0.1]) : undefined
+      const len = s && f ? Math.hypot(f.x - s.x, f.y - s.y) : 0
+      if (hd) hd.hidden = !(s && f && len > 1e-3)
+      if (ln) ln.hidden = !!hd?.hidden
+      if (s && f && r && len > 1e-3 && hd && ln) {
+        const ux = (f.x - s.x) / len, uy = (f.y - s.y) / len
+        hd.style.left = `${s.x - r.left + ux * HANDLE_OUT}px`; hd.style.top = `${s.y - r.top + uy * HANDLE_OUT}px`
+        ln.style.left = `${s.x - r.left}px`; ln.style.top = `${s.y - r.top}px`
+        ln.style.transform = `rotate(${Math.atan2(uy, ux)}rad)`
+      }
       // and a dot on each of the visitor's lamps
       const lamps = lightNow()?.lamps ?? []
       dots.current?.querySelectorAll<HTMLElement>('[data-lamp]').forEach((dot) => {
@@ -433,6 +474,8 @@ export function SceneCreatorNext() {
       if (gone) return
       setShelf(sh ?? null)
       if (!sh) return
+      // the visitor's own models kept here, opened again in the background
+      void sh.models().then((list) => takeModels(list, 'this browser')).catch(console.warn)
       setSavedList(newestFirst(await sh.list()))
       const q = new URLSearchParams(location.search), asked = q.get('project')
       const id = linked ? undefined : asked ?? (q.has('scene') || q.has('land') ? undefined : await sh.last().catch(() => undefined))
@@ -502,6 +545,8 @@ export function SceneCreatorNext() {
     const read = readFile(await f.text())
     if (!read.project) { setExportNote(`Not opened: ${read.problems.slice(0, 3).join('; ') || 'not a Scene Creator file'}`); return }
     const id = newId()
+    // the models it carries are kept as if opened here
+    if (read.models.length) { await takeModels(read.models, f.name); for (const mf of read.models) shelf?.putModel(mf).catch(console.warn) }
     try { await shelf?.put({ id, updated: Date.now(), project: read.project }) } catch { /* opened all the same */ }
     open({ kind: 'project', from: { saved: id }, project: read.project })
     setExportNote(`Opened ${read.project.name}.`)
@@ -526,8 +571,106 @@ export function SceneCreatorNext() {
     if (!offscreen) st.play()
   }
 
+  // --- a camera path: views kept as stops, flown through smoothly (cameraPath.ts) ---
+  const [stops, setStops] = useState<Orbit[]>([])
+  const [leg, setLeg] = useState(3)
+  const [flying, setFlying] = useState(false)
+  const pathLength = pathSeconds(stops.length, leg)
+  // the stage's view is a zoom on an orthographic camera; a stop keeps it as a distance, so a zoom on the path feels even
+  const orbitNow = (): Orbit | undefined => {
+    const st = stage.current
+    if (!st) return undefined
+    const v = st.view
+    return { target: [...v.target] as Vec3, azimuth: v.azimuth, elevation: v.elevation, distance: shown.orbit.distance / v.zoom }
+  }
+  const showOrbit = (o: Orbit) => stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, zoom: shown.orbit.distance / o.distance })
+  useEffect(() => setStops([]), [opened])
+  useEffect(() => {
+    if (!flying || stops.length < 2) return
+    const start = performance.now()
+    let raf = 0
+    const tick = () => {
+      const u = (performance.now() - start) / 1000 / pathLength
+      showOrbit(pathAt(stops, Math.min(1, u)))
+      if (u >= 1) { setFlying(false); return }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flying, stops, pathLength])
+  const savePath = async () => {
+    const st = stage.current
+    if (!st || !canvas.current || exporting !== undefined || stops.length < 2) return
+    const at = st.time, view = st.view
+    setFlying(false)
+    stopExport.current = false
+    st.pause(); setExporting(0); setExportNote('')
+    try {
+      const bytes = await flightOf(st, canvas.current, pathLength, at, choice, (u) => showOrbit(pathAt(stops, u)), (share) => { setExporting(share); return !stopExport.current })
+      if (bytes) { download(bytes, exportName(slug(nameFor(opened)), style, 'path', choice.kind), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the flight: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
+    } catch (e) { setExportNote(`The flight could not be exported: ${(e as Error).message}.${choice.kind === 'mp4' ? ' An animated PNG may work where a video does not.' : ''}`) }
+    setExporting(undefined)
+    st.setView(view)
+    st.frame(at)
+    if (!offscreen) st.play()
+  }
+
+  // --- the scene for the engine: every piece cut as blobs (today's cut, in a worker of its own) and joined into one
+  // rigged splat .glb with a clip of the loop (creator/engineFile.ts) ---
+  const [rigging, setRigging] = useState(false)
+  const saveForEngine = async () => {
+    if (!project || rigging) return
+    const cp = compileProject(project, libraryProp), spacing = FINEST
+    setRigging(true); setExportNote('Cutting the scene as blobs for the engine…')
+    const w = new Worker(new URL('./creator/cut.worker.ts', import.meta.url), { type: 'module' })
+    let next = 0
+    const ask = (job: CutJob) => new Promise<PackedCut>((done, fail) => {
+      const id = ++next
+      const on = (ev: MessageEvent<{ id: number; cut?: PackedCut; error?: string }>) => {
+        if (ev.data.id !== id) return
+        w.removeEventListener('message', on)
+        if (ev.data.cut) done(ev.data.cut); else fail(new Error(ev.data.error ?? 'the cut failed'))
+      }
+      w.addEventListener('message', on)
+      w.postMessage({ id, job })
+    })
+    try {
+      const pieces: Built[] = [unpack(await ask({ kind: 'land', project, spacing }))]
+      for (let i = 0; i < project.props.length; i++) {
+        const ref = project.props[i].prop, m = isModel(ref) ? modelOf(ref) : undefined
+        pieces.push(unpack(await ask({ kind: 'prop', project, i, spacing, model: m && modelJob(m) })))
+        setExportNote(`Cutting the scene as blobs for the engine: ${i + 1} of ${project.props.length} props…`)
+      }
+      // each prop plays its moves on its own bones (a creature its move, a rigged model its clip)
+      const posers = project.props.map((placed, i) => {
+        const bones = pieces[i + 1].skeleton.bones, p = cp.props[i], ref = placed.prop
+        const t = placer([0, 0, 0], placed), back = bones.map((x) => ({ ...x, head: t.back(x.head), tail: x.tail && t.back(x.tail) }))
+        const move = typeof ref === 'string' && isCreature(ref) ? creatureMove(ref, cp.loop) : undefined
+        const m = isModel(ref) ? modelOf(ref) : undefined
+        const own = move ? { bones: back, pose: (sk: Skeleton, time: number) => move.pose(sk, time), lights: () => [] }
+          : m?.kind === 'splats' ? { bones: back, pose: (sk: Skeleton, time: number) => poseModel(m, sk, cp.loop, time), lights: () => [] } : undefined
+        return new PlacedPoser(own ?? p.c, p.prop.foot, placed, placed.still)
+      })
+      const pose = (t: number) => {
+        const land = pieces[0].skeleton
+        land.reset(); cp.land.c.pose(land, t); land.update()
+        posers.forEach((ps, i) => { const sk = pieces[i + 1].skeleton; ps.pose(sk, t); sk.update() })
+      }
+      const name = project.name
+      const rig = sceneRig(name, pieces.map((b, i) => ({ name: i ? shown.items[i]?.name ?? 'prop' : 'land', blobs: b.blobs, skin: b.skin, skeleton: b.skeleton })), cp.loop, pose)
+      download(writeRiggedGlb(rig), `${slug(name)}.glb`, 'model/gltf-binary')
+      setExportNote(`Saved ${slug(name)}.glb: ${rig.blobs.count.toLocaleString('en-US')} blobs on ${rig.skeleton.count} bones, with its ${cp.loop}-second loop.`)
+    } catch (e) {
+      setExportNote(e instanceof RangeError ? e.message : `The scene could not be saved for the engine: ${(e as Error).message}`)
+      if (!(e instanceof RangeError)) console.warn(e)
+    }
+    w.terminate()
+    setRigging(false)
+  }
+
   // --- the view: a tap picks, a drag on the picked prop slides it along the land, any other drag turns the view ---
-  const press = useRef<{ x: number; y: number; moved: number; grab?: { i: number; offset: [number, number]; lift: number }; lamp?: { i: number; lift: number } } | undefined>(undefined)
+  const press = useRef<{ x: number; y: number; moved: number; grab?: { i: number; offset: [number, number]; lift: number }; lamp?: { i: number; lift: number }; turn?: { i: number; turn0: number; angle0: number } } | undefined>(undefined)
   const propAt = (x: number, y: number): number | undefined => {
     const hit = stage.current?.pick(x, y), j = on.current?.joined
     if (!hit || !j) return undefined
@@ -555,8 +698,20 @@ export function SceneCreatorNext() {
     const [x, z] = g && on(g[0], g[2]) ? [g[0], g[2]] : [t[0], t[2]]
     return [x, heightAt(ground, x, z, 0), z]
   }
+  /** Which way from the picked prop's foot a point on the view lies, over the land, in degrees as a prop's turn counts them. */
+  const angleAt = (x: number, y: number, foot: Vec3): number | undefined => {
+    const g = groundAt(x, y, foot[1])
+    return g ? (Math.atan2(g[0] - foot[0], g[2] - foot[2]) * 180) / Math.PI : undefined
+  }
   const onDown = (e: React.PointerEvent) => {
     press.current = { x: e.clientX, y: e.clientY, moved: 0 }
+    // the turn handle on the picked prop's ring turns it about its foot
+    if ((e.target as HTMLElement).closest('[data-turn-handle]') && project && picked !== undefined) {
+      const p = project.props[picked]
+      press.current.turn = { i: picked, turn0: p.turn, angle0: angleAt(e.clientX, e.clientY, p.at) ?? p.turn }
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
     const li = mode === 'light' ? lampAt(e.clientX, e.clientY) : undefined
     if (li !== undefined && project?.light?.lamps) {
       const l = project.light.lamps[li]
@@ -584,6 +739,13 @@ export function SceneCreatorNext() {
       if (g) { lampDraft.current = { i: pr.lamp.i, at: [g[0], heightAt(ground, g[0], g[2], g[1]) + pr.lamp.lift, g[2]] }; st.invalidate() }
       return
     }
+    if (pr.turn && project) {
+      const p = project.props[pr.turn.i], a = angleAt(e.clientX, e.clientY, p.at)
+      if (a === undefined) return
+      preview.current = { i: pr.turn.i, at: { ...p, turn: wrapTurn(pr.turn.turn0 + a - pr.turn.angle0) } }
+      st.invalidate()
+      return
+    }
     if (pr.grab && project) {
       const p = project.props[pr.grab.i], g = groundAt(e.clientX, e.clientY, p.at[1])
       if (!g) return
@@ -605,6 +767,7 @@ export function SceneCreatorNext() {
       return
     }
     const pv = preview.current
+    if (pr.turn) { if (pv) edit(turned(project, pv.i, pv.at.turn)); else preview.current = undefined; return }
     if (pr.grab && pv) { edit(moved(project, pv.i, pv.at.at)); return }
     if (pr.moved <= TAP) { const i = propAt(e.clientX, e.clientY); setPicked(i); if (i !== undefined && mode !== 'arrange') setMode('arrange') }
   }
@@ -634,7 +797,7 @@ export function SceneCreatorNext() {
   const [draft, setDraft] = useState<{ turn?: number; size?: number; lift?: number }>({})
   useEffect(() => setDraft({}), [picked, project])
 
-  const addProp = (id: string, kind: string) => {
+  const addProp = (id: string, kind: string, at?: Vec3) => {
     if (kind === 'land') {
       // another land under everything: each prop keeps its place and its lift and settles onto the new ground
       if (!project) return
@@ -646,11 +809,95 @@ export function SceneCreatorNext() {
       return
     }
     if (!project || !stage.current) return
-    const next = added(project, id, dropSpot(), kind === 'creature' ? creatureSize(id) : 1)
-    if (next === project) { setNote('The scene has as many props as it can hold.'); return }
+    const next = added(project, id, at ?? dropSpot(), kind === 'creature' ? creatureSize(id) : 1)
+    const why = whyNotIn(CARD_BY_ID.get(id)?.name ?? 'prop', project, next)
+    setRefused(why ?? '')
+    if (why) { setNote(why); return }
     edit(next)
     setPicked(next.props.length - 1)
   }
+  /**
+   * Why a project with something added would not fit, or undefined when it will: props, and the bones the joined cut
+   * would hold (a piece already cut counts its own, one not cut yet its description's, a creature a guess).
+   */
+  const whyNotIn = (name: string, now: SceneProject, next: SceneProject): string | undefined => {
+    const room = (q: SceneProject) => {
+      const cp = compileProject(q, libraryProp)
+      return joinedRoom(cp, (i) => {
+        const cut = cuts.current.get(keyOf(q, i, spacing))
+        if (cut) return cut.scene.bones.length
+        const ref = i >= 0 ? q.props[i].prop : undefined, m = typeof ref === 'string' && isModel(ref) ? modelOf(ref) : undefined
+        return m ? (m.kind === 'splats' ? m.rest.bones.length : 1) : undefined
+      })
+    }
+    try {
+      const before = room(now)
+      if (next === now) return whyNot(name, before, before) ?? `A scene holds ${before.props[1]} props at most.`
+      return whyNot(name, before, room(next))
+    } catch { return undefined }
+  }
+  const [refused, setRefused] = useState('')
+  /** Sets one of the visitor's own models down at the middle of the view, picked. */
+  const addModel = (m: ModelProp) => {
+    if (!project) return
+    const next = added(project, m.id, dropSpot(), modelSize(m, spanOf(ground)))
+    const why = whyNotIn(m.name, project, next)
+    setRefused(why ?? '')
+    if (why) { setModelNote(why); return }
+    edit(next)
+    setPicked(next.props.length - 1)
+  }
+  /**
+   * Opens a model of the visitor's own and sets it down: a rigged splat .glb plays its moves; a still mesh (.obj, with
+   * its .mtl picked beside it, or a .glb) is cut on the scene's grid when it is closed and covered in blobs when not.
+   * It is kept in this browser, and a scene saved as a file carries the ones it uses.
+   */
+  const openModel = async (files: File[]) => {
+    const file = files.find((f) => /\.(glb|obj)$/i.test(f.name))
+    if (!file) { setModelNote('Pick a .glb or an .obj (with its .mtl beside it, if it has one).'); return }
+    setModelNote(`Opening ${file.name}…`)
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const mtlFile = files.find((f) => /\.mtl$/i.test(f.name))
+      const mf: ModelFile = { id: modelId(bytes), file: file.name, bytes, mtl: mtlFile && /\.obj$/i.test(file.name) ? await mtlFile.text() : undefined, added: Date.now() }
+      const { model: m, open } = await readModel(mf)
+      keepModel(m)
+      modelFiles.current.set(m.id, mf)
+      setModelsVersion((v) => v + 1)
+      if (shelf) shelf.putModel(mf).catch((e) => { console.warn(e); setModelNote(`${m.name} is in the scene, but this browser would not keep its file: save the scene as a file to keep it.`) })
+      if (m.kind === 'splats') {
+        const clip = modelClip(m)
+        setModelNote(`Opened ${m.name}: ${m.rest.count.toLocaleString('en-US')} blobs${open ? ' over its surface, since it is not closed to cut as a solid' : ''}${clip ? `, playing ${clip.name}` : ', standing still'}.`)
+      } else setModelNote(`Opened ${m.name}: ${(m.mesh.indices.length / 3).toLocaleString('en-US')} triangles, cut on the scene's grid.`)
+      addModel(m)
+    } catch (e) {
+      console.warn(e)
+      setModelNote(`Could not open ${file.name}: ${e instanceof Error && e.message ? e.message : 'it is not a model this page can read'}.`)
+    }
+  }
+  /** Lets go of one of the visitor's models: off the shelf and out of the list. Scenes using it keep it while the page is open. */
+  const forgetModel = async (m: ModelProp) => {
+    try { await shelf?.removeModel(m.id) } catch { setModelNote(`This browser would not forget ${m.name}.`); return }
+    forgetKept(m.id)
+    modelFiles.current.delete(m.id)
+    setModelsVersion((v) => v + 1)
+    setModelNote(`Forgot ${m.name}. A scene using it shows it until the page is closed; open the file again to keep it.`)
+  }
+  /** Takes in models the shelf or a file brought, as they open: the scenes using them are cut again with them. */
+  const takeModels = async (files: readonly ModelFile[], from: string) => {
+    const failed: string[] = []
+    for (const mf of files) {
+      // scans for a land and models of whole scenes are opened by today's page only
+      if (mf.scan || mf.scene) continue
+      const had = modelOf(mf.id)
+      if (had) { keepModel(had); modelFiles.current.set(mf.id, mf); continue }
+      try { keepModel((await readModel(mf)).model); modelFiles.current.set(mf.id, mf) } catch (e) { console.warn(e); failed.push(mf.file) }
+    }
+    setModelsVersion((v) => v + 1)
+    if (failed.length) setModelNote(`${failed.join(', ')} from ${from} could not be opened again.`)
+  }
+  // the visitor's models that can be set down (a scan opened as a land is not a prop)
+  const yourProps = modelsVersion >= 0 ? keptModels().filter((m) => !(m.kind === 'splats' && m.scan)) : []
 
   const p = project && picked !== undefined ? project.props[picked] : undefined
   const items = shown.items
@@ -662,7 +909,11 @@ export function SceneCreatorNext() {
     if (!project || !packOn) return
     const middle = dropSpot()
     const next = packAdded(project, packOn, middle, (x, z) => heightAt(ground, x, z, middle[1]))
-    if (next === project) { setNote(`The ${packOn.name.toLowerCase()} pack has ${packOn.items.length} props, more than this scene has room for: delete some first.`); return }
+    const why = next === project
+      ? `The ${packOn.name.toLowerCase()} pack has ${packOn.items.length} props, more than this scene has room for: delete some first.`
+      : whyNotIn(packOn.name, project, next)
+    setRefused(why ?? '')
+    if (why) { setNote(why); return }
     edit(next)
     setPicked(undefined)
     setNote(`Set down the ${packOn.name.toLowerCase()} pack: ${packOn.items.length} props.`)
@@ -670,8 +921,19 @@ export function SceneCreatorNext() {
   const status = failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
 
   const view = (
-          <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}>
+          <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}
+            onDragOver={(ev) => { if (project && ev.dataTransfer.types.includes(DRAG_TYPE)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy' } }}
+            onDrop={(ev) => {
+              const c = CARD_BY_ID.get(ev.dataTransfer.getData(DRAG_TYPE))
+              if (!c || c.kind === 'land') return
+              ev.preventDefault()
+              // where the drop meets the land; off it, the middle of the view
+              const g = groundAt(ev.clientX, ev.clientY, stage.current?.view.target[1] ?? 0)
+              addProp(c.id, c.kind, g ? [g[0], heightAt(ground, g[0], g[2], g[1]), g[2]] : undefined)
+            }}>
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={`${nameFor(opened)}, a scene being arranged`} role="img" />
+            <div ref={handleLine} aria-hidden hidden className="pointer-events-none absolute z-10 h-0 border-t-2 border-white/70" style={{ width: HANDLE_OUT, transformOrigin: '0 0' }} />
+            <div ref={handle} aria-hidden hidden data-turn-handle title="Drag to turn" className="absolute z-20 h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 cursor-grab rounded-full border-2 border-white bg-blob shadow" data-testid="creator-next-turn-handle" />
             <div ref={marker} aria-hidden hidden className="pointer-events-none absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" data-testid="creator-next-marker" />
             <div ref={dots} aria-hidden hidden={mode !== 'light'}>
               {(project?.light?.lamps ?? []).map((l, i) => <div key={i} data-lamp={i} hidden className={`pointer-events-none absolute z-10 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${i === lampPicked ? 'border-blob' : 'border-white'} shadow`} style={{ background: l.color }} />)}
@@ -731,7 +993,26 @@ export function SceneCreatorNext() {
                   <label className="text-sm text-ink">Find a prop
                     <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} className="mt-1 block w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink" data-testid="creator-next-search" />
                   </label>
-                  <p className="mt-1 text-xs text-ink-faint">A tap sets one down where the middle of the view meets the land. A land swaps what everything stands on.</p>
+                  <p className="mt-1 text-xs text-ink-faint">A tap sets one down where the middle of the view meets the land{coarse ? '' : ', or drag a card onto the view'}. A land swaps what everything stands on.</p>
+                  {refused && <p className="mt-2 text-sm text-ink" data-testid="creator-next-refused">{refused}</p>}
+                </div>
+                <div>
+                  <h2 id="creator-next-models" className="mb-1 text-sm font-semibold text-ink">Your props</h2>
+                  <p className="mb-2 text-xs text-ink-faint">A rigged .glb plays its moves: splats, such as one saved from Splat Creatures, or a mesh covered in blobs. A still model (.obj with its .mtl, or .glb) is cut into the scene. They are kept in this browser, and a scene saved as a file carries the ones it uses.</p>
+                  <input ref={modelInput} type="file" accept=".glb,.obj,.mtl,model/gltf-binary" className="sr-only" tabIndex={-1} aria-hidden="true" data-testid="creator-next-model-file"
+                    multiple onChange={(ev) => { const f = [...(ev.target.files ?? [])]; ev.target.value = ''; if (f.length) void openModel(f) }} />
+                  <Button small disabled={!project} onClick={() => modelInput.current?.click()} data-testid="creator-next-model-open">Open a model…</Button>
+                  <p role="status" className="mt-2 text-xs text-ink-faint empty:hidden" data-testid="creator-next-model-note">{modelNote}</p>
+                  {yourProps.length > 0 && (
+                    <ul aria-labelledby="creator-next-models" className="mt-2 flex flex-wrap gap-1.5">
+                      {yourProps.map((m) => (
+                        <li key={m.id} className="flex items-center gap-1">
+                          <Button small disabled={!project} onClick={() => addModel(m)} data-testid={`creator-next-model-${m.id}`}>Add {m.name}</Button>
+                          <Button small onClick={() => void forgetModel(m)} aria-label={`Forget ${m.name}`} title={`Forget ${m.name}`}>Forget</Button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 <div>
                   <h2 className="mb-2 text-sm font-semibold text-ink">Packs</h2>
@@ -748,8 +1029,9 @@ export function SceneCreatorNext() {
                     <h2 className="mb-2 text-sm font-semibold text-ink">{g.name}</h2>
                     <div className="grid grid-cols-3 gap-2">
                       {g.cards.map((c) => (
-                        <button key={c.id} type="button" disabled={!project} onClick={() => addProp(c.id, c.kind)} title={c.about} className="cursor-pointer overflow-hidden rounded-lg border border-line bg-paper text-left text-xs text-ink hover:border-accent disabled:opacity-50" data-testid={`creator-next-card-${c.id}`}>
-                          <img src={c.picture} alt="" loading="lazy" width={320} height={240} className="block aspect-[4/3] w-full bg-black object-cover" style={{ imageRendering: 'pixelated' }} />
+                        <button key={c.id} type="button" disabled={!project} onClick={() => addProp(c.id, c.kind)} title={c.about} draggable={!coarse && c.kind !== 'land'}
+                          onDragStart={(ev) => { ev.dataTransfer.setData(DRAG_TYPE, c.id); ev.dataTransfer.effectAllowed = 'copy' }} className="cursor-pointer overflow-hidden rounded-lg border border-line bg-paper text-left text-xs text-ink hover:border-accent disabled:opacity-50" data-testid={`creator-next-card-${c.id}`}>
+                          <img src={c.picture} alt="" loading="lazy" draggable={false} width={320} height={240} className="block aspect-[4/3] w-full bg-black object-cover" style={{ imageRendering: 'pixelated' }} />
                           <span className="block truncate px-1.5 py-1">{c.name}</span>
                         </button>
                       ))}
@@ -872,10 +1154,35 @@ export function SceneCreatorNext() {
                     <Button small onClick={saveFrame} disabled={exporting !== undefined || !on.current}>Save this frame</Button>
                   </div>
                 </div>
+                <div className="grid gap-2" data-testid="creator-next-path">
+                  <h2 className="text-sm font-semibold text-ink">Camera path</h2>
+                  <p className="text-xs text-ink-faint">Keep views as stops; the camera flies smoothly from one to the next while the scene plays.</p>
+                  {stops.length > 0 && (
+                    <ol className="flex flex-wrap gap-1.5" data-testid="creator-next-stops">
+                      {stops.map((o, i) => (
+                        <li key={i} className="flex items-center gap-1">
+                          <Chip small onClick={() => { setFlying(false); showOrbit(o) }}>Stop {i + 1}</Chip>
+                          <Button small aria-label={`Remove stop ${i + 1}`} title={`Remove stop ${i + 1}`} disabled={exporting !== undefined} onClick={() => setStops((all) => all.filter((_, k) => k !== i))}>×</Button>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button small disabled={stops.length >= MAX_STOPS || exporting !== undefined || !on.current} onClick={() => { const o = orbitNow(); if (o) setStops((all) => [...all, o]) }} data-testid="creator-next-add-stop">Add this view</Button>
+                    <Button small disabled={stops.length < 2 || exporting !== undefined} onClick={() => setFlying((f) => !f)} data-testid="creator-next-play-path">{flying ? 'Stop' : 'Play the path'}</Button>
+                    <Button small disabled={stops.length < 2 || exporting !== undefined || !on.current} onClick={() => void savePath()} data-testid="creator-next-save-path">Export the path</Button>
+                  </div>
+                  {stops.length >= 2 && <Slider label="Between stops" value={leg} min={1} max={8} step={0.5} format={(v) => `${v} s`} hint={`The whole path takes ${pathLength} seconds.`} onChange={setLeg} />}
+                </div>
+                <div className="grid gap-2">
+                  <h2 className="text-sm font-semibold text-ink">For the engine</h2>
+                  <div><Button small disabled={!project || rigging} onClick={() => void saveForEngine()} data-testid="creator-next-engine">{rigging ? 'Saving…' : 'Save for the engine'}</Button></div>
+                  <p className="text-xs text-ink-faint">One rigged splat .glb of the land and every prop with a clip of the loop, for @blobscape/engine and the creature tag. Lights, the sky and the style are not in it.</p>
+                </div>
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">The scene as a file</h2>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button small disabled={!project} onClick={() => project && download(new Blob([fileText(project)], { type: 'application/json' }), fileName(project), 'application/json')}>Save as a file</Button>
+                    <Button small disabled={!project} onClick={() => project && download(new Blob([fileText(project, [...modelFiles.current.values()])], { type: 'application/json' }), fileName(project), 'application/json')}>Save as a file</Button>
                     <label className="cursor-pointer rounded-lg border border-line px-3 py-1 text-sm text-ink hover:border-accent">Open a file
                       <input type="file" accept=".json,application/json" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
                     </label>

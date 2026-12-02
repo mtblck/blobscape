@@ -83,6 +83,32 @@ export const BLOB_ROOM = { phone: 300_000, other: 600_000 }
 /** Bones the project would take on one grid: the land's, then each prop's but its root, which joins the land's. */
 export const bonesIn = (cp: CompiledProject): number => cp.land.c.bones.length + cp.props.reduce((n, p) => n + p.c.bones.length - 1, 0)
 
+/** The most bones the pixel renderer's joined cut holds: a surfel names its bones in a byte (`joinPixelScenes`). */
+export const JOINED_BONES = 255
+/** Bones a creature is taken to need before it has been cut (the dragon has 44). */
+export const CREATURE_BONES = 48
+
+/**
+ * Bones the pixel renderer's joined cut would hold: every piece keeps all its bones, its root too. `known(i)` is a
+ * piece's count where it has been cut (-1 the land); a piece not cut yet counts its description's bones, or
+ * `CREATURE_BONES` for a creature, whose description is a one-bone stand-in.
+ */
+export function joinedBones(cp: CompiledProject, known: (i: number) => number | undefined = () => undefined): number {
+  let n = known(-1) ?? cp.land.c.bones.length
+  cp.props.forEach((p, i) => {
+    const ref = p.placed.prop
+    n += known(i) ?? (typeof ref === 'string' && ref.startsWith('creature-') ? CREATURE_BONES : p.c.bones.length)
+  })
+  return n
+}
+
+/** The room as the pixel renderer's joined cut has it: props and bones (blobs are left to the detail picked). */
+export const joinedRoom = (cp: CompiledProject, known?: (i: number) => number | undefined): Room => ({
+  props: [cp.props.length, MAX_PROPS],
+  blobs: [0, 1],
+  bones: [joinedBones(cp, known), JOINED_BONES],
+})
+
 /** How much of the scene's room is used: props, blobs and bones, each against its most. */
 export interface Room {
   props: [number, number]
