@@ -450,6 +450,15 @@ export class PixelStage {
     if (this.fallSim?.key !== key) {
       const sim = new Fall({
         min: [f.at[0] - f.half, bottom, f.at[1] - f.half], span: [2 * f.half, Math.max(0.1, f.top - bottom), 2 * f.half],
+        // it falls from under the clouds of the moment, where there are any
+        under: (x, z) => {
+          const c = this.clouds
+          if (!c) return true
+          const u = (x - c.at[0]) / c.half, w = (z - c.at[1]) / c.half
+          if (u * u + w * w > 0.85 * 0.85) return false
+          const gx = Math.min(c.size - 1, Math.max(0, Math.floor((u * 0.5 + 0.5) * c.size))), gz = Math.min(c.size - 1, Math.max(0, Math.floor((w * 0.5 + 0.5) * c.size)))
+          return c.cells[(gz * c.size + gx) * 2] / 255 > c.level + 0.06
+        },
         solid: (x, y, z) => {
           // its water's surface, then the scene's still shapes
           if (water && y < water.level) { const cx = Math.floor((x - water.x0) / water.cell), cz = Math.floor((z - water.z0) / water.cell); if (cx >= 0 && cz >= 0 && cx < water.nx && cz < water.nz && water.wet[cz * water.nx + cx]) return -1 }

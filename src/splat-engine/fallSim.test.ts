@@ -68,3 +68,12 @@ test('the same seed falls the same way', () => {
   run(a, 1, { rain: 1, snow: 0.3, wind: [0.2, 0.1] }); run(b, 1, { rain: 1, snow: 0.3, wind: [0.2, 0.1] })
   assert.deepEqual(rows(a).b, rows(b).b)
 })
+
+test('with clouds over one half, rain comes in under them', () => {
+  const f = new Fall({ ...box, under: (x) => x < 0 })
+  for (let k = 0; k < 60; k++) f.step(1 / 30, { rain: 1, snow: 0, wind: [0, 0] })
+  const { b, n } = rows(f)
+  let under = 0, clear = 0
+  for (let i = 0; i < n; i++) if (b[i * FALL_FLOATS + 6] === FALL_KIND.rain) { if (b[i * FALL_FLOATS] < -0.1) under++; else if (b[i * FALL_FLOATS] > 0.1) clear++ }
+  assert.ok(under > 400 && clear < under * 0.05, `${under} under the cloud, ${clear} under clear sky`)
+})

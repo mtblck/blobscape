@@ -85,9 +85,10 @@ export function cloudIn(i: number, cover: number): number {
  * The clouds as they stand under `cover` with `share` of the loop gone by (0 to 1), written into `into`
  * (`CLOUD_CELLS`² cells of `CLOUD_BYTES` bytes, a row of x after a row of x along z): cloud stands where a cell's first
  * byte is over `CLOUD_LEVEL` and heaps higher the further over, up to the share of the slab its second byte gives (the
- * heights of the clouds that reach the cell, each by how much of it is there).
+ * heights of the clouds that reach the cell, each by how much of it is there). The grid joins itself side to side, so
+ * clouds carried by `drift` leave one side and come in at the other.
  */
-export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Uint8Array = new Uint8Array(CLOUD_CELLS * CLOUD_CELLS * CLOUD_BYTES), sum = new Float32Array(CLOUD_CELLS * CLOUD_CELLS * 2)): Uint8Array {
+export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Uint8Array = new Uint8Array(CLOUD_CELLS * CLOUD_CELLS * CLOUD_BYTES), sum = new Float32Array(CLOUD_CELLS * CLOUD_CELLS * 2), drift: readonly [number, number] = [0, 0]): Uint8Array {
   const N = CLOUD_CELLS
   sum.fill(0)
   plan.puffs.forEach((puff, i) => {
@@ -96,11 +97,14 @@ export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Ui
     for (const l of puff.lobes) {
       // it grows out from its core as it comes in, and drifts a little about its place once a loop
       const turn = (share + l.phase) * Math.PI * 2, r = l.r * (0.45 + 0.55 * there)
-      const x = puff.x + l.dx * there + Math.sin(turn) * l.r * 0.16, z = puff.z + l.dz * there + Math.cos(turn) * l.r * 0.12
+      // carried by the wind (`drift`, in grids): what goes out at one side of the sky comes in at the other
+      const x = puff.x + drift[0] + l.dx * there + Math.sin(turn) * l.r * 0.16, z = puff.z + drift[1] + l.dz * there + Math.cos(turn) * l.r * 0.12
       const reach = Math.ceil(r * 2.4 * N), cx = Math.floor(x * N), cz = Math.floor(z * N)
-      for (let gz = Math.max(0, cz - reach); gz <= Math.min(N - 1, cz + reach); gz++) for (let gx = Math.max(0, cx - reach); gx <= Math.min(N - 1, cx + reach); gx++) {
-        const d2 = (((gx + 0.5) / N - x) ** 2 + ((gz + 0.5) / N - z) ** 2) / (r * r)
-        if (d2 < 5.8) { const much = l.much * there * Math.exp(-d2), at = (gz * N + gx) * 2; sum[at] += much; sum[at + 1] += much * puff.tall * l.tall }
+      for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
+        const d2 = (((cx + dx + 0.5) / N - x) ** 2 + ((cz + dz + 0.5) / N - z) ** 2) / (r * r)
+        if (d2 >= 5.8) continue
+        const much = l.much * there * Math.exp(-d2), at = (((((cz + dz) % N) + N) % N) * N + ((((cx + dx) % N) + N) % N)) * 2
+        sum[at] += much; sum[at + 1] += much * puff.tall * l.tall
       }
     }
   })
@@ -111,3 +115,12 @@ export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Ui
   }
   return into
 }
+
+/** How fast the clouds drift, in grids a second, for a wind of `level` (0 calm and up): slowly in still air, quicker as it blows. */
+export const cloudSpeed = (level: number) => 0.01 + 0.022 * Math.max(0, level)
+
+/**
+ * How far the clouds have drifted with `share` of a loop of `loop` seconds gone by, where a loop must join: a whole
+ * number of grids a loop, the nearest to what the wind would carry them (none at all in still air).
+ */
+export const cloudDriftIn = (share: number, loop: number, level: number) => share * Math.round(cloudSpeed(level) * loop)

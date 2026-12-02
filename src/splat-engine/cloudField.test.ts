@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLOUD_CELLS, CLOUD_COUNT, CLOUD_LEVEL, CLOUD_TALL, cloudIn, cloudsAt, planClouds } from './cloudField.ts'
+import { CLOUD_CELLS, CLOUD_COUNT, CLOUD_LEVEL, CLOUD_TALL, cloudDriftIn, cloudSpeed, cloudIn, cloudsAt, planClouds } from './cloudField.ts'
 
 const plan = planClouds(3), N = CLOUD_CELLS
 const share = (f: Uint8Array) => { let n = 0; for (let i = 0; i < f.length; i += 2) if (f[i] / 255 > CLOUD_LEVEL) n++; return n / (f.length / 2) }
@@ -67,4 +67,17 @@ test('a cloud is drawn out on one side, and lower there', () => {
     assert.ok(reach(tail) > reach(body) * 1.25, `${reach(tail)} beside ${reach(body)}`)
     for (let k = 1; k < 3; k++) assert.ok(tail[k].tall < tail[k - 1].tall && tail[k].r < tail[k - 1].r)
   }
+})
+
+test('drifting carries the whole sky along and round, and a loop of it joins', () => {
+  const still = cloudsAt(plan, 0.5, 0).slice()
+  // a quarter of a grid along x: every cell is the one a quarter of a grid back
+  const moved = cloudsAt(plan, 0.5, 0, undefined, undefined, [0.25, 0])
+  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) if (Math.abs(moved[(z * N + ((x + N / 4) % N)) * 2] - still[(z * N + x) * 2]) > 1) assert.fail(`cell ${x}, ${z}`)
+  // a whole grid on is where it began
+  assert.deepEqual(cloudsAt(plan, 0.5, 0, undefined, undefined, [1, -2]), still)
+  assert.ok(cloudSpeed(3) > cloudSpeed(0) && cloudSpeed(0) > 0)
+  for (const level of [0, 1, 2, 3]) assert.ok(Number.isInteger(cloudDriftIn(1, 12, level)))
+  assert.equal(cloudDriftIn(1, 12, 0), 0)
+  assert.ok(cloudDriftIn(1, 12, 3) >= 1)
 })

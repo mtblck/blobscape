@@ -75,7 +75,7 @@ export interface Finish {
    * `scale` is the device pixels an art pixel covers, and with no screen style the canvas is then that many times the
    * art's size, so the clouds are smooth where the art is in pixels.
    */
-  clouds?: { scale: number; cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number }
+  clouds?: { scale: number; cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number; shadow?: number }
   /**
    * What falls, simulated (fallSim.ts `Fall.write`): eight numbers a particle (where it is, where its tail ends, which
    * it is and its own number) and how many.
@@ -753,6 +753,9 @@ precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 uniform sampler2D uPaint, uFacing, uDepthMap, uShadow, uIds, uSunGlass, uSunGlassDepth, uPaints;
+uniform sampler2D uCloudCells;
+uniform vec4 uCloudBox;
+uniform vec3 uCloudAt;
 uniform float uRamps;
 uniform float uGlassShade;
 uniform sampler3D uField;
@@ -793,6 +796,16 @@ vec3 rolledOff(vec3 c) {
   return c * ((KNEE + (1. - KNEE) * (1. - exp(-(top - KNEE) / (1. - KNEE)))) / top);
 }
 // how much of the sun reaches a point: nine looks at the sun's depth map, from a little off the surface
+// how much of the sun the clouds let through to a point: its way to the sun is followed up to the clouds' height, and
+// where cloud stands there it is in their shadow, darker under a tall heap than under a wisp
+float underCloud(vec3 w) {
+  if (uCloudAt.z <= 0. || uSunWay.y < 0.08 || w.y > uCloudAt.y) return 1.;
+  vec2 u = (w.xz + uSunWay.xz * ((uCloudAt.y - w.y) / uSunWay.y) - uCloudBox.xy) / uCloudBox.z;
+  float edge = 1. - smoothstep(0.75, 1., length(u));
+  vec2 cell = texture(uCloudCells, u * 0.5 + 0.5).rg;
+  float over = (cell.r - uCloudBox.w) / (1. - uCloudBox.w) * edge;
+  return 1. - uCloudAt.z * smoothstep(0., 0.4, over) * min(1., cell.g * 1.8);
+}
 float sunReaches(vec3 w, vec3 n) {
   vec3 q = w + n * (uSunUnit * 2. + uUnit);
   vec2 s = vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf;
@@ -931,7 +944,7 @@ void main() {
   vec3 light = uAmbient * (0.75 + 0.25 * n.y) * open;
   float facing = dot(n, uSunWay);
   if (facing > 0.) {
-    float sun = facing * mix(1., sunReaches(w, n), uShade);
+    float sun = facing * mix(1., sunReaches(w, n), uShade) * underCloud(w);
     // under water, the sun that reaches the bed came through the surface where its ray went in: ripples there gather
     // it into bright lines and spread it into dim patches, by how the surface curves
     if (uCaustics > 0. && w.y < uWaterLevel && uSunWay.y > 0.05) {
@@ -1552,6 +1565,9 @@ export class SurfelView {
     this.fell = program(gl, FELL_VERT, FELL_FRAG)
     this.fellRows = gl.createTexture()!
     this.cloudCells = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, 1, 1, 0, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(2))
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)
     this.auroraRows = gl.createTexture()!
     this.looseTable = this.texture()
     this.still = this.texture()
@@ -2003,6 +2019,20 @@ export class SurfelView {
     gl.activeTexture(gl.TEXTURE9)
     gl.bindTexture(gl.TEXTURE_2D, this.paints)
     gl.uniform1i(this.u(p, 'uPaints'), 9)
+    // the clouds of the moment, sent up here since their shadows fall on the scene (the march reads them later)
+    const shady = f.clouds
+    gl.activeTexture(gl.TEXTURE10)
+    gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
+    if (shady) {
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, shady.size, shady.size, 0, gl.RG, gl.UNSIGNED_BYTE, shady.cells)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR)
+      for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE)
+      gl.uniform4f(this.u(p, 'uCloudBox'), shady.at[0], shady.at[1], shady.half, shady.level)
+    }
+    gl.uniform1i(this.u(p, 'uCloudCells'), 10)
+    gl.uniform3f(this.u(p, 'uCloudAt'), 0, shady ? shady.base + shady.thick * 0.15 : 0, shady && lighting ? (shady.shadow ?? 0.55) : 0)
     gl.uniform1f(this.u(p, 'uRamps'), this.hasPaints && lighting ? (lighting.ramps ?? 1) : 0)
     gl.uniform1f(this.u(p, 'uSteps'), lighting?.steps ?? 0)
     gl.uniform1f(this.u(p, 'uShafts'), lighting?.shafts ?? 0)
@@ -2336,13 +2366,6 @@ export class SurfelView {
       gl.useProgram(cp)
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, sky.size, sky.size, 0, gl.RG, gl.UNSIGNED_BYTE, sky.cells)
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
       gl.uniform1i(this.u(cp, 'uCells'), 0)
       gl.uniform3fv(this.u(cp, 'uRight'), b.right)
       gl.uniform3fv(this.u(cp, 'uUp'), b.up)

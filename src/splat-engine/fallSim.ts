@@ -6,7 +6,8 @@
  * and swirls, and tumbles a little by itself. Each is flown until it meets something (`solid`, the scene's own shapes)
  * or the bottom of its box: a raindrop bursts there into a few droplets that hop and fall back, and its landing is
  * reported (`landed`, for rings on water); a flake is simply gone (snow lying is the cover's). So rain stops at a roof
- * and falls past its eaves, with none of that written in. Then it comes in again at the top.
+ * and falls past its eaves, with none of that written in. Then it comes in again at the top, from under a cloud where
+ * the air is told where the clouds are (`under`).
  *
  * It is stepped, not a function of the time, so a loop does not join on it; in what falls nobody can see that. Pure:
  * no drawing here (the pixel renderer draws the rows `write` gives).
@@ -24,6 +25,11 @@ export interface FallAir {
   span: [number, number, number]
   /** How far a point is from the nearest thing, negative inside one; left out, nothing stands in the box. */
   solid?: (x: number, y: number, z: number) => number
+  /**
+   * Whether there is cloud over a spot to fall from; left out, it falls from everywhere. Asked each time a drop or flake
+   * comes in, so it may answer by the clouds of the moment.
+   */
+  under?: (x: number, z: number) => boolean
   seed?: number
 }
 
@@ -36,6 +42,8 @@ const RAIN_SPEED = 1.5, SNOW_SPEED = 0.2, RAIN_TAKES = 0.35, SNOW_TAKES = 0.12
 const STREAK = 0.028, SPLASH_LIFE = 0.22, SPLASH_THROW = 0.22
 /** The swirls in the air: their speed beside a flake's fall, and how much more of them a wind brings. */
 const SWIRL = 0.5, SWIRL_WIND = 0.35
+/** Tries at finding cloud to fall from. */
+const UNDER_TRIES = 10
 
 export class Fall {
   /** Where raindrops came down in the last step: x, y, z each. Read it after `step`. */
@@ -70,10 +78,14 @@ export class Fall {
 
   /** Puts particle `i` at the top of the box (or anywhere down it, for one that is only now wanted), falling as it does in still air. */
   private enter(i: number, snow: boolean, anywhere: boolean) {
-    const { min, span } = this.air, o = i * 3
-    this.p[o] = min[0] + this.random() * span[0]
+    const { min, span, under } = this.air, o = i * 3
+    // from under a cloud, where there are clouds: a few tries at finding one (under a thin sky the last try stands)
+    for (let k = 0; k < (under ? UNDER_TRIES : 1); k++) {
+      this.p[o] = min[0] + this.random() * span[0]
+      this.p[o + 2] = min[2] + this.random() * span[2]
+      if (!under || under(this.p[o], this.p[o + 2])) break
+    }
     this.p[o + 1] = min[1] + span[1] * (anywhere ? this.random() : 1 + 0.08 * this.random())
-    this.p[o + 2] = min[2] + this.random() * span[2]
     this.v[o] = 0; this.v[o + 1] = -(snow ? SNOW_SPEED : RAIN_SPEED) * span[1]; this.v[o + 2] = 0
     // (one put down inside something starts again from the top)
     if (anywhere && this.air.solid && this.air.solid(this.p[o], this.p[o + 1], this.p[o + 2]) < 0) this.p[o + 1] = min[1] + span[1]

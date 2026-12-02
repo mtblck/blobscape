@@ -6,7 +6,7 @@ import { compileScene, type CompiledScene } from './sceneDoc.ts'
 import type { SceneWater } from './sceneWater.ts'
 import { CLOUD_COLORS, FLASH_SKY, WEATHERS, WIND_WAY, aboveView, cloudBase, windAt, WEATHER_COLORS, isClear, showWeather, skyUnder, weatherBones, weatherDocs, type SkyState, type WeatherBones } from './skyRecipes.ts'
 import { buildVoxels } from './voxel.ts'
-import { CLOUD_CELLS, CLOUD_LEVEL, cloudsAt, planClouds, type CloudPlan } from './cloudField.ts'
+import { CLOUD_CELLS, CLOUD_LEVEL, cloudDriftIn, cloudSpeed, cloudsAt, planClouds, type CloudPlan } from './cloudField.ts'
 import { followSnow, makeSnowCover, pileSnow, warmthOf, type Lying, type SnowCover } from './snowCover.ts'
 import type { Bone, Skeleton } from './rig.ts'
 import { ownClouds, type HeavensDoc } from './heavens.ts'
@@ -109,7 +109,7 @@ export class SceneWeather {
   private shaded = [-1, -1]
   /** The height rain and snow come in at. */
   private readonly top: number
-  private readonly sim: { loop: number; view: Orbit; colors: readonly string[]; plan?: CloudPlan; cells?: Uint8Array }
+  private readonly sim: { loop: number; view: Orbit; colors: readonly string[]; plan?: CloudPlan; cells?: Uint8Array; drifted: number; wall?: number }
 
   /** Whether the clouds are drawn over the scene; without them rain and snow come in from over the top of the picture. */
   readonly overhead: boolean
@@ -120,7 +120,7 @@ export class SceneWeather {
     const out = d.outdoors
     // clouds laid over a room would float inside it: seen from a room, only the sky through the window grays
     this.overhead = overhead && !out
-    this.sim = { loop: d.loop, view: d.view, colors: clouds?.colors ? [clouds.colors[2], clouds.colors[0]] : [CLOUD_COLORS[0], CLOUD_COLORS[2]] }
+    this.sim = { drifted: 0, loop: d.loop, view: d.view, colors: clouds?.colors ? [clouds.colors[2], clouds.colors[0]] : [CLOUD_COLORS[0], CLOUD_COLORS[2]] }
     const view0 = d.view, top = out ? out.top : overhead ? cloudBase(view0) : aboveView(view0)
     // a scene that asks for clouds of its own colors has every cloud in them, so the few it has and a storm's many match
     this.top = top
@@ -196,13 +196,21 @@ export class SceneWeather {
    * The clouds (cloudField.ts) as they stand at `t` seconds under a sky, for a host that draws them itself in place of
    * the cloud actor: nothing where the sky has no cloud or none is drawn overhead. Only the weather's or the cover's
    * clouds: with no weather picked there are none, whatever clouds the scene was written with (Matt, 2026-12-02).
+   * `clock` is the wall clock in seconds and whether the loop must join, by which they drift.
    */
-  clouds(t: number, s: SkyState): CloudSky | undefined {
+  clouds(t: number, s: SkyState, clock?: { wall: number; joined?: boolean }): CloudSky | undefined {
     const cover = this.overhead ? s.clouds : 0
-    if (cover <= 0.004) return undefined
     const m = this.sim, v = m.view, share = (((t / m.loop) % 1) + 1) % 1
+    // they drift with the wind: by the wall clock as the scene plays, so they go on at any speed and never jump; where
+    // a loop must join (an export, a frame drawn on demand) by the scene's own time, a whole number of grids a loop
+    if (clock && !clock.joined) {
+      if (m.wall !== undefined) m.drifted = (m.drifted + cloudSpeed(s.wind) * Math.min(0.25, Math.max(0, clock.wall - m.wall))) % 1
+      m.wall = clock.wall
+    }
+    if (cover <= 0.004) return undefined
+    const far = clock?.joined ? cloudDriftIn(share, m.loop, s.wind) : m.drifted
     m.plan ??= planClouds()
-    m.cells = cloudsAt(m.plan, cover, share, m.cells)
+    m.cells = cloudsAt(m.plan, cover, share, m.cells, undefined, [WIND_WAY[0] * far, WIND_WAY[1] * far])
     const shade = (hex: string): [number, number, number] => {
       const g = skyUnder([parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)], { ...s, lightning: 0 })
       return [g[0] / 255, g[1] / 255, g[2] / 255]

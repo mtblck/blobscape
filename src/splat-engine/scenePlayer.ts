@@ -153,7 +153,7 @@ export class ScenePlayer {
   private readonly outdoor: number[]
   private fireClock = 0
   private out = 0
-  private moment: { t: number; sky: SkyState } | undefined
+  private moment: { t: number; sky: SkyState; wall: number; joined: boolean } | undefined
   private readonly cloudsDrawn: boolean
 
   /** `built` is the scene's cut, of which only its bones are asked. */
@@ -209,7 +209,7 @@ export class ScenePlayer {
   frame(sk: Skeleton, t: number, f: PlayerFrame, host: PlayerHost) {
     const d = this.dressed, now = f.sky, fall = this.weather, pond = this.water, flames = this.fire, effect = this.effect, o = this.opts
     const posing = f.pose !== false
-    this.moment = { t, sky: now }
+    this.moment = { t, sky: now, wall: f.wall, joined: !!(f.held || f.offscreen) }
     if (posing) d.pose(sk, t)
     fall?.pose(t, now)
     // snow lying builds up while snow falls and melts after, by the wall clock. An export holds it as it stands; off
@@ -281,7 +281,7 @@ export class ScenePlayer {
   }
 
   /** The simulated clouds as they stand just now, for a host that draws them itself (`cloudsDrawn`). Nothing where none are out. */
-  clouds(): CloudSky | undefined { return this.moment && this.weather?.clouds(this.moment.t, this.moment.sky) }
+  clouds(): CloudSky | undefined { return this.moment && this.weather?.clouds(this.moment.t, this.moment.sky, this.moment) }
 
   /** What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where there is no weather. */
   falling() { return this.moment && this.weather?.falling(this.moment.t, this.moment.sky) }
