@@ -1,3 +1,0 @@
-- A new sharp pixel renderer, to try before it takes over: add `?engine=new` to Diorama or Scene Creator. Scenes are drawn as hard-edged pixels lit one pixel at a time, with real glass, simulated water, fire, rain, snow, soft drifting clouds with shadows and lightning, a simulated aurora and meteor shower, and 34 styles.
-- Scenes can say where they are (open, enclosed, underwater, space), and weather, wind, time of day and sky effects are grayed out with a reason where a scene has no use for them.
-- The owl's feathers are speckled instead of honeycombed, its hat has stars, spray off rocks and jetty posts rises higher, the cornucopia's mouth has a clean lip, and the garden crocodile's lily pads sit just above the water.

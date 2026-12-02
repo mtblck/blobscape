@@ -1,6 +1,6 @@
 import { Button, Field, Select, Slider, Toggle } from '../../shared/ui.tsx'
 import { PALETTES } from '../diorama/scene.ts'
-import { HIDDEN_PIXEL_STYLES, pixelSettingStart, pixelStyle, pixelStyleSettings, type PixelSetting, type PixelSettingValue, type PixelStyle, type PixelStyleValues } from '../../splat-engine/pixel/index.ts'
+import { pixelSettingStart, pixelStyle, pixelStyleSettings, type PixelSetting, type PixelSettingValue, type PixelStyle, type PixelStyleValues } from '../../splat-engine/pixel/index.ts'
 
 /**
  * The Style tab of the pages on the new pixel renderer (the new Diorama and the new Scene Creator), written once so the
@@ -12,11 +12,11 @@ import { HIDDEN_PIXEL_STYLES, pixelSettingStart, pixelStyle, pixelStyleSettings,
 
 /** The styles in the order the tab lists them, under a heading each. */
 export const PIXEL_STYLE_GROUPS: { label: string; ids: string[] }[] = [
-  { label: 'Pixel art', ids: ['pixel', 'blocks', 'inked', 'crt', 'glitch'] },
+  { label: 'Pixel art', ids: ['pixel', 'blocks', 'inked', 'crt', 'glitch', 'unstyled'] },
   { label: 'Drawn and painted', ids: ['cel', 'cutout', 'oil', 'gouache', 'watercolor', 'inkwash', 'pencil', 'colorpencil', 'charcoal', 'chalk'] },
   { label: 'Printed', ids: ['engraving', 'woodcut', 'stipple', 'linocut', 'linocut2', 'halftone', 'newsprint', 'riso', 'blueprint'] },
   { label: 'Made of things', ids: ['text', 'words', 'typewriter', 'braille', 'boxart', 'mosaic', 'knit', 'crossstitch'] },
-  { label: 'Seen through something', ids: ['neon', 'thermal', 'anaglyph'] },
+  { label: 'Seen through something', ids: ['glass', 'neon', 'thermal', 'anaglyph'] },
 ]
 /** Frames a second a scene may be held on, as stop motion; 0 is smooth. */
 export const MOTIONS = [0, 12, 8, 6]
@@ -61,7 +61,7 @@ export function PixelStyleControls(p: PixelStyleControlsProps) {
   const setOne = (at: string, v: PixelSettingValue) => p.onValues({ ...p.values, [p.styleId]: { ...p.values[p.styleId], [at]: v } })
   const groups = PIXEL_STYLE_GROUPS.map((g) => ({
     label: g.label,
-    options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i] && (!HIDDEN_PIXEL_STYLES.includes(x.id) || x.id === p.styleId)).map((x) => ({ id: x.id, label: x.label })),
+    options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i]).map((x) => ({ id: x.id, label: x.label })),
   }))
   return (
     <>

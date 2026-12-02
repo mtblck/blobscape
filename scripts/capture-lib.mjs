@@ -107,6 +107,70 @@ export async function pictureNew(page, t, { fit, times = 1 } = {}) {
   }, [t, fit ?? null, times]), 'base64')
 }
 
+/** How much of a card's fitting side a prop's own drawn extent takes. */
+export const FILL = 0.8
+
+/**
+ * A prop's or land's card from the new page, framed on what is drawn: the picture is drawn once over a flat magenta
+ * backdrop (the stage's sky held to it for that draw), the box of everything that is not backdrop is measured, and the
+ * view is slid to put that box in the middle and zoomed so it takes `FILL` of the card's fitting side (tall things by
+ * their height, wide ones by their width), twice over so the snapped camera settles. The card is then the art itself,
+ * one art pixel a card pixel, cut about the box's middle: nothing is smoothed or enlarged unevenly. The view is the
+ * page's own, at `px` device pixels an art pixel (the art must be at least the card's size).
+ */
+export async function framedCard(page, t, [cw, ch] = CARD) {
+  const card = await page.evaluate(([t, cw, ch, fill]) => {
+    const d = window.__dioramaNext, st = d.stage
+    const art = () => { d.picture(t); return d.picture(t) }
+    const k = Math.max(1, Math.round(art().width / Math.max(1, st.info.art[0] - 2)))
+    // the box of what is drawn, in picture pixels, over a magenta backdrop
+    const measure = () => {
+      const p = st.player, pose = p.pose
+      p.pose = function (sk, tt) { pose.call(this, sk, tt); this.sky = [[1, 0, 1], [1, 0, 1]] }
+      let pic
+      try { pic = art() } finally { p.pose = pose }
+      const { width: w, height: h, data } = pic
+      const r0 = data[0], g0 = data[1], b0 = data[2]
+      let x0 = w, y0 = h, x1 = -1, y1 = -1
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4
+        if (Math.abs(data[i] - r0) + Math.abs(data[i + 1] - g0) + Math.abs(data[i + 2] - b0) <= 24) continue
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+      }
+      return { w, h, x0, y0, x1, y1, empty: x1 < 0 }
+    }
+    for (let round = 0; round < 4; round++) {
+      const m = measure()
+      if (m.empty) throw new Error('nothing drawn to frame')
+      const touches = m.x0 <= 0 || m.y0 <= 0 || m.x1 >= m.w - 1 || m.y1 >= m.h - 1
+      const bw = (m.x1 - m.x0 + 1) / k, bh = (m.y1 - m.y0 + 1) / k
+      const s = touches ? 0.6 : Math.min(fill * cw / bw, fill * ch / bh)
+      // to the middle first (in CSS pixels, which are the picture's here), then zoomed about it
+      st.pan(m.w / 2 - (m.x0 + m.x1 + 1) / 2, m.h / 2 - (m.y0 + m.y1 + 1) / 2)
+      if (!touches && Math.abs(s - 1) < 0.02 && round) break
+      st.setView({ zoom: st.view.zoom * s })
+    }
+    const m = measure()
+    const pic = art()
+    // the card about the box's middle, on whole art pixels, one art pixel a card pixel
+    const ax = Math.round(((m.x0 + m.x1 + 1) / 2) / k - cw / 2), ay = Math.round(((m.y0 + m.y1 + 1) / 2) / k - ch / 2)
+    const aw = Math.floor(pic.width / k), ah = Math.floor(pic.height / k)
+    const ox = Math.max(0, Math.min(aw - cw, ax)), oy = Math.max(0, Math.min(ah - ch, ay))
+    const cv = document.createElement('canvas')
+    cv.width = cw; cv.height = ch
+    const g = cv.getContext('2d')
+    const out = g.createImageData(cw, ch)
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const sx = Math.min(pic.width - 1, (ox + x) * k + (k >> 1)), sy = Math.min(pic.height - 1, (oy + y) * k + (k >> 1))
+      const i = (sy * pic.width + sx) * 4, o = (y * cw + x) * 4
+      out.data[o] = pic.data[i]; out.data[o + 1] = pic.data[i + 1]; out.data[o + 2] = pic.data[i + 2]; out.data[o + 3] = 255
+    }
+    g.putImageData(out, 0, 0)
+    return cv.toDataURL('image/png').split(',')[1]
+  }, [t, cw, ch, FILL])
+  return Buffer.from(card, 'base64')
+}
+
 /** A creature's card picture: drawn on Splat Creatures (the old renderer), its view bare, as a PNG. */
 export async function creaturePicture(page, base, creature, look) {
   await page.goto(`${base}/experiments/creature/?creature=${creature}&look=${look}&offscreen=1`)

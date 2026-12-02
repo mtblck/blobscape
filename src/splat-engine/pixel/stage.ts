@@ -3,7 +3,7 @@ import { FALL_ROOM, Fall } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
-import { LOOSE_ROW, SurfelView, type ClayLook, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
+import { LOOSE_ROW, SurfelView, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
 import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
@@ -106,8 +106,6 @@ export interface PixelLook {
   engraving: EngravingLook | undefined
   /** Paint laid in brush strokes along each surface; or paint a pixel at a time. */
   strokes: StrokeLook | undefined
-  /** Thumbprints pressed into every surface, as clay takes them; or none. */
-  clay: ClayLook | undefined
   /** Stop motion: the scene is held on this many frames a second; 0 for every frame. */
   hold: number
   /** Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. */
@@ -153,7 +151,6 @@ export const DEFAULT_LOOK: PixelLook = {
   cutout: undefined,
   engraving: undefined,
   strokes: undefined,
-  clay: undefined,
   hold: 0,
   blocks: undefined,
   screen: undefined,
@@ -803,7 +800,7 @@ export class PixelStage {
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam)
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
+      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,

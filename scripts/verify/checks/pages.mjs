@@ -9,7 +9,7 @@ const PAGES = {
   formats: L('Formats'), break: L('Break'), 'one-bone': L('OneBone'), weights: L('Weights'), twist: L('Twist'), walk: L('Walk'), feet: L('Feet'), model: L('Model'),
   morphs: L('Morphs'), fur: L('Fur'), shoot: L('Shoot'), fuzzy: L('Fuzzy'), floaters: L('Floaters'), lighting: L('Lighting'), shimmer: L('Shimmer'), 'first-creature': L('FirstCreature'), 'scene-data': L('SceneData'), 'pixel-art': L('PixelArt'), sandbox: [`${B}Sandbox.tsx`],
   creature: [`${B}Creature.tsx`], 'forest-walk': [`${B}ForestWalk.tsx`], 'wading-pond': [`${B}WadingPond.tsx`], clockwork: [`${B}Clockwork.tsx`], 'shape-shifter': [`${B}ShapeShifter.tsx`], 'sand-snow-goo': [`${B}SandSnowGoo.tsx`], 'brush-and-ink': [`${B}BrushInk.tsx`], 'four-ways': [`${B}FourWays.tsx`], 'day-and-night': [`${B}DayNight.tsx`], 'seasonal-bouquets': [`${B}Bouquets.tsx`],
-  'diorama': [`${B}PixelDiorama.tsx`], 'dungeon-run': [`${B}DungeonRun.tsx`], 'scan-studio': [`${B}ScanStudio.tsx`], contact: [`${B}Contact.tsx`], 'whats-new': [`${B}WhatsNew.tsx`, `${B}news.ts`],
+  'diorama': [`${B}DioramaNext.tsx`], 'dungeon-run': [`${B}DungeonRun.tsx`], 'scan-studio': [`${B}ScanStudio.tsx`], contact: [`${B}Contact.tsx`], 'whats-new': [`${B}WhatsNew.tsx`, `${B}news.ts`],
 }
 // the front page is a part of its own
 const PARTS = { home: [`${B}Landing.tsx`], ...PAGES }

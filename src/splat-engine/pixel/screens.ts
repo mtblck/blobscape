@@ -221,11 +221,33 @@ export interface ChalkScreen {
   color: number
 }
 
+/**
+ * A stained glass window: the picture cut into panes of colored glass held in lead. The panes are cells fixed in the
+ * world (a Voronoi of a jittered grid, measured along each surface rather than through it), so they stay on their
+ * surfaces as the view turns and slides; each is one color, the picture's at the pane's own middle, made richer and
+ * lit from behind. The backdrop is glass too, in larger panes fixed on the screen.
+ */
+export interface StainedGlassScreen {
+  kind: 'glass'
+  /** A pane's size, as a share of how far the scene reaches. */
+  pane: number
+  /** The lead's width, in CSS pixels. */
+  lead: number
+  /** How bright the light behind the window is toward its middle, 0 to 1. */
+  behind: number
+  /** How much panes differ from one another and how uneven the glass inside each one is, 0 to 1. */
+  vary: number
+  /** The backdrop's panes, in CSS pixels. */
+  sky: number
+  /** The lead's color, sRGB 0 to 1. */
+  leadColor: Rgb1
+}
+
 /** A style that is a pass over the finished picture at the screen's own size. */
-export type ScreenLook = RisoScreen | LinoScreen | PencilScreen | CrossStitchScreen | ChalkScreen | HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen | WashScreen | NeonScreen | KnitScreen | GlitchScreen | AnaglyphScreen
+export type ScreenLook = StainedGlassScreen | RisoScreen | LinoScreen | PencilScreen | CrossStitchScreen | ChalkScreen | HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen | WashScreen | NeonScreen | KnitScreen | GlitchScreen | AnaglyphScreen
 
 /** The kinds of screen there are. */
-export const SCREENS = ['halftone', 'text', 'mosaic', 'crt', 'thermal', 'blueprint', 'wash', 'neon', 'knit', 'glitch', 'anaglyph', 'riso', 'lino', 'pencil', 'crossstitch', 'chalk'] as const
+export const SCREENS = ['halftone', 'text', 'mosaic', 'crt', 'thermal', 'blueprint', 'wash', 'neon', 'knit', 'glitch', 'anaglyph', 'riso', 'lino', 'pencil', 'crossstitch', 'chalk', 'glass'] as const
 
 /** What a screen's shader is handed: two sets of four numbers, two colors and a whole number. */
 export interface ScreenUniforms { a: number[]; b: number[]; c0: Rgb1; c1: Rgb1; mode: number; /** Up to `SCREEN_COLORS` more colors, and up to `SCREEN_INTS` whole numbers. */ colors?: readonly Rgb1[]; ints?: readonly number[] }
@@ -252,6 +274,7 @@ export function screenUniforms(s: ScreenLook): ScreenUniforms {
     case 'pencil': return { a: [s.spacing, s.soft, s.lines, s.color], b: [0, 0, 0, 0], c0: s.paper, c1: s.lead, mode: 0 }
     case 'crossstitch': return { a: [s.stitch, s.shades, 0, 0], b: [0, 0, 0, 0], c0: s.cloth, c1: ZERO, mode: s.fill ? 1 : 0 }
     case 'chalk': return { a: [s.width, s.fill, s.color, 0], b: [0, 0, 0, 0], c0: s.board, c1: ZERO, mode: 0 }
+    case 'glass': return { a: [s.pane, s.lead, s.behind, s.vary], b: [s.sky, 0, 0, 0], c0: s.leadColor, c1: ZERO, mode: 0 }
     case 'anaglyph': return { a: [s.depth, s.pop, 0, 0], b: [0, 0, 0, 0], c0: ZERO, c1: ZERO, mode: ['balanced', 'full', 'half', 'gray'].indexOf(s.colors) }
   }
 }
@@ -853,5 +876,215 @@ void main() {
   color = vec4(mix(board, stick, clamp(max(fill * 0.8, line), 0., 1.)), 1.);
 }`
 
+const GLASS = `${HEAD}
+uniform sampler2D uFacing;
+// how much less a step along the surface's facing counts than one along it, so panes on a wall are cut across the wall
+// and not sliced at a slant by seeds lying in front of it or behind
+const float THROUGH = 0.12;
+uint mixed(uint n) { n ^= n >> 16; n *= 0x7feb352du; n ^= n >> 15; n *= 0x846ca68bu; n ^= n >> 16; return n; }
+vec3 hash3i(ivec3 c) {
+  uint n = mixed(uint(c.x) * 1597334673u ^ uint(c.y) * 3812015801u ^ uint(c.z) * 2798796415u);
+  return vec3(float(n & 1023u), float((n >> 10) & 1023u), float((n >> 20) & 1023u)) / 1023.;
+}
+vec2 hash2i(ivec2 c) { vec3 h = hash3i(ivec3(c, 7)); return h.xy; }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1., 1.)), f.x), f.y);
+}
+int partOf(ivec2 p) { vec2 i = texelFetch(uIds, p, 0).rg; return int(i.r * 255. + 0.5) + int(i.g * 255. + 0.5) * 256; }
+float zOf(ivec2 p) { return texelFetch(uDepthMap, p, 0).r; }
+// whether the picture at \`b\` is another thing than at \`a\`: the backdrop beside the scene, another part, or the same
+// part clearly in front or behind (\`expect\` is how far in front, in the world, the surface at \`a\` would be there)
+bool another(ivec2 a, ivec2 b, float expect, float gap) {
+  float za = zOf(a), zb = zOf(b);
+  if ((za < 1.) != (zb < 1.)) return true;
+  if (za >= 1.) return false;
+  if (partOf(a) != partOf(b)) return true;
+  return abs((zb - za) * 2. / uDepth - expect) > gap;
+}
+// the art pixel a place in the world is drawn at, and whether it is that place that shows there (not something in front)
+bool seenAt(vec3 w, int part, float near, out ivec2 cell) {
+  vec2 art = vec2(textureSize(uArt, 0));
+  vec3 c = w - uOrigin;
+  vec2 s = vec2(dot(c, uRight), dot(c, uUp)) / uUnit + art * 0.5;
+  cell = ivec2(floor(s));
+  if (any(lessThan(s, vec2(0.))) || any(greaterThanEqual(s, art))) return false;
+  float z = zOf(cell);
+  if (z >= 1. || partOf(cell) != part) return false;
+  return abs((z * 2. - 1.) / uDepth - dot(c, uFwd)) < near;
+}
+// a color as colored glass: richer, its lightness drawn toward the light coming through, a little different pane to pane
+vec3 jewel(vec3 c, vec3 h, float vary) {
+  float l = lum(c);
+  vec3 rich = max(mix(vec3(l), c, 1.65), 0.);
+  float most = max(rich.r, max(rich.g, rich.b));
+  // dark glass stays dark but is never black, and light glass is never white: light comes through color
+  float want = mix(most, 0.18 + 0.72 * smoothstep(0., 0.85, most), 0.6);
+  rich = most > 1e-3 ? rich / most * want : vec3(want);
+  rich = mix(rich, vec3(dot(rich, vec3(0.3333))), smoothstep(0.75, 1., want) * 0.25);
+  // each pane a little warmer or cooler, lighter or darker
+  rich *= 1. + (h.x - 0.5) * 0.28 * vary;
+  rich *= vec3(1. + (h.y - 0.5) * 0.16 * vary, 1., 1. + (h.z - 0.5) * 0.16 * vary);
+  return rich;
+}
+void main() {
+  vec2 d = gl_FragCoord.xy, art = vec2(textureSize(uArt, 0)), css = d / uRatio;
+  float half_ = max(uA.y * uRatio, 1.) * 0.5;
+  ivec2 cell = artCell(d), top = ivec2(art) - 1;
+  // a speck of another thing a pixel or two across (a gap between discs, a small part among leaves) is taken as part
+  // of what is round it, or it would be a dot of lead
+  int differ = 0; ivec2 other_ = cell;
+  for (int i = 0; i < 8; i++) {
+    ivec2 q = clamp(cell + ivec2(i < 3 ? -1 : i < 5 ? 0 : 1, i == 0 || i == 3 || i == 5 ? -1 : i == 2 || i == 4 || i == 7 ? 1 : 0), ivec2(0), top);
+    if (another(cell, q, 0., 1e6)) { differ++; other_ = q; }
+  }
+  if (differ >= 6) cell = other_;
+  float z = zOf(cell);
+  vec3 glass, h;
+  // device pixels to the nearest lead between panes, the way from that lead toward this pixel, and how much glows here
+  float toLead = 1e6, glow = 0.;
+  vec2 away = vec2(0.);
+  // how the surface's depth changes a step across and up the screen, and the step in depth that counts as another thing
+  vec2 slope = vec2(0.);
+  float gap = 6. * uUnit;
+  if (z < 1.) {
+    int part = partOf(cell);
+    // the surface's facing smoothed over a few art pixels of the same thing, so a bumpy crown of leaves is cut into
+    // panes as the form it makes, not leaf by leaf
+    vec3 n = texelFetch(uFacing, cell, 0).xyz * 2. - 1.;
+    for (int i = 0; i < 8; i++) {
+      ivec2 q = clamp(cell + ivec2(round(vec2(cos(float(i) * 0.7854), sin(float(i) * 0.7854)) * 3.)), ivec2(0), ivec2(art) - 1);
+      if (zOf(q) < 1. && partOf(q) == part) n += texelFetch(uFacing, q, 0).xyz * 2. - 1.;
+    }
+    n = dot(n, n) > 1e-6 ? normalize(n) : -uFwd;
+    // the surface through this art pixel's own point, met by this device pixel's line of sight, so panes are cut finer
+    // than the art's pixels
+    vec2 s = d / uScale - art * 0.5;
+    vec2 sc = vec2(cell) + 0.5 - art * 0.5;
+    vec3 o = uOrigin + (uRight * s.x + uUp * s.y) * uUnit, w0 = uOrigin + (uRight * sc.x + uUp * sc.y) * uUnit + uFwd * ((z * 2. - 1.) / uDepth);
+    float fn = dot(uFwd, n);
+    fn = fn < 0. ? min(fn, -0.25) : max(fn, 0.25);
+    vec3 x = o + uFwd * (dot(w0 - o, n) / fn);
+    if (distance(x, w0) > 2. * uUnit) x = w0;
+    // the world moved by one art pixel across and up the screen, along the surface
+    vec3 ax = uUnit * (uRight - uFwd * (dot(uRight, n) / fn)), ay = uUnit * (uUp - uFwd * (dot(uUp, n) / fn));
+    float S = max(uA.x * uReach, 1e-4);
+    slope = vec2(dot(ax, uFwd), dot(ay, uFwd));
+    gap = max(gap, S * 0.25);
+    mat3 M = mat3(1.) - (1. - THROUGH) * outerProduct(n, n);
+    ivec3 gc = ivec3(floor(x / S));
+    vec3 seeds[27];
+    float best = 1e30; int at = 0;
+    for (int i = 0; i < 27; i++) {
+      ivec3 c = gc + ivec3(i % 3 - 1, (i / 3) % 3 - 1, i / 9 - 1);
+      vec3 sd = (vec3(c) + 0.5 + (hash3i(c) - 0.5) * 0.9) * S, v = x - sd;
+      seeds[i] = sd;
+      float e = dot(v, M * v);
+      if (e < best) { best = e; at = i; }
+    }
+    vec3 a = seeds[at];
+    // the lead: how far, on the screen, to the nearest plane halfway to another pane's seed
+    for (int i = 0; i < 27; i++) {
+      if (i == at) continue;
+      vec3 b = seeds[i], va = x - a, vb = x - b, g = 2. * (M * (b - a));
+      float F = dot(va, M * va) - dot(vb, M * vb);
+      vec2 gs = vec2(dot(g, ax), dot(g, ay));
+      float len = length(gs);
+      if (len < 1e-9) continue;
+      float px = -F / len * uScale;
+      if (px < toLead) { toLead = px; away = -gs / len; }
+    }
+    ivec3 ac = gc + ivec3(at % 3 - 1, (at / 3) % 3 - 1, at / 9 - 1);
+    h = hash3i(ac + ivec3(31, 17, 5));
+    // the pane's color: the picture at its seed set down on this surface, if that is what shows there; else round here
+    vec3 on = a - n * dot(a - x, n), sum = vec3(0.);
+    float count = 0.;
+    vec3 t1 = normalize(abs(n.y) < 0.9 ? cross(n, vec3(0., 1., 0.)) : cross(n, vec3(1., 0., 0.))), t2 = cross(n, t1);
+    for (int i = 0; i < 7; i++) {
+      float ang = float(i) * 0.8976, r = i == 0 ? 0. : S * 0.16;
+      ivec2 q;
+      if (seenAt(on + (t1 * cos(ang) + t2 * sin(ang)) * r, part, max(4. * uUnit, S * 0.6), q)) { vec4 t = texelFetch(uArt, q, 0); sum += t.rgb; glow += t.a; count += 1.; }
+    }
+    if (count < 1.) {
+      // its middle is hidden or on another thing: the picture round about here on the same thing, broadly
+      for (int i = 0; i < 9; i++) {
+        float ang = float(i) * 0.6981, r = i == 0 ? 0. : 6.;
+        ivec2 q = clamp(cell + ivec2(round(vec2(cos(ang), sin(ang)) * r)), ivec2(0), ivec2(art) - 1);
+        if (zOf(q) < 1. && partOf(q) == part) { vec4 t = texelFetch(uArt, q, 0); sum += t.rgb; glow += t.a; count += 1.; }
+      }
+    }
+    count = max(count, 1.);
+    vec3 c = sum / count;
+    glow /= count;
+    glass = jewel(c, h, uA.w);
+    // the glass is uneven: streaks and ripples that run along the pane, fixed to it
+    vec2 uv = vec2(dot(x - a, t1), dot(x - a, t2)) / S;
+    float turn = h.z * 6.283;
+    vec2 r = vec2(cos(turn) * uv.x + sin(turn) * uv.y, -sin(turn) * uv.x + cos(turn) * uv.y);
+    float streak = vnoise(vec2(r.x * 9., r.y * 2.) + h.xy * 40.) * 0.65 + vnoise(r * 22. + h.yz * 40.) * 0.35;
+    glass *= 1. + (streak - 0.5) * 0.4 * uA.w;
+  } else {
+    // the backdrop: larger panes fixed on the screen, in the sky's own colors
+    float S = max(uB.x, 8.);
+    vec2 p = css / S;
+    ivec2 gc = ivec2(floor(p));
+    vec2 seeds[9];
+    float best = 1e30; int at = 0;
+    for (int i = 0; i < 9; i++) {
+      ivec2 c = gc + ivec2(i % 3 - 1, i / 3 - 1);
+      vec2 sd = vec2(c) + 0.5 + (hash2i(c) - 0.5) * 0.85;
+      seeds[i] = sd;
+      float e = dot(p - sd, p - sd);
+      if (e < best) { best = e; at = i; }
+    }
+    vec2 a = seeds[at];
+    for (int i = 0; i < 9; i++) {
+      if (i == at) continue;
+      vec2 b = seeds[i], m = (a + b) * 0.5, k = normalize(b - a);
+      float px = dot(m - p, k) * S * uRatio;
+      if (px < toLead) { toLead = px; away = -k; }
+    }
+    ivec2 ac = gc + ivec2(at % 3 - 1, at / 3 - 1);
+    h = hash3i(ivec3(ac, 3));
+    // the sky at the seed's own height; where the scene stands there, at this pixel's
+    vec2 sd = clamp(a * S * uRatio, vec2(0.), uSize - 1.);
+    vec2 take = sceneAt(sd) ? (sceneAt(vec2(d.x, sd.y)) ? d : vec2(d.x, sd.y)) : sd;
+    vec4 t = artAt(take);
+    glow = t.a;
+    glass = jewel(t.rgb, h, uA.w * 1.4);
+    vec2 r = (p - a) * vec2(1., 5.) + h.xy * 30.;
+    glass *= 1. + (vnoise(r * 3.) - 0.5) * 0.3 * uA.w;
+  }
+  // light from behind the window, brightest toward its middle and a little above
+  vec2 m = (d / uSize - vec2(0.5, 0.6)) * vec2(uSize.x / uSize.y, 1.);
+  float behind = 1. + uA.z * (0.55 * exp(-dot(m, m) * 2.2) - 0.18);
+  glass *= behind;
+  // what gives its own light shines through brighter, toward white
+  glass = mix(glass, min(glass * 1.6 + 0.25, 1.), clamp(glow, 0., 1.) * 0.8);
+  // a thin bright bevel on the lit side of each lead, a shade on the other
+  float bev = toLead - half_;
+  if (bev > 0. && bev < 2.2 * uRatio) {
+    float side = dot(away, normalize(vec2(-0.6, 0.8)));
+    glass *= 1. + (side > 0. ? 0.35 * side : 0.18 * side) * (1. - bev / (2.2 * uRatio));
+  }
+  // the lead round things: where the picture changes from one thing to another. The share of a small ring of looks round
+  // this pixel that land on another thing is about how near the change is, smoothed over the art's own steps, so the
+  // lead runs evenly round a thing and not along every stair of its pixels
+  float R = half_ + uScale * 0.9, other = 0.;
+  for (int i = 0; i < 16; i++) {
+    float ang = float(i) * 0.7854 + (i < 8 ? 0. : 0.3927);
+    vec2 step = vec2(cos(ang), sin(ang)) * (i < 8 ? R : R * 0.5);
+    // (a speck a pixel across is no other thing: the look one art pixel further on must find it too)
+    vec2 on = step + normalize(step) * uScale;
+    if (another(cell, artCell(d + step), dot(slope, step / uScale), gap) && another(cell, artCell(d + on), dot(slope, on / uScale), gap)) other += i < 8 ? 1. : 1.5;
+  }
+  float round_ = smoothstep(1.6, 2.6, other);
+  float came = max(round_, 1. - smoothstep(half_ - 0.6, half_ + 0.6, toLead));
+  // the lead itself: dark, with a dull shine down its middle
+  float mid = mix(clamp(1. - toLead / max(half_, 1.), 0., 1.), 0.5, round_);
+  vec3 lead = uC0 * (0.75 + 0.6 * mid);
+  color = vec4(mix(clamp(glass, 0., 1.), lead, came), 1.);
+}`
+
 /** Each screen's fragment shader. */
-export const SCREEN_FRAG: Record<ScreenLook['kind'], string> = { halftone: HALFTONE, text: TEXT, mosaic: MOSAIC, crt: CRT, thermal: THERMAL, blueprint: BLUEPRINT, wash: WASH, neon: NEON, knit: KNIT, glitch: GLITCH, anaglyph: ANAGLYPH, riso: RISO, lino: LINO, pencil: PENCIL, crossstitch: CROSS, chalk: CHALK }
+export const SCREEN_FRAG: Record<ScreenLook['kind'], string> = { halftone: HALFTONE, text: TEXT, mosaic: MOSAIC, crt: CRT, thermal: THERMAL, blueprint: BLUEPRINT, wash: WASH, neon: NEON, knit: KNIT, glitch: GLITCH, anaglyph: ANAGLYPH, riso: RISO, lino: LINO, pencil: PENCIL, crossstitch: CROSS, chalk: CHALK, glass: GLASS }

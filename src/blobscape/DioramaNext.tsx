@@ -35,13 +35,10 @@ declare global {
 }
 
 /**
- * Diorama on the new pixel renderer (`/experiments/diorama/?engine=new`; issue #507): the same scenes, picker and scene
- * settings as today's page, drawn by the engine's `PixelStage` in its styles (`PIXEL_STYLES`), with everything that
+ * Diorama on the new pixel renderer (`/experiments/diorama/`, the old page at `?engine=old`; issue #507): the same scenes, picker and scene
+ * settings as the old page, drawn by the engine's `PixelStage` in its styles (`PIXEL_STYLES`), with everything that
  * plays over a scene (fires, weather, snow lying, the moon and stars, sky effects) from the engine's `ScenePlayer`.
- * It stands beside today's page until it does all that page does, and then takes its place.
- *
- * Still today's page only: export, share, how it's made, changing-scenes transitions, save as a model, opening a file,
- * each style's own settings, haze, and the scene player's water (the stage has its own, so floats do not ride it yet).
+ * Still the old page's only: tap to poke (#528).
  */
 const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** Detail: how many times finer than the old page's Finest the scene is cut, each way. */
@@ -529,8 +526,9 @@ export function DioramaNext() {
       <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 pt-4 pb-6">
         <h1 ref={h1} tabIndex={-1} className="font-display text-4xl outline-none sm:text-5xl">Diorama</h1>
         <p className="max-w-xl text-lg text-ink-muted">
-          Small scenes made of blobs, drawn sharp on the new pixel renderer. This page is being moved onto it:
-          tap to poke is still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
+          Small scenes made of blobs and drawn as sharp pixel art while they move, lit a pixel at a time. Each one is
+          real 3D, so you can turn it. Pick a scene, a time of day and the weather, or pick another style to see it
+          cel shaded, engraved, printed, knitted or typed out in characters.
         </p>
       </header>
       <Workbench

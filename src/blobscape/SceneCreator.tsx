@@ -801,7 +801,8 @@ export function SceneCreator() {
     if (!keeping) return
     const { hash, why } = await linkFor(keeping)
     if (!hash) { setLinking(why); say(why ?? ''); return }
-    const url = `${location.origin}${location.pathname}${hash}`
+    // this page is the old one (`?engine=old`), and a link opens where it was made
+    const url = `${location.origin}${location.pathname}?engine=old${hash}`
     setLinking(url)
     try {
       await navigator.clipboard.writeText(url)

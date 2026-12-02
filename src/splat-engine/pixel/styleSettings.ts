@@ -57,6 +57,11 @@ const SCREEN: Record<string, PixelSetting[]> = {
   lino: [share('look.screen.cut', 'How much is cut away'), px('look.screen.gouge', 'Gouge width', 2, 12), share('look.screen.chatter', 'Flecks left'), color('look.screen.ink', 'Ink'), color('look.screen.paper', 'Paper')],
   pencil: [px('look.screen.spacing', 'Line spacing', 2, 10), share('look.screen.soft', 'Smudged'), share('look.screen.lines', 'Outlines'), share('look.screen.color', 'Their own colors'), color('look.screen.lead', 'Lead'), color('look.screen.paper', 'Paper')],
   crossstitch: [px('look.screen.stitch', 'Stitch size', 4, 14), count('look.screen.shades', 'Shades a color', 2, 8), toggle('look.screen.fill', 'Stitch the sky too'), color('look.screen.cloth', 'Cloth')],
+  glass: [
+    { at: 'look.screen.pane', label: 'Pane size', kind: 'range', min: 0.02, max: 0.2, step: 0.01, unit: 'share', hint: 'As a share of how far the scene reaches.' },
+    px('look.screen.lead', 'Lead width', 1, 6, 0.5), share('look.screen.behind', 'Light behind'), share('look.screen.vary', 'Glass varies'),
+    px('look.screen.sky', 'Sky panes', 30, 200, 5), color('look.screen.leadColor', 'Lead'),
+  ],
   chalk: [px('look.screen.width', 'Chalk width', 0.5, 4, 0.25), share('look.screen.fill', 'Rubbed in'), share('look.screen.color', 'Colored chalk'), color('look.screen.board', 'Board')],
 }
 
@@ -76,7 +81,6 @@ export function pixelStyleSettings(style: PixelStyle): PixelSetting[] {
   if ((look.levels ?? DEFAULT_LOOK.levels) < 256) out.push(count('look.levels', 'Steps a color', 4, 64, 4, 'How many steps each of red, green and blue is rounded to.'), share('look.dither', 'Dither'))
   if (lit && (style.light?.steps ?? 0) > 0) out.push(TONES)
   if (look.blocks) out.push(count('look.blocks.size', 'Block size', 2, 20, 1, 'How many cells of the cut a cube is across.'))
-  if (look.clay) out.push(share('look.clay.prints', 'Thumbprints'), px('look.clay.size', 'Print size', 4, 20), share('look.clay.boil', 'Boil', 1, 'How much the prints shift from frame to frame.'), count('look.hold', 'Frames a second', 6, 24, 2))
   if (look.cutout) out.push(px('look.cutout.shadow', 'Shadow length', 0, 12), share('look.cutout.strength', 'Shadow strength'), share('look.cutout.soft', 'Soft shadows'), { at: 'look.cutout.from', label: 'Light from', kind: 'range', min: 0, max: 345, step: 15, unit: 'degrees' }, share('look.cutout.grain', 'Paper grain'))
   if (look.strokes) {
     out.push(px('look.strokes.length', 'Stroke length', 4, 20), px('look.strokes.width', 'Stroke width', 2, 8), share('look.strokes.vary', 'Strokes differ'))

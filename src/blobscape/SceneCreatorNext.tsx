@@ -108,7 +108,7 @@ function redrawnIn(sk: Skeleton, first: number, count: number, from: Placement, 
 }
 
 /**
- * Scene Creator on the pixel renderer (`/scene-creator/?engine=new`), being moved onto it: a land and the props set
+ * Scene Creator on the pixel renderer (`/scene-creator/`, the old page at `?engine=old`): a land and the props set
  * down on it, each cut apart in a worker (`creator/pixelCut.ts`), set down and joined into one scene for a
  * `PixelStage`, so a prop is moved, turned and sized without cutting anything again.
  */
@@ -526,7 +526,7 @@ export function SceneCreatorNext() {
     if (!project) return
     const { hash, why } = await linkFor(project)
     if (!hash) { setLinking({ why }); setExportNote(why ?? ''); return }
-    const url = `${location.origin}${location.pathname}?engine=new${hash}`
+    const url = `${location.origin}${location.pathname}${hash}`
     setLinking({ url })
     try { await navigator.clipboard.writeText(url); setExportNote('Copied a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') } catch { setExportNote('Here is a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') }
   }
@@ -927,7 +927,7 @@ export function SceneCreatorNext() {
             </div>
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
             {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
-            {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?engine=new&scene=${opened.scene}`}>Diorama</a>.</p>}
+            {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?scene=${opened.scene}`}>Diorama</a>.</p>}
           </div>
   )
   const tabs: { id: CreatorMode; label: string; content: React.ReactNode }[] = [
@@ -1155,7 +1155,7 @@ export function SceneCreatorNext() {
                       <input type="file" accept=".json,application/json" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
                     </label>
                   </div>
-                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather. It opens here and in today's Scene Creator.</p>
+                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather.</p>
                 </div>
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">A link to the scene</h2>
@@ -1206,7 +1206,7 @@ export function SceneCreatorNext() {
       }}>
       <div className="flex min-w-0 flex-none items-center gap-x-4 px-4 py-1.5 lg:py-2.5">
         <h1 ref={heading} tabIndex={-1} className="flex-none font-display text-2xl outline-none lg:text-3xl">Scene Creator</h1>
-        <p className="min-w-0 flex-1 truncate text-sm text-ink-muted"><span role="status" data-testid="creator-next-status">{status}</span><span className="max-lg:hidden"> · on the new renderer; <a className="underline" href={href({ page: 'creator' })}>today's Scene Creator</a></span></p>
+        <p className="min-w-0 flex-1 truncate text-sm text-ink-muted"><span role="status" data-testid="creator-next-status">{status}</span></p>
         {hist && (
           <div className="flex flex-none gap-1.5">
             <button type="button" onClick={() => setHist((h) => (h ? undo(h) : h))} disabled={!hist.past.length} title="Undo (Ctrl+Z)" data-testid="creator-next-undo" className="min-h-9 cursor-pointer rounded-full border border-rule bg-paper px-3 text-sm font-semibold hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-50">Undo</button>

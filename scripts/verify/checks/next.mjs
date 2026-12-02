@@ -49,7 +49,7 @@ export default [
     async run({ shots, join, fails, ok, open, axe }) {
       // four tabs on one line on a phone (nothing needs to be drawn for this)
       {
-        const m = await open('/experiments/diorama/?engine=new&offscreen=1&scene=windmill&detail=standard', { viewport: { width: 412, height: 900 } })
+        const m = await open('/experiments/diorama/?offscreen=1&scene=windmill&detail=standard', { viewport: { width: 412, height: 900 } })
         const tabs = m.page.locator('section[aria-label=Options] [role=tab]')
         await tabs.first().waitFor({ timeout: 60000 })
         const names = (await tabs.allTextContents()).map((s) => s.trim())
@@ -61,7 +61,7 @@ export default [
       }
       // the lighthouse opens at night, and offers no "Scene's own"
       {
-        const l = await open('/experiments/diorama/?engine=new&offscreen=1&scene=lighthouse&detail=standard', { viewport: { width: 1280, height: 900 } })
+        const l = await open('/experiments/diorama/?offscreen=1&scene=lighthouse&detail=standard', { viewport: { width: 1280, height: 900 } })
         const time = l.page.getByTestId('diorama-next-time')
         await time.waitFor({ state: 'attached', timeout: 60000 })
         const value = await time.inputValue()
@@ -70,7 +70,7 @@ export default [
         else ok(`diorama-next: the lighthouse starts at Night with no "Scene's own" (${labels.join(', ')})`)
         await l.ctx.close()
       }
-      const d = await open('/experiments/diorama/?engine=new&offscreen=1&scene=windmill&detail=standard', { viewport: { width: 1280, height: 900 } })
+      const d = await open('/experiments/diorama/?offscreen=1&scene=windmill&detail=standard', { viewport: { width: 1280, height: 900 } })
       const p = d.page
       const up = await p.waitForFunction(() => window.__dioramaNext?.ready, null, { timeout: 300000 }).then(() => true, () => false)
       if (!up) {
@@ -150,7 +150,7 @@ export default [
     entries: ['src/blobscape/SceneCreatorNext.tsx'],
     async run({ shots, join, fails, ok, open, axe }) {
       // a coarse pointer starts on Standard detail, which software rendering can manage
-      const c = await open('/scene-creator/?engine=new&offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
+      const c = await open('/scene-creator/?offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
       const p = c.page
       const up = await p.waitForFunction(() => window.__creatorNext?.ready, null, { timeout: 400000 }).then(() => true, () => false)
       if (!up) {

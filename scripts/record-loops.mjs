@@ -87,6 +87,8 @@ async function record(id) {
   const address = new URLSearchParams(settings)
   address.set('scene', id)
   address.set('offscreen', '1')
+  // the Diorama drawn with the blob engine, which `__diorama` belongs to
+  address.set('engine', 'old')
   await page.goto(`${base}/experiments/diorama/?${address}`)
   // ready once the scene is cut (no loading mark) and the art has a size; then hold still a moment for late effects
   const ready = () => page.waitForFunction(async () => { const d = window.__diorama; if (!d || document.querySelector('[data-testid=diorama-loading]')) return false; await d.stage.frame(0); return !!d.stage.artSize || !!d.stage.blockCount || d.style !== 'pixel' && d.style !== 'glitch' }, null, { timeout: 300000, polling: 1000 })

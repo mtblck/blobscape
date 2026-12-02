@@ -26,11 +26,6 @@ export const PIXEL_STYLES: PixelStyle[] = [
     look: { flat: true, dither: 0, levels: 256, halo: 0.35, lines: { outline: 1, creases: 0.45, parts: 0.6, shadows: 0 } },
   },
   {
-    id: 'clay', label: 'Claymation', about: 'Modelled in clay and shot a frame at a time: soft flat colors, thumbprints the light falls into, and a little boil from frame to frame.',
-    light: { steps: 0, shift: 0.4, corners: 1, skyLight: 0.55, lampShadow: 1 },
-    look: { flat: true, dither: 0, levels: 256, halo: 0.4, hold: 12, clay: { prints: 0.9, size: 9, boil: 0.5 } },
-  },
-  {
     id: 'cutout', label: 'Paper cutout', about: 'Flat sheets of colored paper laid one over another, each casting a shadow on the sheet behind.',
     // paper is lit evenly: the picture's depth comes from the shadows between its layers
     light: { skyLight: 1, sunPower: 0, shadows: 0, lamps: 0.15, lampShadow: 0, corners: 0, steps: 0, shift: 0, beams: 0 },
@@ -69,6 +64,16 @@ export const PIXEL_STYLES: PixelStyle[] = [
   {
     id: 'inked', label: 'Inked', about: 'The pixel art picture drawn over in one dark ink: outlines, creases, where things meet and the edges of shadows.',
     look: { lines: { outline: 1, creases: 0.8, parts: 0.7, shadows: 0.6, ink: [0.08, 0.07, 0.1] } },
+  },
+  {
+    id: 'unstyled', label: 'Unstyled', about: 'The scene as it is: paint a pixel at a time under plain smooth light, with nothing laid on it.',
+    light: { steps: 0 },
+    look: { dither: 0, levels: 256 },
+  },
+  {
+    id: 'glass', label: 'Stained glass', about: 'A window of colored glass held in lead: each pane one rich color fixed to its surface, lit from behind.',
+    light: { steps: 0, shift: 0.3, corners: 0.4, skyLight: 0.7 },
+    look: { flat: true, dither: 0, levels: 256, halo: 0.5, screen: { kind: 'glass', pane: 0.07, lead: 2.5, behind: 0.6, vary: 0.6, sky: 90, leadColor: [0.13, 0.12, 0.13] } },
   },
   {
     id: 'halftone', label: 'Halftone print', about: 'Printed in dots of four inks on paper, each ink on a screen at its own angle, the plates a little off true.',
@@ -191,6 +196,3 @@ export const PIXEL_STYLES: PixelStyle[] = [
 
 /** The style called `id`, or the first. */
 export const pixelStyle = (id: string | null | undefined): PixelStyle => PIXEL_STYLES.find((s) => s.id === id) ?? PIXEL_STYLES[0]
-
-/** Styles kept out of pickers for now (an address or a kept scene naming one still draws it): claymation, whose thumbprints are not right yet. */
-export const HIDDEN_PIXEL_STYLES: readonly string[] = ['clay']

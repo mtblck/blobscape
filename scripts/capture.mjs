@@ -6,12 +6,14 @@
  *   npm run capture -- scene:windmill card:windmill   one of the two
  *   npm run capture -- --all             everything
  *   npm run capture -- … --out=<dir>     write into <dir>/loops/ and <dir>/props/ instead of public/
+ *   npm run capture -- … --lanes=N       capture N at once, each in its own browser page
  *
  * A scene and a prop or land are drawn on Diorama's page on the new pixel renderer (/experiments/diorama/?engine=new)
  * in plain pixel art at its finest detail (`STILL`), a tenth into the loop (`momentOf`): a scene as it opens, into
  * public/loops/<id>.png at `SCENE_SIZE` (the art enlarged in whole pixels, never smoothed, and cut about the middle
- * to that size), a prop framed on its own box (a land as it is written) through the page's Open a file, shrunk to
- * the card (`CARD`) into public/props/<id>.png. A creature's card is drawn on Splat Creatures, as
+ * to that size), a prop framed on its own box (a land as it is written) through the page's Open a file, then
+ * framed again on what is drawn so it takes `FILL` of the card (capture-lib.mjs `framedCard`) and cut from the art
+ * one art pixel a card pixel into public/props/<id>.png (`CARD`). A creature's card is drawn on Splat Creatures, as
  * scripts/record-props.mjs draws it.
  *
  * .github/workflows/captures.yml runs this on GitHub for what a push to main leaves with no picture, or for what is
@@ -20,7 +22,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { startServer, launch, dist, root, framed, momentOf, creaturePicture, openNew, pictureNew, toCard } from './capture-lib.mjs'
+import { startServer, launch, dist, root, framed, momentOf, creaturePicture, openNew, pictureNew, toCard, framedCard } from './capture-lib.mjs'
 import { captureTargets } from './captures-missing.mjs'
 
 const { LIBRARY, libraryProp, libraryCreature, creatureLook } = await import('../src/blobscape/creator/library.ts')
@@ -35,9 +37,10 @@ const SCENE_SIZE = [820, 614]
 const VIEW = { width: 1280, height: 900 }
 
 const args = process.argv.slice(2)
-for (const f of args.filter((a) => a.startsWith('--'))) if (!/^--(all|out=.+)$/.test(f)) throw new Error(`unknown option ${f}`)
+for (const f of args.filter((a) => a.startsWith('--'))) if (!/^--(all|out=.+|lanes=\d+)$/.test(f)) throw new Error(`unknown option ${f}`)
 const outArg = args.find((a) => a.startsWith('--out='))?.slice(6)
 const out = outArg ? resolve(outArg) : join(root, 'public')
+const lanes = Math.max(1, Number(args.find((a) => a.startsWith('--lanes='))?.slice(8) ?? 1))
 const asked = args.filter((a) => !a.startsWith('--'))
 
 const targets = captureTargets()
@@ -61,38 +64,44 @@ const browser = await launch()
 const tmp = mkdtempSync(join(tmpdir(), 'capture-'))
 const failed = []
 try {
-  const context = await browser.newContext({ deviceScaleFactor: 1, viewport: VIEW })
-  for (const t of todo) {
-    const started = Date.now()
-    const page = await context.newPage()
-    try {
-      let png
-      if (t.kind === 'scene') {
-        await openNew(page, served.base, `${STILL}&scene=${t.id}`)
-        png = await pictureNew(page, scenes.get(t.id).loop * momentOf(t.id), { fit: SCENE_SIZE })
-      } else {
-        const e = library.get(t.id)
-        if (e.kind === 'creature') png = await creaturePicture(page, served.base, libraryCreature(e.id).id, creatureLook(e.id))
-        else {
-          const prop = libraryProp(e.id)
-          const doc = e.kind === 'land' ? prop.doc : framed(prop, boxOf)
-          await openNew(page, served.base, STILL, { doc, tmp, name: e.id })
-          // enlarged 4× in whole pixels, as the view shows it, before it is shrunk to the card
-          png = await pictureNew(page, doc.loop * momentOf(e.id), { times: 4 })
+  // lanes take the next thing to capture as each finishes, each in a context of its own
+  let next = 0
+  const lane = async () => {
+    const context = await browser.newContext({ deviceScaleFactor: 1, viewport: VIEW })
+    for (let t = todo[next++]; t; t = todo[next++]) {
+      const started = Date.now()
+      const page = await context.newPage()
+      try {
+        let png
+        if (t.kind === 'scene') {
+          await openNew(page, served.base, `${STILL}&scene=${t.id}`)
+          png = await pictureNew(page, scenes.get(t.id).loop * momentOf(t.id), { fit: SCENE_SIZE })
+        } else {
+          const e = library.get(t.id)
+          if (e.kind === 'creature') png = await creaturePicture(page, served.base, libraryCreature(e.id).id, creatureLook(e.id))
+          else {
+            const prop = libraryProp(e.id)
+            const doc = e.kind === 'land' ? prop.doc : framed(prop, boxOf)
+            await openNew(page, served.base, STILL, { doc, tmp, name: e.id })
+            // framed on what is drawn and cut from the art itself, one art pixel a card pixel
+            png = await framedCard(page, doc.loop * momentOf(e.id))
+          }
+          if (e.kind === 'creature') png = await toCard(page, png)
         }
-        png = await toCard(page, png)
+        const file = join(out, t.path.replace(/^public\//, ''))
+        mkdirSync(join(file, '..'), { recursive: true })
+        writeFileSync(file, png)
+        console.log(`${t.kind} ${t.id}: ${file} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
+      } catch (err) {
+        failed.push(`${t.kind}:${t.id}`)
+        console.error(`could not capture ${t.kind}:${t.id}: ${err instanceof Error ? err.message : err}`)
+      } finally {
+        await page.close()
       }
-      const file = join(out, t.path.replace(/^public\//, ''))
-      mkdirSync(join(file, '..'), { recursive: true })
-      writeFileSync(file, png)
-      console.log(`${t.kind} ${t.id}: ${file} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
-    } catch (err) {
-      failed.push(`${t.kind}:${t.id}`)
-      console.error(`could not capture ${t.kind}:${t.id}: ${err instanceof Error ? err.message : err}`)
-    } finally {
-      await page.close()
     }
+    await context.close()
   }
+  await Promise.all(Array.from({ length: Math.min(lanes, todo.length) }, lane))
 } finally {
   await browser.close()
   served.close()

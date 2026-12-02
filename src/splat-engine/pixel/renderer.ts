@@ -51,8 +51,6 @@ export interface Finish {
   engraving?: EngravingLook
   /** Paint laid in brush strokes along each surface; left out, paint a pixel at a time. */
   strokes?: StrokeLook
-  /** Thumbprints pressed into every surface, and which frame of the animation this is (they shift a touch each frame); left out, none. */
-  clay?: ClayLook & { frame?: number }
   /**
    * A style that is a pass over the finished picture at the screen's own size (screens.ts): the look, the device pixels
    * an art pixel covers (the canvas is then that many times the art's size), the device pixels a CSS pixel covers, and the time.
@@ -181,20 +179,6 @@ export interface StrokeLook {
 }
 
 /** The kinds of engraving, in the order the surfel pass numbers them from 1. */
-/**
- * Clay: thumbprints pressed into every surface, fixed to it in its rest pose. Each is a round dent with a lip that tips
- * the surface's facing, so the light falls into it as it would. (On a part a bone turns, the prints are tipped as they
- * were at rest.)
- */
-export interface ClayLook {
-  /** How deep the prints are, 0 to 1 and up. */
-  prints: number
-  /** A print's cell, in art pixels. */
-  size: number
-  /** How much each print shifts from one frame to the next, 0 (still) to 1. */
-  boil: number
-}
-
 export const ENGRAVINGS = ['hatching', 'crosshatching', 'stipple', 'woodcut'] as const
 
 /**
@@ -396,7 +380,6 @@ layout(location = 0) out vec4 oPaint;
 layout(location = 1) out vec4 oFacing;
 layout(location = 2) out vec4 oIds;
 uniform float uMark, uMarkSize, uStroke, uStrokeVary, uStrokeRidge;
-uniform vec4 uClay;
 uniform vec2 uStrokeSize;
 // Marks attached to the surface: how dark the light must fall here before this pixel takes ink, 0 (never) to 1 (at
 // once), worked out from where the pixel lies on its part in the rest pose, so the marks ride with what moves and
@@ -467,24 +450,6 @@ void main() {
     oPaint.rgb = c;
   } else if (uPaintCell > 0. && vMaterial > 0 && (vDress.x < 0.999 || vDress.x > 1.) && px(vMaterial * 4).x >= 0.) oPaint.rgb = dressedPaint(paintAt(vMaterial, vRest, vRestFacing, vDress.y));
   vec3 facing = normalize(vNormal);
-  // Clay: thumbprints pressed into every surface, fixed to it in its rest pose. A print is a round dent with a lip, and
-  // it tips the surface's facing (toward its middle on the dent's wall, away on the lip), so the light itself falls
-  // into it. Each sits in its own cell of space, a little off the cell's middle, and shifts a touch from frame to frame.
-  if (uClay.x > 0. && uGlass < 0.5) {
-    vec3 g = floor(vRest / uClay.y);
-    ivec3 gi = ivec3(g);
-    int key = gi.x * 73 + gi.y * 151 + gi.z * 199, frame = int(uClay.w);
-    if (hash3(key, 5, 1) < 0.6) {
-      vec3 off = vec3(hash3(key, 1, 2), hash3(key, 2, 2), hash3(key, 3, 2)) - 0.5 + (vec3(hash3(key, frame, 3), hash3(key, frame, 4), hash3(key, frame, 5)) - 0.5) * uClay.z;
-      vec3 v = vRest - (g + 0.5 + off * 0.16) * uClay.y;
-      vec3 flat_ = v - vRestFacing * dot(v, vRestFacing);
-      float len = length(flat_), r = len / (0.42 * uClay.y);
-      if (r < 1. && len > 1e-6) {
-        float slope = r < 0.7 ? sin(3.14159 * r / 0.7) : -0.5 * sin(3.14159 * (r - 0.7) / 0.3);
-        facing = normalize(facing - (flat_ / len) * slope * 0.7 * uClay.x);
-      }
-    }
-  }
   oFacing = vec4(facing * 0.5 + 0.5, uGlass > 0.5 ? vBack : uMark > 0.5 ? markAt(vRest, vRestFacing) : 1.);
   oIds = vIds;
 }`
@@ -1586,7 +1551,6 @@ export class SurfelView {
   private flat = false
   private mark = { kind: 0, size: 4 }
   private stroke: StrokeLook | undefined
-  private clay: (ClayLook & { frame?: number }) | undefined
   private readonly field: WebGLTexture
   private perRow = 512
   private hasField: DistanceField | undefined
@@ -1977,8 +1941,6 @@ export class SurfelView {
     gl.uniform1i(this.u(p, 'uPaints'), 4)
     gl.uniform1f(this.u(p, 'uPaintCell'), this.hasPaints ? paintCell : 0)
     gl.uniform1f(this.u(p, 'uPaintFlat'), this.flat ? 1 : 0)
-    const cl = this.clay
-    gl.uniform4f(this.u(p, 'uClay'), cl && !sun ? cl.prints : 0, Math.max((cl?.size ?? 8) * unit, 1e-6), cl?.boil ?? 0, cl?.frame ?? 0)
     gl.uniform1f(this.u(p, 'uStroke'), paintCell > 0 && this.stroke ? (this.stroke.kind === 'oil' ? 2 : 1) : 0)
     if (this.stroke) {
       gl.uniform2f(this.u(p, 'uStrokeSize'), Math.max(this.stroke.length * paintCell, 1e-6), Math.max(this.stroke.width * paintCell, 1e-6))
@@ -2029,7 +1991,6 @@ export class SurfelView {
     const paintCell = f.paint === false ? 0 : unit
     this.flat = !!f.flat
     this.stroke = f.strokes
-    this.clay = f.clay
     this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
@@ -2635,7 +2596,7 @@ export class SurfelView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, across, down)
     gl.useProgram(sp)
-    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uData', this.font]] as const) {
+    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uData', this.font], [4, 'uFacing', this.art.facing]] as const) {
       gl.activeTexture(gl.TEXTURE0 + i)
       gl.bindTexture(gl.TEXTURE_2D, t)
       gl.uniform1i(this.u(sp, name), i)
