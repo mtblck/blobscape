@@ -21,8 +21,8 @@ import { described, type Diorama } from './diorama/scenes.ts'
 import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { AUTOSAVE_MS, fileName, fileText, newId, newestFirst, openShelf, readFile, type SavedScene, type Shelf } from './creator/store.ts'
-import { clock, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
-import { PlacedPoser, SIZE_RANGE, compileProject, projectDark, type SceneProject } from '../splat-engine/project.ts'
+import { clock, lampAdded, lampChanged, lampLights, lampRemoved, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
+import { MAX_PROJECT_LAMPS, PlacedPoser, SIZE_RANGE, compileProject, projectDark, type ProjectLight, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { added, cardsFound, groundOf, heightAt, landSwapped, liftOn } from './creator/adding.ts'
 import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
@@ -135,6 +135,14 @@ export function SceneCreatorNext() {
   const preview = useRef<{ i: number; at: Placement } | undefined>(undefined)
   const live = useRef({ project, shown, spacing, picked })
   live.current = { project, shown, spacing, picked }
+  // a lamp being dragged, and the sun while its sliders are held
+  const lampDraft = useRef<{ i: number; at: Vec3 } | undefined>(undefined)
+  const [lampPicked, setLampPicked] = useState<number>()
+  const [sunDraft, setSunDraft] = useState<{ turn: number; height: number }>()
+  const lightNow = (): ProjectLight | undefined => {
+    const l = live.current.project?.light, d = lampDraft.current
+    return l && d && l.lamps ? { ...l, lamps: l.lamps.map((x, k) => (k === d.i ? { ...x, at: d.at } : x)) } : l
+  }
   const ground = useMemo(() => (cp ? groundOf(cp, spacing) : []), [cp, spacing])
   // the weather over the scene: the shared recipes, eased from one to the next
   const calm = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
@@ -224,7 +232,7 @@ export function SceneCreatorNext() {
     const pixel: PixelPlayer = {
       loop: shown.loop,
       sky: [srgb((whole ?? shown).sky[0]), srgb((whole ?? shown).sky[1])],
-      lights: (t) => shown.lights(t, false),
+      lights: (t) => [...shown.lights(t, false), ...lampLights(lightNow(), t, shown.loop)],
       view,
       // a room's near walls are the land's own bones, which come first in the joined cut as they do in the land's
       cutAway: (sk, eye) => cp.land.c.cutAway(sk, eye, st.view.target),
@@ -232,7 +240,9 @@ export function SceneCreatorNext() {
         if (player && played && dressed) {
           const wall = performance.now() / 1000, v = st.view
           const eye = eyeOf({ target: v.target, azimuth: v.azimuth, elevation: v.elevation, unit: st.info.unit }, view.distance)
-          player.frame(played.own, t, { sky: ease.current.at(offscreen ? Infinity : wall), target: ease.current.target, eye, wall, glow: played.whole.finish.glow, offscreen }, st)
+          // the visitor's own lamps shine with the scene's lights
+          const host = { reshape: (a?: Parameters<typeof st.reshape>[0]) => st.reshape(a), setLights: (lights: Parameters<typeof st.setLights>[0], ambient?: Parameters<typeof st.setLights>[1]) => st.setLights([...lights, ...lampLights(lightNow(), t, shown.loop)], ambient) }
+          player.frame(played.own, t, { sky: ease.current.at(offscreen ? Infinity : wall), target: ease.current.target, eye, wall, glow: played.whole.finish.glow, offscreen }, host)
           const now = dressed.skyAt?.(t) ?? dressed.sky
           pixel.sky = [srgb(now[0]), srgb(now[1])]
           st.setHaze(dressed.hazeAt ? dressed.hazeAt(view.distance) : dressed.haze)
@@ -272,6 +282,7 @@ export function SceneCreatorNext() {
     if (offscreen) st.frame(0)
   }
   const fresh = useRef(true)
+  const lastSig = useRef('')
   const openedRef = useRef(opened)
   openedRef.current = opened
 
@@ -305,6 +316,11 @@ export function SceneCreatorNext() {
     }
     want(-1, { kind: 'land', project, spacing })
     project.props.forEach((_, i) => want(i, { kind: 'prop', project, i, spacing }))
+    // a change to the light alone (a lamp, the sun's place, the weather) sets nothing down again: the stage lights the
+    // scene itself, and the weather has its own effect
+    const sig = JSON.stringify([{ ...project, light: undefined }, projectDark(project.light) ?? null, project.light?.lit ?? null, project.light?.live?.hour ?? null, spacing])
+    if (on.current && sig === lastSig.current) { stage.current?.invalidate(); return }
+    lastSig.current = sig
     assemble()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, spacing])
@@ -316,10 +332,10 @@ export function SceneCreatorNext() {
   useEffect(() => {
     const st = stage.current
     if (!st || !cp) return
-    if (hour === undefined) { const sun = sunNow(cp, project?.light); st.setLight({ sunTurn: sun.turn, sunHeight: sun.height, sunPower: 1 }); return }
+    if (hour === undefined) { const sun = sunDraft ?? sunNow(cp, project?.light); st.setLight({ sunTurn: sun.turn, sunHeight: sun.height, sunPower: 1 }); return }
     const day = daylight(hour), up = day.sunHeight > 0, way = up ? day.sun : day.moon
     st.setLight({ sunTurn: (Math.atan2(way[0], way[2]) * 180) / Math.PI, sunHeight: Math.max(8, (Math.asin(Math.max(-1, Math.min(1, way[1]))) * 180) / Math.PI), sunPower: up ? Math.max(0.35, Math.min(1, day.sunHeight / 25)) : 0.5 })
-  }, [hour, cp, project?.light, style])
+  }, [hour, cp, project?.light, style, sunDraft])
 
   // the style and the pixel size
   useEffect(() => {
@@ -345,6 +361,7 @@ export function SceneCreatorNext() {
 
   // a ring on the picture at the picked prop's foot, where it stands or is being dragged to
   const marker = useRef<HTMLDivElement>(null)
+  const dots = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let raf = 0
     const tick = () => {
@@ -357,6 +374,13 @@ export function SceneCreatorNext() {
       const s = at && st && r ? st.screenAt(at) : undefined
       el.hidden = !s
       if (s && r) { el.style.left = `${s.x - r.left}px`; el.style.top = `${s.y - r.top}px` }
+      // and a dot on each of the visitor's lamps
+      const lamps = lightNow()?.lamps ?? []
+      dots.current?.querySelectorAll<HTMLElement>('[data-lamp]').forEach((dot) => {
+        const l = lamps[+dot.dataset.lamp!], at = l && st && r ? st.screenAt(l.at) : undefined
+        dot.hidden = !at
+        if (at && r) { dot.style.left = `${at.x - r.left}px`; dot.style.top = `${at.y - r.top}px` }
+      })
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
@@ -436,7 +460,7 @@ export function SceneCreatorNext() {
   }
 
   // --- the view: a tap picks, a drag on the picked prop slides it along the land, any other drag turns the view ---
-  const press = useRef<{ x: number; y: number; moved: number; grab?: { i: number; offset: [number, number]; lift: number } } | undefined>(undefined)
+  const press = useRef<{ x: number; y: number; moved: number; grab?: { i: number; offset: [number, number]; lift: number }; lamp?: { i: number; lift: number } } | undefined>(undefined)
   const propAt = (x: number, y: number): number | undefined => {
     const hit = stage.current?.pick(x, y), j = on.current?.joined
     if (!hit || !j) return undefined
@@ -449,8 +473,31 @@ export function SceneCreatorNext() {
     const from: Vec3 = [ray.origin[0] - ray.dir[0] * 50, ray.origin[1] - ray.dir[1] * 50, ray.origin[2] - ray.dir[2] * 50]
     return onGround(ground, from, ray.dir, level)
   }
+  const lampAt = (x: number, y: number): number | undefined => {
+    const st = stage.current, lamps = live.current.project?.light?.lamps ?? []
+    let best: number | undefined, near = 18
+    lamps.forEach((l, i) => { const s = st?.screenAt(l.at); const d = s ? Math.hypot(s.x - x, s.y - y) : Infinity; if (d < near) { near = d; best = i } })
+    return best
+  }
+  // where a new thing is set down: where the middle of the view meets the land, or over what the view looks at when
+  // the middle of the picture is sky (a low view looks past the land's far edge)
+  const dropSpot = (): Vec3 => {
+    const r = box.current?.getBoundingClientRect(), t = stage.current?.view.target ?? [0, 0, 0]
+    const g = r && groundAt(r.left + r.width / 2, r.top + r.height / 2, 0)
+    const on = (x: number, z: number) => ground.some((sh) => x >= sh.min[0] && x <= sh.max[0] && z >= sh.min[2] && z <= sh.max[2])
+    const [x, z] = g && on(g[0], g[2]) ? [g[0], g[2]] : [t[0], t[2]]
+    return [x, heightAt(ground, x, z, 0), z]
+  }
   const onDown = (e: React.PointerEvent) => {
     press.current = { x: e.clientX, y: e.clientY, moved: 0 }
+    const li = mode === 'light' ? lampAt(e.clientX, e.clientY) : undefined
+    if (li !== undefined && project?.light?.lamps) {
+      const l = project.light.lamps[li]
+      setLampPicked(li)
+      press.current.lamp = { i: li, lift: l.at[1] - heightAt(ground, l.at[0], l.at[2], l.at[1]) }
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
     const i = propAt(e.clientX, e.clientY)
     if (project && i !== undefined && i === picked) {
       const p = project.props[i], g = groundAt(e.clientX, e.clientY, p.at[1])
@@ -464,6 +511,12 @@ export function SceneCreatorNext() {
     const dx = e.clientX - pr.x, dy = e.clientY - pr.y
     pr.x = e.clientX; pr.y = e.clientY
     pr.moved += Math.abs(dx) + Math.abs(dy)
+    if (pr.lamp) {
+      // a lamp slides over the land at the height it hangs
+      const g = groundAt(e.clientX, e.clientY, 0)
+      if (g) { lampDraft.current = { i: pr.lamp.i, at: [g[0], heightAt(ground, g[0], g[2], g[1]) + pr.lamp.lift, g[2]] }; st.invalidate() }
+      return
+    }
     if (pr.grab && project) {
       const p = project.props[pr.grab.i], g = groundAt(e.clientX, e.clientY, p.at[1])
       if (!g) return
@@ -478,6 +531,12 @@ export function SceneCreatorNext() {
     const pr = press.current
     press.current = undefined
     if (!pr || !project) return
+    if (pr.lamp) {
+      const d = lampDraft.current
+      lampDraft.current = undefined
+      if (d) edit(lampChanged(project, d.i, { at: d.at }))
+      return
+    }
     const pv = preview.current
     if (pr.grab && pv) { edit(moved(project, pv.i, pv.at.at)); return }
     if (pr.moved <= TAP) { const i = propAt(e.clientX, e.clientY); setPicked(i); if (i !== undefined && mode !== 'arrange') setMode('arrange') }
@@ -519,10 +578,8 @@ export function SceneCreatorNext() {
       } catch (e) { setNote(`That land could not be swapped in: ${(e as Error).message}`) }
       return
     }
-    const st = stage.current, r = box.current?.getBoundingClientRect()
-    if (!project || !st || !r) return
-    const g = groundAt(r.left + r.width / 2, r.top + r.height / 2, 0) ?? [0, 0, 0]
-    const next = added(project, id, [g[0], heightAt(ground, g[0], g[2], g[1]), g[2]], kind === 'creature' ? creatureSize(id) : 1)
+    if (!project || !stage.current) return
+    const next = added(project, id, dropSpot(), kind === 'creature' ? creatureSize(id) : 1)
     if (next === project) { setNote('The scene has as many props as it can hold.'); return }
     edit(next)
     setPicked(next.props.length - 1)
@@ -537,6 +594,9 @@ export function SceneCreatorNext() {
           <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}>
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={`${nameFor(opened)}, a scene being arranged`} role="img" />
             <div ref={marker} aria-hidden hidden className="pointer-events-none absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" data-testid="creator-next-marker" />
+            <div ref={dots} aria-hidden hidden={mode !== 'light'}>
+              {(project?.light?.lamps ?? []).map((l, i) => <div key={i} data-lamp={i} hidden className={`pointer-events-none absolute z-10 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${i === lampPicked ? 'border-blob' : 'border-white'} shadow`} style={{ background: l.color }} />)}
+            </div>
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
             {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
             {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?engine=new&scene=${opened.scene}`}>Diorama</a>.</p>}
@@ -648,6 +708,42 @@ export function SceneCreatorNext() {
                   </div>
                   <p className="mt-1 text-xs text-ink-faint">{!reach.time ? reach.why : hour === undefined ? 'Lit as the land was written, with every lamp and fire on.' : `${clock(hour)}: the sun or the moon is where the sky has it then, and lamps and fires wait for the dark.`}</p>
                 </div>
+                {hour === undefined && cp && project && (() => {
+                  const sun = sunDraft ?? sunNow(cp, project.light)
+                  const keep = () => { if (sunDraft) { edit(lit(project, { sun: sunDraft })); setSunDraft(undefined) } }
+                  return (
+                    <div className="grid gap-3" onPointerUp={keep} onKeyUp={keep} onBlur={keep}>
+                      <Slider label="Sun from" value={sun.turn} min={-180} max={180} step={5} format={(v) => `${Math.round(v)}°`} onChange={(v) => setSunDraft({ ...sun, turn: v })} />
+                      <Slider label="Sun height" value={sun.height} min={5} max={85} step={1} format={(v) => `${Math.round(v)}°`} onChange={(v) => setSunDraft({ ...sun, height: v })} />
+                    </div>
+                  )
+                })()}
+                {project && (() => {
+                  const list = project.light?.lamps ?? [], l = lampPicked !== undefined ? list[lampPicked] : undefined
+                  return (
+                    <div className="grid gap-3" data-testid="creator-next-lamps">
+                      <h2 className="text-sm font-semibold text-ink">Your lamps</h2>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {list.map((x, i) => <Chip key={i} small active={lampPicked === i} onClick={() => setLampPicked(lampPicked === i ? undefined : i)}><span className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle" style={{ background: x.color }} />Lamp {i + 1}</Chip>)}
+                        <Button small disabled={list.length >= MAX_PROJECT_LAMPS} onClick={() => {
+                          const g = dropSpot()
+                          const next = lampAdded(project, [g[0], g[1] + 0.35, g[2]])
+                          edit(next); setLampPicked((next.light?.lamps?.length ?? 1) - 1)
+                        }}>Add a lamp</Button>
+                      </div>
+                      <p className="text-xs text-ink-faint">{list.length ? 'Drag a lamp\u2019s dot on the picture to slide it over the land.' : 'A lamp is a warm light set down in the scene. It lands at the middle of the view.'}</p>
+                      {l && lampPicked !== undefined && (
+                        <div className="grid gap-3">
+                          <label className="flex items-center gap-2 text-sm text-ink">Color <input type="color" value={l.color} onChange={(e) => edit(lampChanged(project, lampPicked, { color: e.target.value }))} /></label>
+                          <Slider label="Strength" value={l.strength} min={0.2} max={4} step={0.1} format={(v) => v.toFixed(1)} onChange={(v) => edit(lampChanged(project, lampPicked, { strength: v }))} />
+                          <Slider label="Reach" value={l.range} min={0.2} max={3} step={0.05} format={(v) => v.toFixed(2)} onChange={(v) => edit(lampChanged(project, lampPicked, { range: v }))} />
+                          <Slider label="Height" value={l.at[1] - heightAt(ground, l.at[0], l.at[2], l.at[1])} min={0.05} max={2} step={0.05} format={(v) => v.toFixed(2)} onChange={(v) => edit(lampChanged(project, lampPicked, { at: [l.at[0], heightAt(ground, l.at[0], l.at[2], l.at[1]) + v, l.at[2]] }))} />
+                          <div><Button small onClick={() => { edit(lampRemoved(project, lampPicked)); setLampPicked(undefined) }}>Remove this lamp</Button></div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
                 <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={(key, id) => {
                   if (!project) return
                   const r = key === 'wind' ? (id ? windPicked(recipe, id as WindId) : recipe && { ...recipe, wind: undefined }) : weatherPicked(recipe, key, id as WeatherId | CloudId | undefined)
