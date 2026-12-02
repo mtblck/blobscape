@@ -148,7 +148,8 @@ export function DioramaNext() {
   const reach = diorama.exposure ?? OPEN
   const space = !reach.time && !reach.weather
   const timed = reach.time && !!diorama.timed
-  const timeNow = timed ? time : undefined
+  // a scene with a time of its own to start in is set in it until another is picked
+  const timeNow = timed ? time ?? diorama.startsAt : undefined
   const sky = useMemo(() => (!reach.weather ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind])
   const weathered = !isClear(sky)
   // a gloomy sky by day lights the lamps that wait for the dark: the one thing weather cuts the scene again for
@@ -158,7 +159,7 @@ export function DioramaNext() {
   // the address follows what is picked
   useEffect(() => {
     const url = new URL(location.href), put = (k: string, v: string | undefined) => { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
-    put('scene', which === OPENED ? undefined : which); put('transition', transition === TRANSITIONS[0].id ? undefined : transition); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timeNow)
+    put('scene', which === OPENED ? undefined : which); put('transition', transition === TRANSITIONS[0].id ? undefined : transition); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timed ? time : undefined)
     put('weather', weather ?? (diorama.weather && !clouds ? 'none' : undefined)); put('clouds', clouds); put('wind', wind)
     url.searchParams.delete('view')
     put('sky', skyEffect ?? (diorama.skyEffect ? 'none' : undefined)); put('palette', theme === 'none' ? undefined : theme)
@@ -592,7 +593,7 @@ export function DioramaNext() {
                   </div>
                 </div>
                 <>
-                    <TimeControls drop time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" why={reach.time ? undefined : reach.why} />
+                    <TimeControls drop own={!diorama.startsAt} time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" why={reach.time ? undefined : reach.why} />
                     <WeatherControls drop weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={setOverhead} calm={calm} prefix="diorama-next" window={!!diorama.outdoors} exposure={reach} />
                     <Field label="Sky effect">
                       <Select testId="diorama-next-sky" value={reach.skyEffects && skyEffect ? skyEffect : ''} onChange={(id) => setSkyEffect(SKY_EFFECTS.find((e) => e.id === id)?.id)} options={[{ id: '', label: 'None' }, ...SKY_EFFECTS.map((e) => ({ id: e.id, label: e.label, disabled: !reach.skyEffects }))]} />

@@ -73,6 +73,8 @@ export interface Diorama {
    * and stars) is out until a night is picked, while its lamps stay lit as written.
    */
   byDay?: boolean
+  /** The time of day it is set in when none is picked, for a scene that has no good look as written (the lighthouse, whose lamp hardly shows with everything lit): the new page then offers no "Scene's own". */
+  startsAt?: TimeId
   /**
    * True for a scene out in space (its land tagged `space`; the space whales, Matt 2026-11-22) or inside a room (tagged
    * `indoor`; the fireplace): it keeps its own sky or has none, so Diorama offers it no time of day and no weather.
@@ -195,7 +197,7 @@ const OWN_PALETTE = 'Made for it'
 
 /** The lighthouse, the first scene, keeps its own five views and does not rock. */
 const LIGHTHOUSE: Diorama = withOver(
-  () => described('lighthouse', LIGHTHOUSE_DOC, 'A lighthouse and a cottage on a rock in the sea at dusk, with a turning lamp, pines, a jetty, a small boat, gulls and clouds', { project: LIGHTHOUSE_PROJECT }),
+  () => described('lighthouse', LIGHTHOUSE_DOC, 'A lighthouse and a cottage on a rock in the sea at dusk, with a turning lamp, pines, a jetty, a small boat, gulls and clouds', { project: LIGHTHOUSE_PROJECT, startsAt: 'night' }),
   { views: [
     { id: 'shore', label: 'From the shore', orbit: { target: [0.05, 0.84, 0.05], distance: 3.7, azimuth: 28, elevation: 10 } },
     { id: 'above', label: 'From above', orbit: { target: [0, 0.6, 0], distance: 5.2, azimuth: 40, elevation: 38 } },
@@ -218,7 +220,7 @@ const night = (palette: Rgb[]): [Rgb, Rgb] => {
  * A described scene made ready for the page. `sun` is the way toward the sun its windows' beams are worked out for
  * (sunbeams.ts): the description's own light when left out, none for `null` (a time of day with no sun up).
  */
-export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect'> = {}, sun?: readonly number[] | null): Diorama {
+export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect' | 'startsAt'> = {}, sun?: readonly number[] | null): Diorama {
   // a scene written as a day keeps its lamps as written but has no moon or stars out ('always' never lights the night's)
   const c = compileScene(more.byDay ? litFor(doc, false, 'always') : doc)
   let pond: SceneWater | undefined

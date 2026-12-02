@@ -23,13 +23,15 @@ interface TimeProps {
   prefix: string
   /** Drawn as dropdowns, not rows of chips (the pages on the new renderer). */
   drop?: boolean
+  /** Whether "Scene's own" is offered: not for a scene that always starts in a time (`Diorama.startsAt`). */
+  own?: boolean
 }
 
 /** Time of day: the scene's own, then morning, afternoon and night. */
-export function TimeControls({ time, onPick, timed = true, each = 'style', prefix, why, drop }: TimeProps) {
+export function TimeControls({ time, onPick, timed = true, each = 'style', prefix, why, drop, own = true }: TimeProps) {
   return (
     <Field label="Time of day">
-      {drop ? <Select testId={`${prefix}-time`} value={timed && time ? time : ''} onChange={(id) => onPick((id || undefined) as TimeId | undefined)} options={[{ id: '', label: "Scene's own" }, ...TIMES.map((t) => ({ id: t.id, label: t.label, disabled: !timed }))]} /> : <div className="flex flex-wrap gap-1.5" data-testid={`${prefix}-time`}>
+      {drop ? <Select testId={`${prefix}-time`} value={timed && time ? time : ''} onChange={(id) => onPick((id || undefined) as TimeId | undefined)} options={[...(own || !timed ? [{ id: '', label: "Scene's own" }] : []), ...TIMES.map((t) => ({ id: t.id, label: t.label, disabled: !timed }))]} /> : <div className="flex flex-wrap gap-1.5" data-testid={`${prefix}-time`}>
         <Chip active={!time || !timed} onClick={() => onPick(undefined)}>Scene's own</Chip>
         {/* a scene that can't be set in a time keeps the chips, grayed: they are there, and not for this scene */}
         {TIMES.map((t) => <Chip key={t.id} disabled={!timed} active={timed && time === t.id} onClick={() => onPick(t.id)}>{t.label}</Chip>)}
