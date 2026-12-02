@@ -432,13 +432,14 @@ function cabinBookshelf(name: string, seed: number, shelves = 4): PropDoc {
       { shape: { kind: 'cylinder', at: [x, y, 0], height: 0.02, r: 0.04 }, paint: '#b8902c', noShadow: true },
       { shape: { kind: 'cylinder', at: [x, y + 0.02, 0], height: 0.14, r: 0.018 }, paint: '#f2e6cc', noShadow: true },
     ] },
+    // (the trailing plant's stems go out over the crown's front edge, at z 0.2, before they hang: they ran down through it)
     // on top: a lidded basket (solid: its walls would be thinner than a coarse room's grid) and a trailing plant
     { shelf: 4, at: -0.3, w: 0.26, parts: (x, y) => [
       { shape: { kind: 'box', at: [x, y + 0.07, -0.01], half: [0.12, 0.07, 0.1], round: 0.02 }, paint: { kind: 'bands', axis: 'y', size: 0.025, colors: ['#d2a368', '#b07a45'] } },
     ] },
     { shelf: 4, at: 0.2, w: 0.16, parts: (x, y) => [
       { shape: { kind: 'cylinder', at: [x, y, 0], height: 0.1, r: 0.05, rTop: 0.06 }, paint: '#d6ccbe' },
-      { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [x, y + 0.13, 0], r: [0.08, 0.05, 0.08] }, { kind: 'sweep', path: [[x + 0.05, y + 0.12, 0.05], [x + 0.08, y + 0.05, 0.14], [x + 0.1, y - 0.2, 0.17], [x + 0.09, y - 0.38, 0.17]], r: 0.016 }, { kind: 'sweep', path: [[x - 0.05, y + 0.12, 0.05], [x - 0.09, y + 0.02, 0.15], [x - 0.1, y - 0.15, 0.17]], r: 0.016 }] }, paint: { kind: 'speckle', size: 0.03, colors: ['#3e6a3c', '#6e9a52', '#24402a'] }, noShadow: true },
+      { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [x, y + 0.13, 0], r: [0.08, 0.05, 0.08] }, { kind: 'sweep', path: [[x + 0.05, y + 0.12, 0.05], [x + 0.07, y + 0.1, 0.15], [x + 0.09, y + 0.04, 0.235], [x + 0.1, y - 0.2, 0.235], [x + 0.09, y - 0.38, 0.22]], r: 0.016 }, { kind: 'sweep', path: [[x - 0.05, y + 0.12, 0.05], [x - 0.08, y + 0.1, 0.15], [x - 0.09, y + 0.04, 0.235], [x - 0.1, y - 0.15, 0.235]], r: 0.016 }] }, paint: { kind: 'speckle', size: 0.03, colors: ['#3e6a3c', '#6e9a52', '#24402a'] }, noShadow: true },
     ] },
   ]
   const things = all.filter((t) => t.shelf === 4 || t.shelf < shelves)
