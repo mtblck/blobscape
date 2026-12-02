@@ -61,6 +61,13 @@ export interface Finish {
    * gone by, and its colors from foot to top (sRGB 0 to 1). Drawn softly on the backdrop only.
    */
   aurora?: { rows: Float32Array; bands: number; points: number; out: number; turn: number; share: number; colors: [Vec3, Vec3, Vec3] }
+  /**
+   * The clouds over the scene (cloudField.ts): how much cloud stands over each cell of a square grid (a byte a cell),
+   * the level cloud stands over, where the grid lies (its middle x and z, half its side), the height of the clouds' flat
+   * undersides, how tall the tallest heap is, their colors underneath and on top (sRGB 0 to 1) and the share of the loop
+   * gone by. Marched a pixel at a time and laid over the picture where the scene is not in front.
+   */
+  clouds?: { cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number }
   /** What falls: rain or snow, how many of them, the wind's push across x and z as a share of the fall, and the time in seconds. */
   fall?: { kind: 'rain' | 'snow'; count: number; wind: [number, number]; time: number }
 }
@@ -528,6 +535,77 @@ void main() {
   }
   sum = min(sum, vec3(1.));
   color = vec4(sum, min(1., glow) * 0.5);
+}`
+
+// The clouds, marched: each pixel's line of sight is walked through the slab the clouds stand in, from their tops down
+// to their flat undersides or to the scene, whichever comes first. Cloud stands over a spot where the simulated field
+// is over the cover's level and heaps higher the further over it is, its edges eaten into by noise that rides with the
+// world; each step is lit by how high in its heap it is and by how much cloud lies toward the sun, in a few flat tones.
+const CLOUD_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uDepthMap, uCells;
+uniform vec3 uRight, uUp, uFwd, uOrigin, uUnder, uTop, uSunWay;
+uniform vec2 uHalf;
+uniform vec4 uBox;
+uniform float uUnit, uDepth, uLevel, uBase, uThick, uShare;
+out vec4 color;
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3. - 2. * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1., 0., 0.)), f.x), mix(hash3(i + vec3(0., 1., 0.)), hash3(i + vec3(1., 1., 0.)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0., 0., 1.)), hash3(i + vec3(1., 0., 1.)), f.x), mix(hash3(i + vec3(0., 1., 1.)), hash3(i + vec3(1., 1., 1.)), f.x), f.y), f.z);
+}
+// how much cloud there is at a point, 0 to 1
+float cloud(vec3 q) {
+  float y = (q.y - uBase) / uThick;
+  if (y < 0. || y > 1.1) return 0.;
+  vec2 u = (q.xz - uBox.xy) / uBox.z;
+  float edge = 1. - smoothstep(0.72, 1., length(u));
+  float over = (texture(uCells, u * 0.5 + 0.5).r - uLevel) / max(0.12, 1. - uLevel) * edge;
+  if (over <= 0.) return 0.;
+  // a heap's height: quick to stand up, slow to its full height
+  float tall = sqrt(min(1., over * 1.6));
+  vec3 p = q * (2.6 / uThick) + 0.35 * vec3(sin(uShare * 6.2831853), 0., cos(uShare * 6.2831853));
+  float n = 0.65 * noise(p) + 0.35 * noise(p * 2.3 + 7.);
+  return smoothstep(0., 0.14, tall - y - (n - 0.5) * 0.5 * (0.35 + y)) * smoothstep(0., 0.05, y + 0.02);
+}
+void main() {
+  if (abs(uFwd.y) < 0.02) discard;
+  vec2 s = gl_FragCoord.xy - uHalf;
+  vec3 o = uOrigin + (uRight * s.x + uUp * s.y) * uUnit;
+  float z = texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r;
+  float reach = z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth;
+  float a = (uBase + uThick * 1.1 - o.y) / uFwd.y, b = (uBase - o.y) / uFwd.y;
+  float from = min(a, b), to = min(max(a, b), reach);
+  if (to <= from) discard;
+  const int STEPS = 20;
+  float dl = (to - from) / float(STEPS);
+  // each pixel starts a different share of a step in, so steps do not show as bands
+  float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  vec3 sum = vec3(0.);
+  float through = 1.;
+  for (int i = 0; i < STEPS; i++) {
+    vec3 q = o + uFwd * (from + (float(i) + start) * dl);
+    float d = cloud(q);
+    if (d <= 0.001) continue;
+    float cover = 1. - exp(-d * 9. * dl / uThick);
+    float y = clamp((q.y - uBase) / uThick, 0., 1.);
+    float shadowed = cloud(q + uSunWay * uThick * 0.22);
+    float lit = (0.3 + 0.7 * smoothstep(0., 0.7, y)) * (1. - 0.6 * shadowed);
+    sum += through * cover * mix(uUnder, uTop, lit);
+    through *= 1. - cover;
+    if (through < 0.02) break;
+  }
+  float alpha = 1. - through;
+  if (alpha < 0.004) discard;
+  // a few flat tones, as a cloud is painted
+  vec3 c = sum / alpha;
+  float tone = dot(c - uUnder, uTop - uUnder) / max(1e-4, dot(uTop - uUnder, uTop - uUnder));
+  c = mix(uUnder, uTop, clamp(floor(tone * 4. + 0.5) / 4., 0., 1.));
+  color = vec4(c * alpha, alpha);
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1252,6 +1330,8 @@ export class SurfelView {
   private readonly still: WebGLTexture
   private looseCount = 0
   private readonly auroraPass: WebGLProgram
+  private readonly cloudPass: WebGLProgram
+  private readonly cloudCells: WebGLTexture
   private readonly auroraRows: WebGLTexture
   private auroraData = new Float32Array(0)
   private mark_: WebGLSync | null = null
@@ -1321,6 +1401,8 @@ export class SurfelView {
     this.ink = program(gl, FULL_VERT, INK_FRAG)
     this.loose = program(gl, VERT, LOOSE_FRAG)
     this.auroraPass = program(gl, FULL_VERT, AURORA_FRAG)
+    this.cloudPass = program(gl, FULL_VERT, CLOUD_FRAG)
+    this.cloudCells = gl.createTexture()!
     this.auroraRows = gl.createTexture()!
     this.looseTable = this.texture()
     this.still = this.texture()
@@ -2049,6 +2131,48 @@ export class SurfelView {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.looseCount)
       gl.colorMask(true, true, true, true)
       gl.bindVertexArray(null)
+      gl.disable(gl.BLEND)
+    }
+    // the clouds over the scene, marched through the slab they stand in
+    const cl = f.clouds
+    if (cl) {
+      const cp = this.cloudPass
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(cp)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.art.depth)
+      gl.uniform1i(this.u(cp, 'uDepthMap'), 0)
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, cl.size, cl.size, 0, gl.RED, gl.UNSIGNED_BYTE, cl.cells)
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.uniform1i(this.u(cp, 'uCells'), 1)
+      gl.uniform3fv(this.u(cp, 'uRight'), b.right)
+      gl.uniform3fv(this.u(cp, 'uUp'), b.up)
+      gl.uniform3fv(this.u(cp, 'uFwd'), b.fwd)
+      gl.uniform3fv(this.u(cp, 'uOrigin'), origin)
+      gl.uniform1f(this.u(cp, 'uUnit'), unit)
+      gl.uniform1f(this.u(cp, 'uDepth'), depth)
+      gl.uniform2f(this.u(cp, 'uHalf'), width / 2, height / 2)
+      gl.uniform4f(this.u(cp, 'uBox'), cl.at[0], cl.at[1], cl.half, 0)
+      gl.uniform1f(this.u(cp, 'uLevel'), cl.level)
+      gl.uniform1f(this.u(cp, 'uBase'), cl.base)
+      gl.uniform1f(this.u(cp, 'uThick'), cl.thick)
+      gl.uniform1f(this.u(cp, 'uShare'), cl.share)
+      gl.uniform3fv(this.u(cp, 'uUnder'), cl.under)
+      gl.uniform3fv(this.u(cp, 'uTop'), cl.top)
+      gl.uniform3fv(this.u(cp, 'uSunWay'), norm(lighting?.sun ?? [0.3, 1, 0.2]))
+      // over the picture; and over what glows behind them, which then glows less
+      gl.enable(gl.BLEND)
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
       gl.disable(gl.BLEND)
     }
     if (eg) drawInk()

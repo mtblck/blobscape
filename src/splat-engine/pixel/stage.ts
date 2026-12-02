@@ -191,6 +191,25 @@ export interface PixelAurora {
   colors?: [Vec3, Vec3, Vec3]
 }
 
+/** The clouds over a scene at a moment (`PixelStage.setClouds`): the engine's `CloudSky`. */
+export interface PixelClouds {
+  /** How much cloud stands over each cell of a square grid, a byte a cell, `size` cells a side. */
+  cells: Uint8Array
+  size: number
+  /** Cloud stands where a cell is over this (0 to 1). */
+  level: number
+  /** The grid's middle on the ground (x, z), half its side, the height of the clouds' undersides and how tall the tallest heap is. */
+  at: [number, number]
+  half: number
+  base: number
+  thick: number
+  /** Their colors underneath and on top, sRGB 0 to 1. */
+  under: Vec3
+  top: Vec3
+  /** The share of the loop gone by, 0 to 1. */
+  share: number
+}
+
 const AURORA_SHADES: [Vec3, Vec3, Vec3] = [[0.63, 0.97, 0.82], [0.2, 0.82, 0.6], [0.55, 0.36, 0.85]]
 
 /** A canvas that draws a cut scene as pixel art: see the top of this file. */
@@ -222,6 +241,7 @@ export class PixelStage {
   private field: { heights: Float32Array; foam?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
+  private clouds: PixelClouds | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
   private loose = new Float32Array(0)
@@ -265,6 +285,7 @@ export class PixelStage {
     // and so does the water handed in: the next scene's player hands its own
     this.field = undefined
     this.aurora = undefined
+    this.clouds = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
@@ -375,6 +396,16 @@ export class PixelStage {
   setAurora(aurora: PixelAurora | undefined) {
     if (!aurora && !this.aurora) return
     this.aurora = aurora
+    this.dirty = true
+  }
+
+  /**
+   * The clouds over the scene as they stand now, worked out by what plays the scene (cloudField.ts, a scene player's
+   * `clouds`): marched a pixel at a time over the picture. Set every frame; `undefined` for none.
+   */
+  setClouds(clouds: PixelClouds | undefined) {
+    if (!clouds && !this.clouds) return
+    this.clouds = clouds
     this.dirty = true
   }
 
@@ -649,6 +680,7 @@ export class PixelStage {
     v.draw(w, h, s.origin, b, unit, {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
+      clouds: this.clouds,
       aurora: this.aurora && this.aurora.out > 0 ? { rows: this.aurora.rows, bands: AURORA_BANDS, points: AURORA_POINTS, out: this.aurora.out, turn: rocked / 360, share: this.aurora.share, colors: this.aurora.colors ?? AURORA_SHADES } : undefined,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)

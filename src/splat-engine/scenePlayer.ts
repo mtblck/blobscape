@@ -8,7 +8,7 @@ import type { MirrorImage } from './reflect.ts'
 import type { Skeleton } from './rig.ts'
 import type { SceneFire } from './sceneFire.ts'
 import type { SceneWater } from './sceneWater.ts'
-import type { SceneWeather } from './sceneWeather.ts'
+import type { CloudSky, SceneWeather } from './sceneWeather.ts'
 import { effectOut, type SkyEffectId } from './skyEffects.ts'
 import { OPEN } from './setting.ts'
 import { skyState, windAt, type SkyState } from './skyRecipes.ts'
@@ -62,6 +62,8 @@ export interface PlayerOptions {
   skyEffect?: SkyEffectId
   /** True where the host draws the aurora itself from `aurora()` (the pixel stage's backdrop): its blobs are then left out of `extras`. */
   effectDrawn?: boolean
+  /** True where the host draws the clouds itself from `clouds()` (the pixel stage marches them): the cloud actor is then left out of `extras`. */
+  cloudsDrawn?: boolean
   /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
   water?: SceneWater | null
   fire?: SceneFire | null
@@ -149,9 +151,11 @@ export class ScenePlayer {
   private readonly outdoor: number[]
   private fireClock = 0
   private out = 0
+  private moment: { t: number; sky: SkyState } | undefined
+  private readonly cloudsDrawn: boolean
 
   /** `built` is the scene's cut, of which only its bones are asked. */
-  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, cloudsDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
     this.drawsSurface = surface
     this.scene = scene
@@ -166,6 +170,7 @@ export class ScenePlayer {
     // (a scene with clouds of its own has them drawn this way too, whatever the weather)
     // how the sky reaches this scene: nothing falls under water or in a place shut in, whatever a page asks for
     const reach = scene.exposure ?? OPEN
+    this.cloudsDrawn = cloudsDrawn
     if (reach.falls === 'none') weather = null
     if (!reach.skyEffects) skyEffect = undefined
     if (weather && weather !== true) this.weather = weather
@@ -190,7 +195,7 @@ export class ScenePlayer {
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
-    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []), ...(this.effect && !(effectDrawn && this.effect.id === 'aurora') ? [this.effect.actor] : [])]
+    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []).filter((_, i) => !(cloudsDrawn && i === 0)), ...(this.effect && !(effectDrawn && this.effect.id === 'aurora') ? [this.effect.actor] : [])]
   }
 
   /**
@@ -202,6 +207,7 @@ export class ScenePlayer {
   frame(sk: Skeleton, t: number, f: PlayerFrame, host: PlayerHost) {
     const d = this.dressed, now = f.sky, fall = this.weather, pond = this.water, flames = this.fire, effect = this.effect, o = this.opts
     const posing = f.pose !== false
+    this.moment = { t, sky: now }
     if (posing) d.pose(sk, t)
     fall?.pose(t, now)
     // snow lying builds up while snow falls and melts after, by the wall clock. An export holds it as it stands; off
@@ -213,7 +219,7 @@ export class ScenePlayer {
       if (!f.held) piles.set(this.scene, (pile = f.offscreen ? (now.snow > 0.01 ? (f.pile ?? 1) : 0) : pileStep(pile, now.snow, dt)))
       if (fall.pile(pile)) host.reshape(fall.cover)
       // the clouds gray with the sky they are in
-      if (fall.shade(now)) host.reshape(fall.actors[0])
+      if (!this.cloudsDrawn && fall.shade(now)) host.reshape(fall.actors[0])
     }
     // the weather's rain on the scene's water (its rings as the share of the swarm that falls) and its wind's waves
     // (not where the weather does not reach: a pool in a cave, the sea bed, a room behind its window)
@@ -271,6 +277,9 @@ export class ScenePlayer {
     }
     if (o.lights) this.light(t, f.glow, host, f.shadows)
   }
+
+  /** The simulated clouds as they stand just now, for a host that draws them itself (`cloudsDrawn`). Nothing where none are out. */
+  clouds(): CloudSky | undefined { return this.moment && this.weather?.clouds(this.moment.t, this.moment.sky) }
 
   /**
    * The aurora as it stands just now, for a host that draws it itself (`effectDrawn`): each curtain's foot and brightness
