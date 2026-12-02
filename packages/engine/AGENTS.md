@@ -209,9 +209,9 @@ List what things are made of once, in `materials`, and give a part `material` in
 color of another hue for shade. Renderers that light the scene themselves use it; baked light ignores it.
 
 ```ts
-import type { PartDoc, SceneDoc } from '@blobscape/engine'
+import type { MaterialDoc, PartDoc } from '@blobscape/engine'
 
-const materials: SceneDoc['materials'] = {
+const materials: Record<string, MaterialDoc> = {
   oak: { paint: { kind: 'bands', axis: 'y', size: 0.04, colors: ['#6e4a2e', '#4a3020'] }, ramp: ['#1f2d55', '#ffd166'] },
   bottleGlass: { paint: '#4c9c5c', glass: { see: 0.55, mirror: 0.5 } },
 }
@@ -376,10 +376,15 @@ than writing swarms into the scene.
 and `space` when `setting` is left out.
 
 ```ts
-import type { SceneDoc } from '@blobscape/engine'
+import { exposureOf, type SceneDoc, type SceneSetting } from '@blobscape/engine'
 
-const room: Pick<SceneDoc, 'setting' | 'outdoors' | 'lamps'> = { setting: 'enclosed', outdoors: { at: [0, -2], half: 1, top: 2 }, lamps: 'always' }
+const setting: SceneSetting = 'enclosed'               // one of SCENE_SETTINGS
+const room: Pick<SceneDoc, 'setting' | 'outdoors' | 'lamps'> = { setting, outdoors: { at: [0, -2], half: 1, top: 2 }, lamps: 'always' }
+const reach = exposureOf(room)                         // the 'sheltered' row: weather falls outdoors only, no time of day is lost
 ```
+
+`exposureOf` gives the row of the one table every page asks (time of day, weather, where rain and snow fall, clouds,
+wind, whether fires and water answer the weather, sky effects, and a line saying why something is missing).
 
 ## The shared sky
 
@@ -584,10 +589,32 @@ passes `checkScene` with nothing outside a prop.
    a part that caught no blobs was swallowed by a `cut` or buried inside another part on the same bone.
 5. **Check the components.** `outsideProps(doc)` should be empty: every part on a bone is in a prop, every light in a
    prop's box.
-6. **Look at it.** A scene that passes every check can still be a dull picture: is the subject big enough, is there
+6. **Run the review checks** on that cut, the same ones the site's scenes pass (see "Review checks" below).
+7. **Look at it.** A scene that passes every check can still be a dull picture: is the subject big enough, is there
    a clear lightest and darkest place, did shade snap to the wrong hue, does what should move, move?
-7. **Change one thing at a time,** and run the checks again. When stuck on the look, write two or three different
+8. **Change one thing at a time,** and run the checks again. When stuck on the look, write two or three different
    takes on the weak part and keep the best.
+
+### Review checks
+
+A sound description can still read as one tone, snap at its loop's seam, or swing a part through another. These
+checks find that from a cut, without looking:
+
+```ts
+import { buildVoxels, compileScene, loopSnaps, partClashes, valuesOf, MAX_MUD, MIN_VALUE_RANGE, type SceneDoc } from '@blobscape/engine'
+
+declare const doc: SceneDoc
+const spacing = 0.042
+const scene = compileScene(doc)
+const built = buildVoxels(scene.spec(spacing))
+const pose = (sk: Parameters<typeof scene.pose>[0], t: number) => scene.pose(sk, t)
+
+const v = valuesOf(built.blobs)                                        // reads in gray
+const flat = v.light - v.dark < MIN_VALUE_RANGE, muddy = v.mud > MAX_MUD
+const snaps = loopSnaps(built.skeleton, pose, scene.loop)               // bones that jump while seen
+const clashes = partClashes(built, pose, scene.loop, spacing)           // parts through parts
+  .filter((c) => !scene.touching.includes(c.part) && !scene.touching.includes(c.into)) // `touches` parts meet by design
+```
 
 Common mistakes, with the checker's own words:
 

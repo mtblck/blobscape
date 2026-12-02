@@ -49,7 +49,14 @@ const ROWS: Record<Exposure['kind'], Exposure> = {
 }
 
 /** What a description (or a land) needs for its setting to be read: the setting it names, its tags and its opening. */
-export interface Settled { setting?: SceneSetting; tags?: readonly string[]; outdoors?: unknown }
+export interface Settled {
+  /** The setting it names. */
+  setting?: SceneSetting
+  /** Its tags, whose older `space` and `indoor` still say where it is. */
+  tags?: readonly string[]
+  /** Its opening to the sky, if any (`SceneDoc.outdoors`). */
+  outdoors?: unknown
+}
 
 /** A scene's setting: the one it names, else what its land's older tags say (`space`, `indoor`), else open. */
 export function settingOf(doc: Settled, tags: readonly string[] | undefined = doc.tags): SceneSetting {

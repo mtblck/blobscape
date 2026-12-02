@@ -18,7 +18,8 @@ const BRANCHES = new Set<number>([PAINT.near, PAINT.faces, PAINT.split])
  * Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:
  * each piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root
  * bones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance
- * field (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's.
+ * field (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's,
+ * and the grid's spacing (which blocks are whole cells of) is the first piece's.
  *
  * A surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.
  */
@@ -91,7 +92,7 @@ export function joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene {
   const land = (pick: (p: PixelScene) => unknown) => pieces.find((p) => pick(p))
   return {
     scene: {
-      count, solid, data, reach, bones,
+      count, solid, data, reach, bones, spacing: pieces[0]?.spacing,
       field: land((p) => p.field)?.field,
       paints: materials > 0 ? { data: table, rows, materials } : undefined,
       water: land((p) => p.water)?.water,

@@ -92,7 +92,7 @@ export interface SceneDoc {
    */
   big?: boolean
   /**
-   * A place far bigger again, to explore on foot (Biome Islands): things may stand up to 20 from the middle and it may
+   * A place far bigger again, to explore on foot (Biome Islands): things may stand up to 40 from the middle and it may
    * carry 230 bones; with its specks it must still stay inside the 255 one byte names. Implies `big`.
    */
   huge?: boolean
@@ -838,6 +838,12 @@ const MAX_SCENE_LIGHTS = 4
 const MAX_SHAPES = 600
 /** The most surface a scene's parts may have between them, by their boxes, in square units: a third over the fullest scene we ship (the dragon, about 160). Past it the build takes seconds and the blobs run to millions. */
 const SMALL_SURFACE = 200
+/** Every paint kind, in the order the checker names them; the record fails to compile when `PaintDoc` gains or loses one. */
+const PAINT_KIND_SET: Record<Exclude<PaintDoc, string>['kind'], true> = {
+  bands: true, bricks: true, boards: true, hex: true, speckle: true, patches: true, clumps: true, key: true,
+  faces: true, split: true, pieces: true, near: true, waves: true,
+}
+const PAINT_KINDS = Object.keys(PAINT_KIND_SET)
 /** A `big` scene's room: reach, bones and surface. */
 const BIG = { reach: 8, bones: 128, surface: 800 }
 /** A `huge` scene's room. */
@@ -1304,7 +1310,7 @@ export function checkScene(doc: unknown): string[] {
         paint(p.near, `${at}.near`, depth + 1); paint(p.far, `${at}.far`, depth + 1)
         break
       case 'waves': num(p.size, `${at}.size`, 0.02, REACH); hexes(p.colors, `${at}.colors`, 3, 3); break
-      default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (bands, bricks, hex, speckle, patches, faces, split, near, waves, key, pieces)`)
+      default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (${PAINT_KINDS.join(', ')})`)
     }
   }
   if (doc.materials !== undefined) {

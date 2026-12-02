@@ -1,5 +1,7 @@
 import type { PaintDoc, PartDoc, SceneDoc } from './sceneDoc.ts'
 
+/** Named materials: a paint, its ramp and whether it is glass, written once in a description and named by its parts. */
+
 /**
  * Named materials: a scene's description may list materials by name (`materials: { grass: { paint, ramp } }`) and give
  * a part `material: 'grass'` in place of a paint of its own. One edit to the material then changes every part of it.

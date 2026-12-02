@@ -400,6 +400,7 @@ export class SceneWater {
     if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, this.plan.level)
   }
 
+  /** Shapes and colors the surface for `t` seconds as seen from `eye`, mirroring `mirror` where there is one and glinting by `lights`, and throws the spray. */
   show(t: number, eye: ArrayLike<number>, { mirror = null, lights = [] }: { mirror?: MirrorImage | null; lights?: readonly PointLight[] } = {}) {
     const p = this.plan
     this.set(t)

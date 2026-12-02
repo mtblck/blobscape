@@ -100,3 +100,13 @@ test('a placed cut keeps its paint on it', async () => {
   near(a.data.subarray(2 * SURFEL_FLOATS, 2 * SURFEL_FLOATS + 3), [0.3, 0.2, -0.1])
   assert.equal(placePixelScene(a, placer([0, 0, 0], { at: [0, 0, 0], turn: 0, size: 1 })), a)
 })
+
+test('a placed cut sizes its grid with it, and a joined one keeps the land\'s', async () => {
+  const { placePixelScene } = await import('./place.ts')
+  const { placer } = await import('../place.ts')
+  const land = { ...piece(3, 2, LAND), spacing: 0.02 }, prop = { ...piece(3, 2, PROP), spacing: 0.01 }
+  const placed = placePixelScene(prop, placer([0, 0, 0], { at: [1, 0, 0], turn: 30, size: 2.5 }))
+  assert.ok(Math.abs(placed.spacing! - 0.025) < 1e-12)
+  assert.equal(joinPixelScenes([land, placed]).scene.spacing, 0.02)
+  assert.equal(placePixelScene(piece(3, 2, PROP), placer([0, 0, 0], { at: [1, 0, 0], turn: 0, size: 2 })).spacing, undefined)
+})

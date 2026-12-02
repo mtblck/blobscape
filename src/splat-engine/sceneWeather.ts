@@ -74,16 +74,21 @@ interface Layer { c: CompiledScene; actor: Actor; bones: WeatherBones }
 export interface CloudSky {
   /** How much cloud stands over each cell of the grid and how tall it heaps there, two bytes a cell, `size` cells a side. */
   cells: Uint8Array
+  /** How many cells the grid is along a side. */
   size: number
   /** Cloud stands where a cell is over this (0 to 1), and heaps higher the further over. */
   level: number
-  /** The middle of the grid on the ground (x, z), half its side, the height of the clouds' flat undersides and how tall the tallest heap stands. */
+  /** The middle of the grid on the ground (x, z). */
   at: [number, number]
+  /** Half the grid's side, in the scene's units. */
   half: number
+  /** The height of the clouds' flat undersides. */
   base: number
+  /** How tall the tallest heap stands over that. */
   thick: number
-  /** Their colors underneath and on top as the sky of the moment leaves them, sRGB 0 to 1. */
+  /** Their color underneath as the sky of the moment leaves it, sRGB 0 to 1. */
   under: [number, number, number]
+  /** Their color on top, the same way. */
   top: [number, number, number]
   /** The share of the loop gone by, 0 to 1. */
   share: number
@@ -94,6 +99,11 @@ export interface CloudSky {
 /** How far out the clouds reach beside what falls, and how tall they heap for a view. */
 const CLOUD_REACH = 1.6, CLOUD_THICK = 0.2
 
+/**
+ * A scene's weather, made once a scene: the clouds, rain, snow and snow lying as actors of their own laid over it, shown
+ * by how much of each the sky of the moment has, and the same as moments for a renderer that draws them itself
+ * (`clouds`, `falling`).
+ */
 export class SceneWeather {
   /** The clouds, the rain, the snow, then the snow lying: drawn in the scene's world as `extras`. */
   readonly actors: Actor[]

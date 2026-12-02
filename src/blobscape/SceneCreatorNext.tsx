@@ -21,12 +21,14 @@ import { WeatherControls } from './styles/SceneControls.tsx'
 import { described, type Diorama } from './diorama/scenes.ts'
 import { download, flightOf, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
-import { AUTOSAVE_MS, type ModelFile, cleanName, copyName, fileName, fileText, newId, newestFirst, openShelf, readFile, renamed, type SavedScene, type Shelf } from './creator/store.ts'
+import { AUTOSAVE_MS, KEPT_LOOK, keptLook, type KeptLook, type ModelFile, cleanName, copyName, fileName, fileText, newId, newestFirst, openShelf, readFile, renamed, type SavedScene, type Shelf } from './creator/store.ts'
 import { isLink, linkFor, readLink } from './creator/link.ts'
 import { PACKS, packAdded } from './creator/packs.ts'
 import { clock, lampAdded, lampChanged, lampLights, lampRemoved, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
 import { MAX_PROJECT_LAMPS, PlacedPoser, SIZE_RANGE, compileProject, projectDark, type ProjectLight, type SceneProject } from '../splat-engine/project.ts'
-import { HIDDEN_PIXEL_STYLES, PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, styleWith, type JoinedScene, type PixelPlayer, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { PALETTES } from './diorama/scene.ts'
 import { CARDS, added, cardsFound, groundOf, heightAt, joinedRoom, landSwapped, liftOn, spanOf, whyNot } from './creator/adding.ts'
 import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, stepFor, turned, undo, wrapTurn, type History } from './creator/arrange.ts'
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
@@ -47,6 +49,8 @@ declare global {
 
 const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }] as const
+/** What the Style panel offers, for reading a kept look back. */
+const OFFERED = { sizes: PIXEL_SIZES, motions: MOTIONS, palettes: PALETTES.map((p) => p.id) }
 const HALF_FOV = (20 * Math.PI) / 180
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
 /** How far a press may move and still be a tap, in CSS pixels. */
@@ -120,8 +124,10 @@ export function SceneCreatorNext() {
   const cp = shown.cp
   const [detail, setDetail] = useState<string>(coarse ? 'standard' : 'fine')
   const spacing = FINEST / DETAILS.find((d) => d.id === detail)!.by
-  const [style, setStyle] = useState(params.get('style') ?? 'pixel')
-  const [size, setSize] = useState(2)
+  // how it is drawn (the shared Style panel's values), kept with the scene on the shelf
+  const [look, setLook] = useState<KeptLook>(() => ({ ...KEPT_LOOK, style: pixelStyle(params.get('style')).id, palette: paletteAsked(params.get('palette')) }))
+  const style = look.style, size = look.size
+  const lookWith = <K extends keyof KeptLook>(k: K) => (v: KeptLook[K]) => setLook((l) => ({ ...l, [k]: v }))
   const [zoom, setZoom] = useState(1)
   const [picked, setPicked] = useState<number>()
   const [waiting, setWaiting] = useState(0)
@@ -371,14 +377,17 @@ export function SceneCreatorNext() {
     st.setLight({ sunTurn: (Math.atan2(way[0], way[2]) * 180) / Math.PI, sunHeight: Math.max(8, (Math.asin(Math.max(-1, Math.min(1, way[1]))) * 180) / Math.PI), sunPower: up ? Math.max(0.35, Math.min(1, day.sunHeight / 25)) : 0.5 })
   }, [hour, cp, project?.light, style, sunDraft])
 
-  // the style and the pixel size
+  // the style, its settings, the pixel size and stop motion (held still where the device asks for less motion)
+  const styled = useMemo(() => styleWith(pixelStyle(look.style), look.values[look.style]), [look.style, look.values])
   useEffect(() => {
     const st = stage.current
     if (!st) return
-    st.setStyle(pixelStyle(style))
-    st.setLook({ size })
+    st.setStyle(styled)
+    st.setLook(look.motion ? { size, hold: look.motion } : { size })
+    if (calm) st.setLook({ hold: 0, screen: calmScreen(styled) })
     st.setView({ zoom })
-  }, [style, size, zoom])
+  }, [styled, size, look.motion, zoom, calm])
+  useEffect(() => { stage.current?.setPalette(paletteColors(look.palette), look.strength) }, [look.palette, look.strength])
 
   const open = (o: Opened, hash = '') => {
     fresh.current = true
@@ -479,15 +488,20 @@ export function SceneCreatorNext() {
       const q = new URLSearchParams(location.search), asked = q.get('project')
       const id = linked ? undefined : asked ?? (q.has('scene') || q.has('land') ? undefined : await sh.last().catch(() => undefined))
       const kept = id ? await sh.get(id).catch(() => undefined) : undefined
-      if (kept && !gone) open({ kind: 'project', from: { saved: kept.id }, project: kept.project })
+      if (kept && !gone) openKept(kept)
       else if (asked && !gone) setNote('That saved scene is not in this browser.')
     }, () => setShelf(null))
     return () => { gone = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   const refreshList = async () => { try { setSavedList(newestFirst((await shelf?.list()) ?? [])) } catch { /* the list stays as it was */ } }
-  const openSaved = (sv: SavedScene) => {
+  /** A kept scene opened with the look it was kept in (or the plain one, for a scene kept before looks were). */
+  const openKept = (sv: SavedScene) => {
     open({ kind: 'project', from: { saved: sv.id }, project: sv.project })
+    setLook(keptLook(sv.look, OFFERED))
+  }
+  const openSaved = (sv: SavedScene) => {
+    openKept(sv)
     void shelf?.setLast(sv.id).catch(() => undefined)
   }
   /** Renames a kept scene: the open one as an edit (so it can be undone), another on the shelf. */
@@ -503,7 +517,7 @@ export function SceneCreatorNext() {
   const copySaved = async (sv: SavedScene) => {
     const from = sv.id === savedId && project ? project : sv.project
     const name = copyName(from.name, savedList.map((x) => x.project.name))
-    try { await shelf?.put({ id: newId(), updated: Date.now(), project: { ...from, name }, picture: sv.picture }); await refreshList(); setNote(`Copied as ${name}.`) } catch { setNote('This browser would not keep the copy.') }
+    try { await shelf?.put({ id: newId(), updated: Date.now(), project: { ...from, name }, picture: sv.picture, look: sv.id === savedId ? look : sv.look }); await refreshList(); setNote(`Copied as ${name}.`) } catch { setNote('This browser would not keep the copy.') }
   }
   // a link to the scene, packed into the address after `#`, so nothing is stored anywhere
   const [linking, setLinking] = useState<{ url?: string; why?: string }>()
@@ -525,7 +539,7 @@ export function SceneCreatorNext() {
       let picture: string | undefined
       try { const st = stage.current; if (st && canvas.current) picture = pictureOf(st, canvas.current, 240).toDataURL('image/jpeg', 0.7) } catch { /* no picture */ }
       try {
-        await shelf.put({ id, updated: Date.now(), project, picture })
+        await shelf.put({ id, updated: Date.now(), project, picture, look })
         await shelf.setLast(id)
         setSavedList(newestFirst(await shelf.list()))
       } catch { setNote('This browser would not keep the scene: save it as a file to keep it.'); return }
@@ -538,7 +552,7 @@ export function SceneCreatorNext() {
     }, AUTOSAVE_MS)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, shelf])
+  }, [project, shelf, look])
   const openFile = async (f: File | undefined) => {
     if (!f) return
     const read = readFile(await f.text())
@@ -1157,13 +1171,8 @@ export function SceneCreatorNext() {
           {
             id: 'style', label: 'Style', content: (
               <div className={TAB_SECTIONS}>
-                <div>
-                  <h2 className="mb-2 text-sm font-semibold text-ink">Drawn as</h2>
-                  <div className="flex max-h-64 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-styles">
-                    {PIXEL_STYLES.filter((s) => !HIDDEN_PIXEL_STYLES.includes(s.id) || s.id === style).map((s) => <Chip key={s.id} small active={style === s.id} onClick={() => setStyle(s.id)}>{s.label}</Chip>)}
-                  </div>
-                </div>
-                <Slider label="Pixel size" value={size} min={1} max={6} step={1} format={(v) => `${v}`} onChange={setSize} />
+                <PixelStyleControls prefix="creator-next" styleId={look.style} onStyle={lookWith('style')} values={look.values} onValues={(v: Record<string, PixelStyleValues>) => lookWith('values')(v)} size={look.size} onSize={lookWith('size')}
+                  palette={look.palette} onPalette={lookWith('palette')} strength={look.strength} onStrength={lookWith('strength')} motion={look.motion} onMotion={lookWith('motion')} calm={calm} />
                 <div>
                   <h2 className="mb-2 text-sm font-semibold text-ink">Detail</h2>
                   <div className="flex flex-wrap gap-1.5">{DETAILS.map((d) => <Chip key={d.id} small active={detail === d.id} onClick={() => setDetail(d.id)}>{d.label}</Chip>)}</div>

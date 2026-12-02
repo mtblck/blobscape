@@ -7,10 +7,13 @@ import type { Skeleton } from './rig.ts'
  * (does anything visible snap from one place to another). Pure, for scene tests; issue #165.
  */
 
+/** A scene's spread of values (`valuesOf`). */
 export interface Values {
-  /** OKLab lightness of the 5th, 50th and 95th percentile blob. */
+  /** OKLab lightness of the 5th percentile blob. */
   dark: number
+  /** OKLab lightness of the middle blob. */
   mid: number
+  /** OKLab lightness of the 95th percentile blob. */
   light: number
   /** Share of blobs that are mid-gray mud: lightness 0.35 to 0.65 with hardly any color. */
   mud: number
@@ -35,7 +38,9 @@ export function valuesOf(blobs: Blobs): Values {
   return { dark: q(0.05), mid: q(0.5), light: q(0.95), mud: n ? mud / n : 0 }
 }
 
+/** A bone that snaps from one place to another while it is seen (`loopSnaps`). */
 export interface Snap {
+  /** The bone's name. */
   bone: string
   /** The time the snap ends at, in seconds. */
   at: number
@@ -98,6 +103,7 @@ export interface Clash {
 
 /** A part clashes when this share of its blobs (and at least `CLASH_LEAST`) sit in another part's surface at once. */
 export const CLASH_SHARE = 0.05
+/** The fewest blobs in another part's surface that count as a clash, however small the part. */
 export const CLASH_LEAST = 12
 
 /**

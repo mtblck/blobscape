@@ -312,6 +312,7 @@ export const RAIN_MOST = 230, SNOW_MOST = 230
 export const CLOUDS = 16
 
 const RAIN_COLORS = ['#9fb4d0', '#c4d4e8'], SNOW_COLORS = ['#ffffff', '#e6eef8']
+/** The clouds' own colors as written, lightest first: their tops, their sides and their undersides. */
 export const CLOUD_COLORS = ['#f4f6f8', '#d9dfe8', '#b3bccb']
 /** The colors weather brings: a palette that pixel art snaps to needs them. */
 export const WEATHER_COLORS = [...CLOUD_COLORS, ...RAIN_COLORS, ...SNOW_COLORS]

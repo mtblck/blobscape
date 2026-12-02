@@ -11,7 +11,6 @@ import { ShareDialog } from './diorama/ShareDialog.tsx'
 import { download, flightOf, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
 import { PathControls } from './diorama/PathControls.tsx'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
-import { PALETTES } from './diorama/scene.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
 import { OPENED, meshScene, type OpenedMesh, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
 import { TransitionOverlay } from './diorama/transitionOverlay.ts'
@@ -26,7 +25,8 @@ import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { underSky } from '../splat-engine/playedScene.ts'
 import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelSettingStart, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelSetting, type PixelSettingValue, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 
 declare global {
   interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array } }
@@ -66,16 +66,6 @@ const WHEEL_STEP = 100, WHEEL_REST = 160, WHEEL_PINCH = 6
 const PINCH_STEP = 1.4
 /** Half the field of view the old page's camera has, so a scene starts framed as it does there. */
 const HALF_FOV = (20 * Math.PI) / 180
-/** The styles in the order the tab lists them, under a heading each. */
-const GROUPS: { label: string; ids: string[] }[] = [
-  { label: 'Pixel art', ids: ['pixel', 'blocks', 'inked', 'crt', 'glitch'] },
-  { label: 'Drawn and painted', ids: ['cel', 'cutout', 'oil', 'gouache', 'watercolor', 'inkwash', 'pencil', 'colorpencil', 'charcoal', 'chalk'] },
-  { label: 'Printed', ids: ['engraving', 'woodcut', 'stipple', 'linocut', 'linocut2', 'halftone', 'newsprint', 'riso', 'blueprint'] },
-  { label: 'Made of things', ids: ['text', 'words', 'typewriter', 'braille', 'boxart', 'mosaic', 'knit', 'crossstitch'] },
-  { label: 'Seen through something', ids: ['neon', 'thermal', 'anaglyph'] },
-]
-/** Frames a second a scene may be held on, as stop motion; 0 is smooth. */
-const MOTIONS = [0, 12, 8, 6]
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 /** A way toward the sun as a turn round the upright and a height, in degrees. */
 const turned = ([x, y, z]: readonly number[]) => ({ turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI })
@@ -112,7 +102,7 @@ export function DioramaNext() {
     return { [of.id]: got }
   })
   const [detail, setDetail] = useState(() => one(DETAILS, params.get('detail')) ?? (coarse ? 'standard' : 'fine'))
-  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return v >= 1 && v <= 4 ? Math.round(v) : 2 })
+  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : 2 })
   // stop motion: the scene held on this many frames a second in any style (0 plays it smoothly)
   const [motion, setMotion] = useState(() => { const v = Number(params.get('motion')); return MOTIONS.includes(v) ? v : 0 })
   const [time, setTime] = useState<TimeId | undefined>(() => one(TIMES, params.get('time')))
@@ -121,7 +111,7 @@ export function DioramaNext() {
   const [wind, setWind] = useState<WindId | undefined>(() => one(WINDS, params.get('wind')))
   const [overhead, setOverhead] = useState(() => (params.has('overhead') ? params.get('overhead') !== '0' : diorama.overhead !== false))
   const [skyEffect, setSkyEffect] = useState<SkyEffectId | undefined>(() => (params.get('sky') === 'none' ? undefined : skyEffectAsked(params.get('sky')) ?? diorama.skyEffect))
-  const [theme, setTheme] = useState(() => PALETTES.find((x) => x.id === params.get('palette'))?.id ?? 'none')
+  const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
   // a shared link's view: `?view=azimuth,elevation,zoom,x,y,z`, taken by the first cut and then dropped from the address
   const askedView = useRef<number[] | undefined>((() => { const v = (params.get('view') ?? '').split(',').map(Number); return v.length === 6 && v.every(Number.isFinite) ? v : undefined })())
@@ -288,7 +278,6 @@ export function DioramaNext() {
   const styled = useMemo(() => styleWith(plain, mine), [plain, mine])
   // How it's made lays a step's own settings over the stage in place of the style, and hands the style back at the end
   const style = useMemo(() => (tour === undefined ? styled : MADE[tour].style(styled)), [styled, tour])
-  const setOne = (at: string, v: PixelSettingValue) => setStyleValues((all) => ({ ...all, [styleId]: { ...all[styleId], [at]: v } }))
   useEffect(() => {
     const st = stage.current
     if (!st) return
@@ -302,9 +291,9 @@ export function DioramaNext() {
       ...l, sunTurn: sun.turn ?? from.turn, sunHeight: sun.height ?? from.height, sunPower: sun.power ?? l.sunPower, skyLight: sun.sky ?? l.skyLight,
       shadows: sun.shadows ?? l.shadows, lamps: sun.lamps ?? l.lamps, beams: sun.beams ?? l.beams,
     })
-    if (calm) { const s = style.look?.screen; st.setLook({ hold: 0, screen: s?.kind === 'crt' ? { ...s, wobble: 0, noise: 0 } : s?.kind === 'glitch' ? { ...s, bursts: 0 } : s?.kind === 'neon' ? { ...s, pace: 0 } : s }) }
+    if (calm) st.setLook({ hold: 0, screen: calmScreen(style) })
   }, [style, size, motion, sun, timeNow, which, shownId])
-  useEffect(() => { stage.current?.setPalette(PALETTES.find((x) => x.id === theme)?.colors as [number, number, number][] | undefined, themeBy) }, [theme, themeBy])
+  useEffect(() => { stage.current?.setPalette(paletteColors(theme), themeBy) }, [theme, themeBy])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, shownId])
   useEffect(() => { stage.current?.setSwing(rock && !calm ? diorama.swing : 0) }, [rock, diorama, shownId])
   useEffect(() => { if (!offscreen) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing, shownId])
@@ -648,25 +637,8 @@ export function DioramaNext() {
           {
             id: 'style', label: 'Style', content: (
               <div className={TAB_SECTIONS}>
-                <div className="grid gap-3">
-                  <Field label="Drawn as">
-                    <Select testId="diorama-next-styles" value={styleId} onChange={setStyleId} options={GROUPS.map((g) => ({ label: g.label, options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i]).map((x) => ({ id: x.id, label: x.label })) }))} />
-                  </Field>
-                  <p className="text-xs text-ink-faint">{style.about}</p>
-                  <Field label="Pixel size">
-                    <Select value={String(size)} onChange={(p) => setSize(Number(p))} options={[1, 2, 3, 4].map((p) => ({ id: String(p), label: `${p}×` }))} />
-                  </Field>
-                </div>
-                <div className="grid gap-2" data-testid="diorama-next-settings">
-                  {pixelStyleSettings(plain).map((s) => <SettingControl key={`${styleId} ${s.at}`} setting={s} value={mine?.[s.at] ?? pixelSettingStart(plain, s)} onChange={(v) => setOne(s.at, v)} />)}
-                  {mine && Object.keys(mine).length > 0 && <div><Button small onClick={() => setStyleValues((all) => ({ ...all, [styleId]: {} }))}>Back to how {plain.label} starts</Button></div>}
-                </div>
-                <div className="grid gap-2">
-                  <Field label="Palette">
-                    <Select testId="diorama-next-palette" value={theme} onChange={setTheme} options={[{ id: 'none', label: 'Full color' }, ...PALETTES.filter((x) => x.id !== 'none' && x.colors.length).map((x) => ({ id: x.id, label: x.label }))]} />
-                  </Field>
-                  {theme !== 'none' && <Slider label="Palette strength" value={themeBy} min={0} max={1} step={0.05} onChange={setThemeBy} format={pct} hint="A palette colors the picture without limiting its steps." />}
-                </div>
+                <PixelStyleControls prefix="diorama-next" styleId={styleId} onStyle={setStyleId} values={styleValues} onValues={setStyleValues} size={size} onSize={setSize}
+                  palette={theme} onPalette={setTheme} strength={themeBy} onStrength={setThemeBy} motion={motion} onMotion={setMotion} calm={calm} />
               </div>
             ),
           },
@@ -730,12 +702,6 @@ export function DioramaNext() {
                   </Field>
                   <p className="text-xs text-ink-faint">Zooming goes toward the cursor or the pinch; Reset view on the picture puts it back. Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
                 </div>
-                <div className="grid gap-1.5">
-                  <Field label="Motion">
-                    <Select testId="diorama-next-motion" disabled={calm} value={String(calm ? 0 : motion)} onChange={(v) => setMotion(Number(v))} options={MOTIONS.map((m) => ({ id: String(m), label: m ? `Stop motion, ${m} frames a second` : 'Smooth' }))} />
-                  </Field>
-                  <p className="text-xs text-ink-faint">{calm ? 'Your device asks for less motion.' : 'Stop motion holds the scene on a few frames a second, in any style.'}</p>
-                </div>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <div className="grid gap-1.5">
                   <Toggle label="Rock the view" checked={rock && !calm && diorama.swing > 0} onChange={setRock} disabled={calm || !(diorama.swing > 0)} />
@@ -750,27 +716,6 @@ export function DioramaNext() {
       <ScenePicker open={picking} onClose={() => setPicking(false)} scenes={DIORAMAS.map((d) => ({ id: d.id, label: d.label, about: d.about, loop: true }))} current={which} onPick={(id) => { show(id); setPicking(false) }} />
     </div>
   )
-}
-
-const hexOf = (c: readonly number[]) => `#${c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('')}`
-
-/** One of a style's own settings, drawn from the engine's list of them. */
-function SettingControl({ setting: s, value, onChange }: { setting: PixelSetting; value: PixelSettingValue; onChange: (v: PixelSettingValue) => void }) {
-  switch (s.kind) {
-    case 'range': {
-      const format = (v: number) => (s.unit === 'share' ? `${Math.round(v * 100)}%` : s.unit === 'px' ? `${v} px` : s.unit === 'degrees' ? `${v}°` : String(v))
-      return <Slider label={s.label} value={value as number} min={s.min} max={s.max} step={s.step} onChange={onChange} format={format} hint={s.hint} />
-    }
-    case 'toggle': return <Toggle label={s.label} checked={value as boolean} onChange={onChange} />
-    case 'choice': return <Field label={s.label}><Select value={String(value)} onChange={onChange} options={s.options.map((o) => ({ id: o.id, label: o.label }))} /></Field>
-    case 'color': return (
-      <label className="flex items-center justify-between gap-3 text-sm">
-        <span>{s.label}</span>
-        <input type="color" className="h-8 w-12 cursor-pointer rounded border border-rule bg-paper" value={hexOf(value as readonly number[])} onChange={(e) => onChange([1, 3, 5].map((i) => parseInt(e.target.value.slice(i, i + 2), 16) / 255) as unknown as [number, number, number])} />
-      </label>
-    )
-    case 'text': return <Field label={s.label}><input type="text" maxLength={s.most} className="w-full rounded border border-rule bg-paper px-2 py-1 text-sm" value={value as string} onChange={(e) => onChange(e.target.value)} /></Field>
-  }
 }
 
 /** A picture from a model file, decoded to its pixels (a worker can't decode one everywhere, so the page does and hands them over). */
