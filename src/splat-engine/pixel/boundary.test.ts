@@ -11,7 +11,7 @@ const imports = (file: string) => [...readFileSync(file, 'utf8').matchAll(/from 
 test('the pixel renderer reaches only the engine and the core, never site code or a framework', () => {
   for (const f of readdirSync(here).filter((x) => x.endsWith('.ts') && !x.endsWith('.test.ts'))) {
     for (const from of imports(join(here, f))) {
-      const ok = from.startsWith('./') || /^\.\.\/[a-zA-Z]+\.ts$/.test(from) || from.startsWith('../../splat-core/')
+      const ok = from.startsWith('./') || /^\.\.\/(styles\/)?[a-zA-Z]+\.ts$/.test(from) || from.startsWith('../../splat-core/')
       if (!ok) assert.fail(`${f} imports ${from}`)
     }
   }

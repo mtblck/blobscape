@@ -132,7 +132,7 @@ export const PIXEL_STYLES: PixelStyle[] = [
   {
     id: 'knit', label: 'Ugly sweater', about: 'The picture knitted into a sweater, a stitch at a time.',
     light: { steps: 3, stepDither: 0, corners: 0.2, skyLight: 1, lamps: 0.3 },
-    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'knit', stitch: 7, snow: true, bands: ['line', 'checks', 'line', 'star', 'zigzag'], yarns: [[0.765, 0.133, 0.176], [0.957, 0.925, 0.859], [0.122, 0.51, 0.263], [0.059, 0.302, 0.169], [0.89, 0.678, 0.184], [0.435, 0.259, 0.133], [0.541, 0.086, 0.133], [0.149, 0.149, 0.173], [0.455, 0.702, 0.847], [0.788, 0.573, 0.353]] } },
+    look: { flat: true, dither: 0, levels: 256, halo: 0, screen: { kind: 'knit', stitch: 7, snow: true, pattern: 'nordic', bands: ['line', 'checks', 'line', 'star', 'zigzag'], yarns: [[0.765, 0.133, 0.176], [0.957, 0.925, 0.859], [0.122, 0.51, 0.263], [0.059, 0.302, 0.169], [0.89, 0.678, 0.184], [0.435, 0.259, 0.133], [0.541, 0.086, 0.133], [0.149, 0.149, 0.173], [0.455, 0.702, 0.847], [0.788, 0.573, 0.353]] } },
   },
   {
     id: 'glitch', label: 'Tech glitch', about: 'Pixel art with a bad signal: bursts of rows slid sideways, colors split apart and blocks read from elsewhere.',

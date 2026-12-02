@@ -1,6 +1,7 @@
 import { CELL_H, CELL_W, RAMP_INK, STROKE_FROM, TYPED, TYPED_INK, glyphAtlas, wordGlyphs } from '../../splat-core/glyphs.ts'
 import { SPOT_FIT } from '../../splat-core/halftone.ts'
 import { knitChart } from '../../splat-core/knit.ts'
+import { KNIT_PATTERNS } from '../styles/knitLooks.ts'
 
 /**
  * Screens: styles that are a pass over the finished picture, drawn at the screen's own size (private; pages reach
@@ -128,6 +129,8 @@ export interface KnitScreen {
   yarns: readonly Rgb1[]
   /** The bands of pattern from the top and bottom edges inward, ids of splat-core/knit.ts `MOTIFS`; none for a plain body. */
   bands: readonly string[]
+  /** One of the named patterns (`KNIT_PATTERNS`: nordic, forest, reindeer, hearts, none), whose bands are knitted in place of `bands`. */
+  pattern?: string
   /** Small dots of the pattern's yarn over the plain body. */
   snow: boolean
 }
@@ -271,7 +274,8 @@ export function screenData(s: ScreenLook, across: number, down: number, ratio: n
   if (s.kind === 'text') { const f = glyphAtlas(); return { key: 'font', width: f.width, height: f.height, make: () => f.data } }
   if (s.kind === 'knit') {
     const [w, h] = stitchPixels(s.stitch, ratio), cols = Math.ceil(across / w), rows = Math.ceil(down / h)
-    return { key: `knit ${cols} ${rows} ${s.bands.join(',')} ${s.snow}`, width: cols, height: rows, make: () => knitChart(cols, rows, { bands: s.bands, snow: s.snow }) }
+    const bands = KNIT_PATTERNS.find((p) => p.id === s.pattern)?.bands ?? s.bands
+    return { key: `knit ${cols} ${rows} ${bands.join(',')} ${s.snow}`, width: cols, height: rows, make: () => knitChart(cols, rows, { bands, snow: s.snow }) }
   }
   return undefined
 }

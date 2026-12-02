@@ -1,3 +1,4 @@
+import { KNIT_PATTERNS } from '../styles/knitLooks.ts'
 import { DEFAULT_LIGHT, DEFAULT_LOOK } from './stage.ts'
 import type { PixelStyle } from './styles.ts'
 
@@ -46,7 +47,7 @@ const SCREEN: Record<string, PixelSetting[]> = {
   blueprint: [px('look.screen.grid', 'Grid', 6, 30), share('look.screen.fill', 'Light and dark wash'), color('look.screen.paper', 'Paper'), color('look.screen.ink', 'Lines')],
   wash: [px('look.screen.bleed', 'Edges run', 0, 8, 0.5), share('look.screen.edges', 'Dark edges'), share('look.screen.grain', 'Paper grain'), share('look.screen.strength', 'Paint strength'), share('look.screen.pencil', 'Pen line'), color('look.screen.paper', 'Paper'), color('look.screen.line', 'Line')],
   neon: [px('look.screen.reach', 'Light reaches', 3, 20), share('look.screen.glow', 'Glow', 2), share('look.screen.body', 'Bodies', 0.6), count('look.screen.pace', 'Light runs', 0, 3, 0.25, 'How fast the brightness runs along the tubes; 0 holds it still.'), color('look.screen.ground', 'Behind')],
-  knit: [px('look.screen.stitch', 'Stitch size', 4, 14), toggle('look.screen.snow', 'Snow dots'), color('look.screen.yarns.0', 'Body yarn'), color('look.screen.yarns.1', 'Pattern yarn'), color('look.screen.yarns.2', 'Second pattern yarn')],
+  knit: [{ at: 'look.screen.pattern', label: 'Pattern', kind: 'choice', options: KNIT_PATTERNS.map((p) => ({ id: p.id, label: p.label })) }, px('look.screen.stitch', 'Stitch size', 4, 14), toggle('look.screen.snow', 'Snow dots'), color('look.screen.yarns.0', 'Body yarn'), color('look.screen.yarns.1', 'Pattern yarn'), color('look.screen.yarns.2', 'Second pattern yarn')],
   glitch: [share('look.screen.bursts', 'Bursts'), share('look.screen.strength', 'Strength'), px('look.screen.split', 'Color split', 0, 3, 0.25), share('look.screen.blocks', 'Broken blocks'), count('look.screen.pace', 'Steps a second', 2, 16, 1)],
   anaglyph: [
     px('look.screen.depth', 'Depth', 0, 24), share('look.screen.pop', 'Comes out of the screen'),
