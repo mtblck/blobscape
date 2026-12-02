@@ -5,7 +5,7 @@ import { Button } from '../../shared/ui.tsx'
 import { href, LESSONS, PARTS } from '../routes.ts'
 import { Crumbs, useFocusHeading } from '../Shell.tsx'
 import { guideSections } from './guide.ts'
-import { API_DATA_ID, API_PAGE, ApiContext, groupId, sectionId, type Api, type ApiEntry, type ApiMethod, type ApiProp, type ApiSignature } from './types.ts'
+import { API_DATA_ID, API_PAGE, ApiContext, entryId, groupId, sectionId, type Api, type ApiEntry, type ApiGroup, type ApiMethod, type ApiProp, type ApiSignature } from './types.ts'
 import { hashId, useActiveEntry } from './useActiveEntry.ts'
 
 const REPO = 'https://github.com/mtblck/blobscape'
@@ -25,15 +25,29 @@ function carried(): Api | undefined {
   try { return el?.textContent ? (JSON.parse(el.textContent) as Api) : undefined } catch { return undefined }
 }
 
-/** Every name the page documents and the kind it is, so types and comments can link to them. */
-type Names = Map<string, ApiEntry['kind']>
-const shownAs = (name: string, names: Names) => (names.get(name) === 'function' ? `${name}()` : name)
+/**
+ * Every name a part of the page can link to, the kind it is and its card's id, so types and comments can link to them.
+ * The main entry's parts link to its own names; the pixel entry's part to its own first, then the main entry's.
+ */
+type Names = Map<string, { kind: ApiEntry['kind']; id: string }>
+const shownAs = (name: string, names: Names) => (names.get(name)?.kind === 'function' ? `${name}()` : name)
+
+/** The names each part links to, by part id. */
+function partNames(api: Api): Map<string, Names> {
+  const main: Names = new Map(), out = new Map<string, Names>()
+  const own = (g: ApiGroup, old: boolean) => api.modules.filter((m) => m.group === g.id && (m.id === `${g.id}-index`) === old).flatMap((m) => m.entries.map((e) => [e.name, { kind: e.kind, id: entryId(e.name, g) }] as const))
+  for (const g of api.groups) if (!g.entry) for (const [n, v] of [...own(g, true), ...own(g, false)]) main.set(n, v)
+  // an entry's old names (its `index` module: `PixelLook` kept for a release) give way to the main entry's, which its
+  // doc comments mean when they name them ("the main entry's `PixelLook`")
+  for (const g of api.groups) out.set(g.id, g.entry ? new Map([...own(g, true), ...main, ...own(g, false)]) : main)
+  return out
+}
 
 /** A type as TypeDoc writes it, with every other name this page documents linked to its entry. */
 function Type({ children, self, names }: { children: string; self?: string; names: Names }) {
   return (
     <code translate="no" className={`${MONO} text-ink-muted [overflow-wrap:anywhere]`}>
-      {children.split(/\b([A-Za-z_$][\w$]*)\b/).map((piece, i) => (i % 2 === 1 && piece !== self && names.has(piece) ? <a key={i} href={`#${piece}`} className={LINK}>{piece}</a> : piece))}
+      {children.split(/\b([A-Za-z_$][\w$]*)\b/).map((piece, i) => (i % 2 === 1 && piece !== self && names.has(piece) ? <a key={i} href={`#${names.get(piece)!.id}`} className={LINK}>{piece}</a> : piece))}
     </code>
   )
 }
@@ -61,7 +75,7 @@ function inline(s: string, names: Names): ReactNode[] {
     if (!(part.startsWith('`') && part.endsWith('`') && part.length > 2)) return part
     const code = part.slice(1, -1)
     const name = code.replace(/\(\)$/, '')
-    return names.has(name) ? <a key={i} href={`#${name}`} className={LINK}><code className={MONO}>{shownAs(name, names)}</code></a> : <code key={i} className={`${MONO} text-ink`}>{code}</code>
+    return names.has(name) ? <a key={i} href={`#${names.get(name)!.id}`} className={LINK}><code className={MONO}>{shownAs(name, names)}</code></a> : <code key={i} className={`${MONO} text-ink`}>{code}</code>
   })
 }
 
@@ -134,15 +148,17 @@ function Methods({ list, names, owner }: { list: ApiMethod[]; names: Names; owne
 const KIND: Record<ApiEntry['kind'], string> = { function: 'function', const: 'value', class: 'class', interface: 'interface', type: 'type', enum: 'enum', alias: 'another name' }
 
 /** One export's card: its name, what it does, and its shape. */
-const Entry = memo(function Entry({ e, active, names }: { e: ApiEntry; active: boolean; names: Names }) {
+const Entry = memo(function Entry({ e, id, active, names }: { e: ApiEntry; id: string; active: boolean; names: Names }) {
   return (
-    <article id={e.name} aria-labelledby={`${e.name}-name`} className={`mt-4 scroll-mt-20 rounded-2xl border bg-paper px-4 pt-5 pb-6 transition-[border-color,box-shadow] duration-200 sm:px-7 ${active ? 'border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--c-accent)_22%,transparent)]' : 'border-rule'}`}>
-      <h4 id={`${e.name}-name`} className="flex flex-wrap items-baseline gap-x-2.5">
+    <article id={id} aria-labelledby={`${id}-name`} className={`mt-4 scroll-mt-20 rounded-2xl border bg-paper px-4 pt-5 pb-6 transition-[border-color,box-shadow] duration-200 sm:px-7 ${active ? 'border-accent shadow-[0_0_0_3px_color-mix(in_srgb,var(--c-accent)_22%,transparent)]' : 'border-rule'}`}>
+      <h4 id={`${id}-name`} className="flex flex-wrap items-baseline gap-x-2.5">
         <code translate="no" className="font-mono text-xl font-bold text-ink">{shownAs(e.name, names)}{e.generics}</code>
-        <span className="text-xs text-ink-faint">{KIND[e.kind]}</span>
+        <span className="text-xs text-ink-faint">{e.main ? 'shared' : KIND[e.kind]}</span>
       </h4>
       <Doc text={e.doc} names={names} className="mt-2 max-w-[64ch] space-y-2 text-ink-muted" />
-      {e.of && <p className="mt-2 text-ink-muted">Another name for <a href={`#${e.of}`} className={LINK}><code className={MONO}>{e.of}</code></a>.</p>}
+      {e.of && (e.main
+        ? <p className="mt-2 text-ink-muted">Its card: <a href={`#${e.of}`} className={LINK}><code className={MONO}>{e.of}</code></a>, in the main entry&rsquo;s parts.</p>
+        : <p className="mt-2 text-ink-muted">Another name for <a href={`#${names.get(e.of)?.id ?? e.of}`} className={LINK}><code className={MONO}>{e.of}</code></a>.</p>)}
       {e.signatures && <Signatures list={e.signatures} label={`Signature of ${e.name}`} self={e.name} names={names} />}
       {e.type !== undefined && <pre tabIndex={0} aria-label={`Type of ${e.name}`} className="mt-3 max-h-[28rem] overflow-auto rounded-lg bg-paper-sunk px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap"><Type self={e.name} names={names}>{e.type}</Type></pre>}
       {e.extends && <p className="mt-3 text-ink-muted">Plus everything in {e.extends.map((x, i) => <span key={x}>{i > 0 && ', '}<Type names={names}>{x}</Type></span>)}.</p>}
@@ -155,13 +171,13 @@ const Entry = memo(function Entry({ e, active, names }: { e: ApiEntry; active: b
       {e.props && (
         <>
           <h5 className={LABEL}>{e.kind === 'enum' ? 'Members' : 'Properties'}</h5>
-          <Props list={e.props} names={names} owner={e.name} />
+          <Props list={e.props} names={names} owner={id} />
         </>
       )}
       {e.methods && (
         <>
           <h5 className={LABEL}>Methods</h5>
-          <Methods list={e.methods} names={names} owner={e.name} />
+          <Methods list={e.methods} names={names} owner={id} />
         </>
       )}
     </article>
@@ -220,16 +236,19 @@ export function EngineApi() {
   const [find, setFind] = useState('')
   const findId = useId()
   const q = find.trim().toLowerCase()
-  const names = useMemo<Names>(() => new Map(api?.modules.flatMap((m) => m.entries.map((e) => [e.name, e.kind] as const)) ?? []), [api])
+  const named = useMemo(() => (api ? partNames(api) : new Map<string, Names>()), [api])
+  const namesOf = (group: string): Names => named.get(group) ?? new Map()
+  const groupOf = useMemo(() => new Map(api?.groups.map((g) => [g.id, g]) ?? []), [api])
+  const idOf = (e: ApiEntry, group: string) => entryId(e.name, groupOf.get(group))
   const shown = useMemo(() => api?.modules.map((m) => ({ ...m, entries: q ? m.entries.filter((e) => has(e, q)) : m.entries })).filter((m) => m.entries.length) ?? [], [api, q])
   const total = api?.modules.reduce((n, m) => n + m.entries.length, 0) ?? 0
   const count = shown.reduce((n, m) => n + m.entries.length, 0)
-  const ids = useMemo(() => [...(q ? [] : GUIDE.map((g) => g.id)), ...shown.flatMap((m) => m.entries.map((e) => e.name))], [shown, q])
+  const ids = useMemo(() => [...(q ? [] : GUIDE.map((g) => g.id)), ...shown.flatMap((m) => m.entries.map((e) => entryId(e.name, groupOf.get(m.group))))], [shown, q, groupOf])
   const [active, choose] = useActiveEntry(ids)
   const parts = useMemo(() => (api?.groups ?? []).map((g) => ({ ...g, modules: shown.filter((m) => m.group === g.id) })).filter((g) => g.modules.length), [api, shown])
   // a part of the contents is open when the visitor said so, else Core and whichever is being read; all while looking
   const [said, setSaid] = useState<Record<string, boolean>>({})
-  const isOpen = (g: (typeof parts)[number]) => !!q || (said[g.id] ?? (g.id === api?.groups[0].id || g.modules.some((m) => m.entries.some((e) => e.name === active))))
+  const isOpen = (g: (typeof parts)[number]) => !!q || (said[g.id] ?? (g.id === api?.groups[0].id || g.modules.some((m) => m.entries.some((e) => idOf(e, g.id) === active))))
 
   // On a wide screen the contents scroll on their own when taller than the window: keep the current link in view.
   const toc = useRef<HTMLElement>(null)
@@ -258,7 +277,7 @@ export function EngineApi() {
         <h1 ref={h1} tabIndex={-1} className="mt-1 font-display text-5xl outline-none sm:text-6xl">{API_PAGE.title}</h1>
         <p className="mt-4 text-lg leading-relaxed text-ink-muted">
           How to start with the engine, and everything it exports. The reference is generated with TypeDoc from the doc comments in the package itself, so it can&rsquo;t drift from the code. Start with{' '}
-          <a href="#Stage" className={LINK}>Stage</a>; for a longer walk through, take the{' '}
+          <a href="#Stage" className={LINK}>Stage</a>, or with <a href={`#${groupId('pixel')}`} className={LINK}>the pixel renderer</a>, its own entry; for a longer walk through, take the{' '}
           <a href={href({ page: 'lesson', id: GUIDE_LESSONS[0].id })} className={LINK}>Build with the engine</a> lessons. It is version 0.x, so the API will change between minor versions.
         </p>
         <CopyInstall />
@@ -297,7 +316,7 @@ export function EngineApi() {
                     {g.modules.map((m) => (
                       <div key={m.id}>
                         <a href={`#${sectionId(m.id)}`} className={head}>{m.title.split(':')[0]}</a>
-                        {list(!!q || m.entries.some((e) => e.name === active), m.entries.map((e) => item(e.name, <code translate="no" className="font-mono text-[0.8125rem]">{shownAs(e.name, names)}</code>)))}
+                        {list(!!q || m.entries.some((e) => idOf(e, g.id) === active), m.entries.map((e) => item(idOf(e, g.id), <code translate="no" className="font-mono text-[0.8125rem]">{shownAs(e.name, namesOf(g.id))}</code>)))}
                       </div>
                     ))}
                   </div>
@@ -333,13 +352,14 @@ export function EngineApi() {
             <section key={g.id} aria-labelledby={groupId(g.id)} data-testid="api-part" className={q ? 'mt-12 first:mt-0' : 'mt-20'}>
               <div className="border-t-2 border-ink pt-4">
                 <h2 id={groupId(g.id)} className="scroll-mt-20 font-display text-4xl">{g.title}</h2>
+                {g.entry && <p className="mt-2 text-ink-muted">Its own entry: <code translate="no" className={`${MONO} text-ink`}>import {'{ … }'} from &apos;{g.entry}&apos;</code></p>}
                 <p className="mt-2 max-w-[64ch] text-lg leading-relaxed text-ink-muted">{g.doc}</p>
               </div>
               {g.modules.map((m) => (
                 <section key={m.id} aria-labelledby={sectionId(m.id)} className="mt-10">
                   <h3 id={sectionId(m.id)} className="scroll-mt-20 font-display text-3xl">{m.title}</h3>
-                  <Doc text={m.doc} names={names} className="mt-3 max-w-[64ch] space-y-2 leading-relaxed text-ink-muted" />
-                  {m.entries.map((e) => <Entry key={e.name} e={e} active={active === e.name} names={names} />)}
+                  <Doc text={m.doc} names={namesOf(g.id)} className="mt-3 max-w-[64ch] space-y-2 leading-relaxed text-ink-muted" />
+                  {m.entries.map((e) => <Entry key={e.name} e={e} id={idOf(e, g.id)} active={active === idOf(e, g.id)} names={namesOf(g.id)} />)}
                 </section>
               ))}
             </section>

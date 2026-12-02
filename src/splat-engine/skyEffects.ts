@@ -13,6 +13,7 @@ import { STARS_GO } from './heavens.ts'
  * the stars as clouds come over.
  */
 
+/** A sky effect's name: an aurora or a meteor shower. */
 export type SkyEffectId = 'aurora' | 'meteors'
 
 export interface SkyEffect {
@@ -22,6 +23,7 @@ export interface SkyEffect {
   about: string
 }
 
+/** The sky effects there are, each with its name, a label and a line for a page. */
 export const SKY_EFFECTS: readonly SkyEffect[] = [
   { id: 'aurora', label: 'Aurora', about: 'Curtains of green light, fringed with violet, swaying slowly over the scene.' },
   { id: 'meteors', label: 'Meteor shower', about: 'Shooting stars streak down the sky behind the scene, a few every loop.' },

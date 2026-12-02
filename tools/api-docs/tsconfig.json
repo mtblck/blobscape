@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "files": [".types/splat-engine/index.d.ts"]
+  "files": [".types/splat-engine/index.d.ts", ".types/splat-engine/pixel/index.d.ts"]
 }

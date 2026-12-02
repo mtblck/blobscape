@@ -23,17 +23,23 @@ export interface ApiEntry {
   type?: string
   /** For a second name of an export, the first. */
   of?: string
+  /** The name in `of` is the main entry's (a name the pixel entry exports as well), not this part's own. */
+  main?: boolean
 }
 export interface ApiModule { id: string; title: string; /** The part it belongs to, an `ApiGroup`'s id. */ group: string; doc: string; entries: ApiEntry[] }
-/** A part of the reference: a handful of modules about one thing, Core first. */
-export interface ApiGroup { id: string; title: string; doc: string }
+/**
+ * A part of the reference: a handful of modules about one thing, Core first. A part that is another of the package's
+ * entries says its import path (`entry`) and the prefix its names are anchored with (`prefix`, `pixel.`), since some
+ * of its names are the main entry's names too.
+ */
+export interface ApiGroup { id: string; title: string; doc: string; entry?: string; prefix?: string }
 export interface Api { groups: ApiGroup[]; modules: ApiModule[] }
 
 /** The docs page's words, shared with the prerender. */
 export const API_PAGE = {
   crumb: 'Docs',
   title: 'Engine docs',
-  description: 'How to use the @blobscape/engine package, and every name it exports with its type and what it does, generated with TypeDoc from the package’s own doc comments: Stage, SplatWorld, bones and skins, posing, cloth, morphs, shapes and sculpting, scenes written as data, pixel mode, rigged .glb files and the zoo.',
+  description: 'How to use the @blobscape/engine package, and every name it exports with its type and what it does, generated with TypeDoc from the package’s own doc comments: Stage, SplatWorld, bones and skins, posing, cloth, morphs, shapes and sculpting, scenes written as data, pixel mode, rigged .glb files, the zoo, and the pixel renderer in its own entry.',
 } as const
 
 /** The id of the JSON the prerendered page carries, so the page needn't load it again. */
@@ -47,3 +53,6 @@ export const sectionId = (moduleId: string) => `about-${moduleId}`
 
 /** A part's heading on the page. */
 export const groupId = (id: string) => `part-${id}`
+
+/** An export's card on the page: its name, after its part's prefix where the part is another entry (`pixel.PixelStage`). */
+export const entryId = (name: string, group?: Pick<ApiGroup, 'prefix'>) => `${group?.prefix ?? ''}${name}`
