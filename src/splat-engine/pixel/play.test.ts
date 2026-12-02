@@ -102,3 +102,27 @@ test('a scene play makes its players again only when the weather comes or goes, 
   const shut = new ScenePlay(fakeStage().stage, room, { weather: 'thunderstorm' })
   assert.equal(shut.target.rain, 0)
 })
+
+test("a style put on through a scene play keeps the scene's sun, under the style's own light", () => {
+  const scene = playableScene(CAMP, { time: 'night' })
+  const bones = scene.source.make(0.08).skeleton.bones
+  const { stage, got } = fakeStage()
+  const styles: unknown[] = []
+  Object.assign(stage, { setStyle(s: unknown) { styles.push(s) } })
+  const play = new ScenePlay(stage, scene, { offscreen: true })
+  play.show({ bones } as unknown as PixelScene)
+  play.setStyle({ id: 'x', label: 'X', about: '', light: { skyLight: 0.9, steps: 3 } })
+  assert.equal(styles.length, 1)
+  const l = got.light as { sunTurn?: number; sunHeight?: number; skyLight?: number; steps?: number }
+  assert.equal(l.sunTurn, scene.light.sunTurn)
+  assert.equal(l.sunHeight, scene.light.sunHeight)
+  assert.equal(l.skyLight, 0.9, "the style's own light wins over the scene's shade")
+  assert.equal(l.steps, 3)
+  // a cut shown again keeps the style's light
+  play.show({ bones } as unknown as PixelScene, true)
+  assert.equal((got.light as { skyLight?: number }).skyLight, 0.9)
+  // a style with no light worked out is left so
+  got.light = { untouched: true }
+  play.setStyle({ id: 'y', label: 'Y', about: '', light: null })
+  assert.deepEqual(got.light, { untouched: true })
+})

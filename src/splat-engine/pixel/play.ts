@@ -16,6 +16,7 @@ import { DEFAULT_LIGHT as BAKED_LIGHT, buildVoxels } from '../voxel.ts'
 import { eyeOf, type Vec3 } from './camera.ts'
 import type { PixelCutSource, PixelScene } from './cut.ts'
 import type { PixelLight, PixelPlayer, PixelStage } from './stage.ts'
+import type { PixelStyle } from './styles.ts'
 
 /**
  * A scene played on a `PixelStage` with everything that goes with it: its water, its fires, the weather over it (clouds,
@@ -277,8 +278,10 @@ export class ScenePlay {
   readonly stage: PixelStage
   /** The scene as something that plays. */
   readonly scene: PlayedScene
-  /** The scene's light (its sun's place and its shade), laid on the stage by `show`; lay it again after a `setStyle`. */
+  /** The scene's light (its sun's place and its shade), laid on the stage by `show` and by `setStyle`, under what the style says. */
   readonly light: Partial<PixelLight>
+  /** The style put on through `setStyle`, whose light the scene's is laid under (none: the stage's as it stands). */
+  private style: PixelStyle | undefined
   private readonly ease = new SkyEase()
   private sky: ScenePlaySky = {}
   private readonly opts: { calm: boolean; offscreen: boolean; steps?: PlayerSteps }
@@ -309,7 +312,27 @@ export class ScenePlay {
     this.make(true)
     this.stage.setScene(cut, this.now!.player, keepView)
     this.stage.setExtras(this.now!.scenePlayer.extras)
-    this.stage.setLight(this.light)
+    this.layLight()
+  }
+
+  /**
+   * Puts a style on the stage (`PixelStage.setStyle`) and lays the scene's sun on it again, which a style on its own
+   * takes back to the stage's default. The style's own light settings win over the scene's shade; a style with no light
+   * worked out (`light: null`) is left so.
+   */
+  setStyle(style: PixelStyle) {
+    this.style = style
+    this.stage.setStyle(style)
+    this.layLight()
+  }
+
+  /** The scene's sun and shade on the stage, under the style's own light where one was put on through `setStyle`. */
+  private layLight() {
+    const style = this.style
+    if (!style) { this.stage.setLight(this.light); return }
+    if (style.light === null) return
+    const { sunTurn, sunHeight, ...rest } = this.light
+    this.stage.setLight({ ...rest, ...style.light, ...(sunTurn !== undefined && { sunTurn }), ...(sunHeight !== undefined && { sunHeight }) })
   }
 
   /** Plays the scene under another sky: the sky eases there, and the players are made again where the weather comes or goes. */
