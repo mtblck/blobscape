@@ -56,3 +56,26 @@ test('the koi pond plays under weather: the water rings with the rain, snow lies
   p.wet(1, [0, 2, 6], { reshape: () => { sent++ }, setLights: () => {} })
   assert.ok(sent >= 1)
 })
+
+test('the sky reaches a scene by its setting: nothing falls on the sea bed or in a cave, whatever is asked for', () => {
+  const storm = skyState('thunderstorm')
+  for (const [id, kind] of [['reef', 'underwater'], ['dragon', 'enclosed']] as const) {
+    const d = DIORAMAS.find((x) => x.id === id)!
+    assert.equal(d.exposure?.kind, kind)
+    const built = d.make(0.09)
+    const p = new ScenePlayer(d, built, { weather: true, skyEffect: 'aurora', dressed: underSky(d, () => storm) })
+    assert.equal(p.weather, undefined, `${id} has no rain, snow or clouds`)
+    assert.equal(p.effect, undefined, `${id} has no sky effect`)
+    // and no wind stirs it: the pose under a storm is the pose under a clear sky
+    const { h } = host(), sk = built.skeleton
+    p.frame(sk, 3, frame({ sky: storm, target: storm }), h)
+    const stormy = sk.matrix.slice()
+    p.frame(sk, 3, frame(), h)
+    for (let i = 0; i < stormy.length; i++) if (Math.abs(sk.matrix[i] - stormy[i]) > 1e-6) assert.fail(`${id}: bone ${Math.floor(i / 16)} is moved by the wind`)
+  }
+  // the reef can still be set in a time of day and under weather (its light dims); the cave in neither
+  assert.ok(DIORAMAS.find((x) => x.id === 'reef')!.timed && DIORAMAS.find((x) => x.id === 'reef')!.exposure!.weather)
+  assert.ok(!DIORAMAS.find((x) => x.id === 'dragon')!.timed && DIORAMAS.find((x) => x.id === 'dragon')!.space)
+  // a room with a window keeps weather, outside the window only
+  assert.equal(DIORAMAS.find((x) => x.id === 'living-room')!.exposure!.falls, 'outdoors')
+})

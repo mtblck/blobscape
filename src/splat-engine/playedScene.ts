@@ -2,6 +2,7 @@ import type { Orbit } from '../splat-core/orbit.ts'
 import type { PixelLook, Rgb } from '../splat-core/pixel.ts'
 import type { Actor, PointLight } from './engine.ts'
 import type { HeavensDoc } from './heavens.ts'
+import type { Exposure } from './setting.ts'
 import type { Bone, Skeleton } from './rig.ts'
 import { compileScene, type CompiledScene, type SceneDoc } from './sceneDoc.ts'
 import type { SceneFire } from './sceneFire.ts'
@@ -53,6 +54,8 @@ export interface PlayedScene {
   sun?: readonly [number, number, number]
   /** A room's square of outdoors, where the weather falls. */
   outdoors?: SceneDoc['outdoors']
+  /** How the sky reaches it (setting.ts): where weather falls, whether wind moves it, whether its fires and water answer the weather. Open when left out. */
+  exposure?: Exposure
   /** Takes away what would hide the scene from where the eye stands. */
   cutAway?: (sk: Skeleton, eye: readonly [number, number, number]) => void
   /** Its water, its fires and its sunbeams, each made once when first asked. */

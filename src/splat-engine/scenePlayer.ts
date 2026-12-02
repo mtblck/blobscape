@@ -10,7 +10,8 @@ import type { SceneFire } from './sceneFire.ts'
 import type { SceneWater } from './sceneWater.ts'
 import type { SceneWeather } from './sceneWeather.ts'
 import { effectOut, type SkyEffectId } from './skyEffects.ts'
-import { windAt, type SkyState } from './skyRecipes.ts'
+import { OPEN } from './setting.ts'
+import { skyState, windAt, type SkyState } from './skyRecipes.ts'
 import { pileStep } from './snowCover.ts'
 import { nightOf } from './styles/celLooks.ts'
 import type { SceneBeams } from './sunbeams.ts'
@@ -110,6 +111,8 @@ const weathers = new WeakMap<PlayedScene, Map<boolean, PlayedWeather>>()
 const effects = new WeakMap<PlayedScene, Map<SkyEffectId, SceneSkyEffect>>()
 /** How deep snow lies on each scene, 0 to 1: kept by the scene, so cutting it again at another detail does not melt it. */
 const piles = new WeakMap<PlayedScene, number>()
+/** The sky a fire burns under where no weather reaches it. */
+const CLEAR = skyState()
 
 export class ScenePlayer {
   /** The scene, and the scene as it is posed and lit (under the sky of the moment where weather is on). */
@@ -145,6 +148,10 @@ export class ScenePlayer {
     this.beams = beams === undefined ? scene.beams?.() : beams ?? undefined
     // rain, snow and clouds are actors of their own beside the scene's, made once a scene and shown by the sky's numbers
     // (a scene with clouds of its own has them drawn this way too, whatever the weather)
+    // how the sky reaches this scene: nothing falls under water or in a place shut in, whatever a page asks for
+    const reach = scene.exposure ?? OPEN
+    if (reach.falls === 'none') weather = null
+    if (!reach.skyEffects) skyEffect = undefined
     if (weather && weather !== true) this.weather = weather
     else if (weather !== null && (weather || scene.heavens?.clouds)) {
       let made = weathers.get(scene)
@@ -190,13 +197,15 @@ export class ScenePlayer {
       if (fall.shade(now)) host.reshape(fall.actors[0])
     }
     // the weather's rain on the scene's water (its rings as the share of the swarm that falls) and its wind's waves
-    if (pond) { pond.rain = now.rain; pond.waves = now.wind }
+    // (not where the weather does not reach: a pool in a cave, the sea bed, a room behind its window)
+    const reach = this.scene.exposure ?? OPEN
+    if (pond) { pond.rain = reach.answers ? now.rain : 0; pond.waves = reach.answers ? now.wind : 0 }
     // the scene's own rain, snow and leaves are blown by the same wind, and its sails turn by it (in a calm too, so
     // they carry on from where the wind left them)
-    const wind = windAt(now, t, d.loop)
-    if (posing) d.blow?.(sk, t, wind, undefined, now.wind)
+    const wind: readonly [number, number] = reach.wind ? windAt(now, t, d.loop) : [0, 0], level = reach.wind ? now.wind : 0
+    if (posing) d.blow?.(sk, t, wind, undefined, level)
     const cover = Math.max(now.clouds, this.own)
-    const facts: StepFacts = { wind, level: now.wind, cover, frame: f }
+    const facts: StepFacts = { wind, level, cover, frame: f }
     showHeavens(sk.size, this.heavens, cover)
     // the sky effect is out at night under a clear enough sky, and goes with the stars as cloud comes over
     this.out = effect ? effectOut(nightOf(d.skyAt?.(t) ?? [d.sky[0], d.sky[1]]), cover) : 0
@@ -219,7 +228,7 @@ export class ScenePlayer {
     if (flames) {
       const dt = Math.min(0.25, Math.max(0, f.wall - this.fireClock))
       this.fireClock = f.wall
-      flames.under(f.target, f.offscreen || f.held ? Infinity : dt)
+      flames.under(reach.answers ? f.target : CLEAR, f.offscreen || f.held ? Infinity : dt)
       flames.show(t, f.eye as [number, number, number])
       host.reshape(flames.actor)
     }

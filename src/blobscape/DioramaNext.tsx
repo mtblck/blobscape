@@ -1,3 +1,4 @@
+import { OPEN } from '../splat-engine/setting.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Chip, Field, Slider, Toggle } from '../shared/ui.tsx'
@@ -108,10 +109,12 @@ export function DioramaNext() {
   const playing_ = useRef<{ player: ScenePlayer; dressed: Diorama; pixel: PixelPlayer } | undefined>(undefined)
   const cutOf = useRef<{ scene: Diorama; bones: ConstructorParameters<typeof Skeleton>[0] } | undefined>(undefined)
 
-  const space = !!diorama.space
-  const timed = !space && !!diorama.timed
+  // how the sky reaches this scene (setting.ts): what of time, weather, wind and sky effects is offered
+  const reach = diorama.exposure ?? OPEN
+  const space = !reach.time && !reach.weather
+  const timed = reach.time && !!diorama.timed
   const timeNow = timed ? time : undefined
-  const sky = useMemo(() => (space ? skyState() : skyState(weather, clouds, wind)), [space, weather, clouds, wind])
+  const sky = useMemo(() => (!reach.weather ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind])
   const weathered = !isClear(sky)
   // a gloomy sky by day lights the lamps that wait for the dark: the one thing weather cuts the scene again for
   const lampsOn = timeNow && !timeOf(timeNow).dark && gloomy(weather) ? 'always' as const : undefined
@@ -384,16 +387,16 @@ export function DioramaNext() {
                     <Button aria-label="Next scene" onClick={() => show(stepped(DIORAMAS, which, 1).id)}>›</Button>
                   </div>
                 </div>
-                {space ? <p className="text-sm text-ink-muted">{diorama.indoor ? 'Inside a room there is no time of day, weather or sky effect: the scene keeps its own light.' : 'Out in space there is no time of day, weather or sky effect: the scene keeps its own sky.'}</p> : (
+                {space ? <p className="text-sm text-ink-muted" data-testid="diorama-next-setting">{reach.why}</p> : (
                   <>
                     <TimeControls time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" />
-                    <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={setOverhead} calm={calm} prefix="diorama-next" window={!!diorama.outdoors} />
-                    <Field label="Sky effect">
+                    <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={setOverhead} calm={calm} prefix="diorama-next" window={!!diorama.outdoors} exposure={reach} />
+                    {reach.skyEffects && <Field label="Sky effect">
                       <div className="flex flex-wrap gap-1.5">
                         <Chip active={!skyEffect} onClick={() => setSkyEffect(undefined)}>None</Chip>
                         {SKY_EFFECTS.map((e) => <Chip key={e.id} active={skyEffect === e.id} onClick={() => setSkyEffect(e.id)}>{e.label}</Chip>)}
                       </div>
-                    </Field>
+                    </Field>}
                   </>
                 )}
               </div>

@@ -129,7 +129,7 @@ export function PixelDiorama() {
   /** The wind (`?wind=gale`): weather brings at least its own; it slants what falls and raises waves on water. */
   const windPick = sceneSet.wind || undefined
   const setWind = (id: WindId | undefined) => setSceneSet((c) => ({ ...c, wind: id ?? '' }))
-  const wind = picked0.space ? undefined : windPick
+  const wind = picked0.exposure?.windPicked === false ? undefined : windPick
   /**
    * Whether the weather's clouds float over the scene (`?overhead=0` leaves them out, and rain and snow fall in from
    * over the top of the picture): a scene may start without them, as the koi pond does (Matt, 2026-11-21).
@@ -143,7 +143,7 @@ export function PixelDiorama() {
    * never in space. A scene may start with one of its own (the lantern grove's aurora) until another, or none, is picked.
    */
   const [skyPick, setSkyPick] = useState<SkyEffectId | 'none' | undefined>(() => { const q = new URLSearchParams(location.search).get('sky'); return q === 'none' ? 'none' : skyEffectAsked(q) })
-  const skyEffect: SkyEffectId | undefined = picked0.space || skyPick === 'none' ? undefined : skyPick ?? picked0.skyEffect
+  const skyEffect: SkyEffectId | undefined = picked0.exposure?.skyEffects === false || skyPick === 'none' ? undefined : skyPick ?? picked0.skyEffect
   // a storm by day is dark enough that lamps waiting for the dark come on: the one thing weather cuts the scene again for
   const diorama = time ? picked0.timed?.(time, gloomy(weather) && !timeOf(time).dark ? 'always' : undefined) ?? picked0 : picked0
   /** The scene whose palette, finish and view are set. */
@@ -902,16 +902,16 @@ export function PixelDiorama() {
                     </Button>
                   </div>
                 </div>
-                {picked0.space ? <p className="text-sm text-ink-muted" data-testid="diorama-space">{picked0.indoor ? 'Inside a room there is no time of day, weather or sky effect: the scene keeps its own light.' : 'Out in space there is no time of day, weather or sky effect: the scene keeps its own sky, stars and far sun.'}</p> : <>
+                {picked0.space ? <p className="text-sm text-ink-muted" data-testid="diorama-space">{picked0.exposure?.why}</p> : <>
                 <TimeControls time={time} onPick={setTimeOfDay} timed={!!picked0.timed} prefix="diorama" />
-                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" window={!!picked0.outdoors} />
-                <Field label="Sky effect">
+                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" window={!!picked0.outdoors} exposure={picked0.exposure} />
+                {picked0.exposure?.skyEffects !== false && <Field label="Sky effect">
                   <div className="flex flex-wrap gap-1.5" data-testid="diorama-sky-effect">
                     <Chip active={!skyEffect} onClick={() => pickEffect(undefined)}>None</Chip>
                     {SKY_EFFECTS.map((e) => <Chip key={e.id} active={skyEffect === e.id} onClick={() => pickEffect(e.id)}>{e.label}</Chip>)}
                   </div>
                   <p className="mt-1.5 text-xs text-ink-faint">{(SKY_EFFECTS.find((e) => e.id === skyEffect)?.about ?? 'Something happening in the sky behind the scene.') + ' The same recipes for every scene, out only at night and under a clear enough sky.'}</p>
-                </Field>
+                </Field>}
                 </>}
                 <Field label="Changing scenes">
                   <div className="flex flex-wrap gap-1.5" data-testid="diorama-transitions">

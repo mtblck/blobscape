@@ -15,6 +15,8 @@ export const CORAL_REEF: PropDoc = {
   foot: [0, 0, 0],
   doc: {
     name: 'Coral reef',
+    // on the sea bed: nothing falls here and no wind blows, but the day and the weather over the surface dim the light
+    setting: 'underwater',
     loop: 12,
     light: { from: [0.25, 1, 0.35], ambient: 0.52, shadow: 0.55 },
     palette: [

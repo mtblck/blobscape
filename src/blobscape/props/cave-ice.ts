@@ -14,6 +14,8 @@ export const ICE_CAVE: PropDoc = {
   foot: [0, 0, 0],
   doc: {
     name: 'Ice cave',
+    // shut in: no weather, wind or time of day reaches a cave
+    setting: 'enclosed',
     loop: 12,
     light: { from: [0.2, 0.7, 0.8], ambient: 0.55, shadow: 0.55 },
     lamps: 'always',

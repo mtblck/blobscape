@@ -1,3 +1,4 @@
+import { SCENE_SETTINGS, type SceneSetting } from './setting.ts'
 import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
@@ -47,6 +48,12 @@ export interface SceneDoc {
    * a dungeon, where it is never day. Left out, each goes by its own `lit`.
    */
   lamps?: 'dark' | 'always'
+  /**
+   * Where it is, and so how the sky reaches it (setting.ts): 'open' under the sky (when left out), 'enclosed' for a room
+   * or a cave (with `outdoors`, weather passes outside its opening; without, there is none), 'underwater' (nothing
+   * falls and no wind blows, but the day and the weather over the surface dim the light), 'space' (no sky at all).
+   */
+  setting?: SceneSetting
   /** What its land is, from the fixed list (tags.ts: grassy, rocky, sandy, snowy, sea, pond, night): Scene Creator's search finds the land by these. */
   tags?: Tag[]
   /** The colors the picture is drawn in, 2 to 32. */
@@ -1021,6 +1028,8 @@ export function checkScene(doc: unknown): string[] {
     num(doc.camera.elevation, 'camera.elevation', -10, 89)
     opt(doc.camera.swing, 'camera.swing', 0, 60)
   }
+  if (doc.setting !== undefined && !SCENE_SETTINGS.includes(doc.setting as SceneSetting)) bad('setting', `must be one of ${SCENE_SETTINGS.join(', ')}`)
+  if (doc.outdoors !== undefined && doc.setting !== undefined && doc.setting !== 'enclosed') bad('outdoors', "is the opening of an 'enclosed' scene: this one's setting is " + doc.setting)
   if (doc.outdoors !== undefined) {
     if (!obj(doc.outdoors)) bad('outdoors', 'must be an object')
     else {

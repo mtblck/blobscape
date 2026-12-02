@@ -27,6 +27,8 @@ export interface Shown {
   palette: Rgb[]
   sky: Diorama['sky']
   finish: Diorama['finish']
+  /** How the sky reaches the land (splat-engine/setting.ts). */
+  exposure?: Diorama['exposure']
   orbit: Orbit
   swing: number
   lights(t: number, shadows: boolean): PointLight[]
@@ -119,6 +121,7 @@ export function shownOf(o: Opened): Shown {
       palette: d.palette.colors,
       sky: d.sky,
       finish: d.finish,
+      exposure: d.exposure,
       orbit: d.views[0].orbit,
       swing: d.swing,
       lights: (t, shadows) => d.lights(t, shadows),
@@ -146,6 +149,7 @@ export function shownOf(o: Opened): Shown {
     palette: cp.palette,
     sky: look.sky,
     finish: look.finish,
+    exposure: look.exposure,
     orbit: cp.camera,
     swing: look.swing,
     lights: (t) => projectLights(cp, t),

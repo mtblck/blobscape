@@ -546,6 +546,7 @@ export function SceneCreator() {
     // a room's walls on the side the view looks in from are taken away, as on Diorama
     cutAway: (sk, eye) => { const L = live.current; if (L.shown.cp) L.shown.cp.land.c.cutAway(sk, eye, L.shown.orbit.target); else L.shown.weatherScene().cutAway?.(sk, eye) },
     get finish() { return live.current.shown.finish },
+    get exposure() { return live.current.shown.exposure },
     swing: 0,
     pose: (sk, t) => live.current.shown.poseLand(sk, t),
     // in a calm too: sails the wind turns carry on from where it left them, and leaves it shakes loose stay on the tree
@@ -1757,7 +1758,7 @@ export function SceneCreator() {
                       </div>
                       <div>
                         <div className="grid gap-4">
-                          <WeatherControls weather={recipe?.weather} clouds={recipe?.weather ? undefined : recipe?.clouds} wind={recipe?.wind} overhead={overhead} calm={calm} prefix="creator" headed
+                          <WeatherControls weather={recipe?.weather} clouds={recipe?.weather ? undefined : recipe?.clouds} wind={recipe?.wind} overhead={overhead} calm={calm} prefix="creator" headed exposure={shown.exposure}
                             onPick={(key, id) => (key === 'wind' ? setLight({ recipe: windPicked(recipe, id as WindId) }, id && id !== WINDS[0].id ? `${WINDS.find((w) => w.id === id)!.label}.` : 'No wind.') : pickWeather(key, id as WeatherId | CloudId | undefined))}
                             onOverhead={(on) => setLight({ recipe: overheadPicked(recipe, on) }, on ? 'Clouds over the scene.' : 'Clouds left out.')} />
                           <Field label="Sky effect">

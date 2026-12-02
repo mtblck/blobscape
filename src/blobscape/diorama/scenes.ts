@@ -1,3 +1,4 @@
+import { exposureOf, type Exposure } from '../../splat-engine/setting.ts'
 import type { Orbit } from '../../splat-core/view.ts'
 import type { PixelLook, Rgb } from '../../splat-core/pixel.ts'
 import type { Built } from '../../splat-engine/body.ts'
@@ -77,6 +78,8 @@ export interface Diorama {
    * `indoor`; the fireplace): it keeps its own sky or has none, so Diorama offers it no time of day and no weather.
    */
   space?: boolean
+  /** How the sky reaches it (splat-engine/setting.ts): what of time, weather, wind and sky effects a page offers, and what the scene player lets through. */
+  exposure?: Exposure
   /** True for a scene inside a room (its land tagged `indoor`), so the page can say why there is no weather. */
   indoor?: boolean
   /**
@@ -221,13 +224,16 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
   let rays: SceneBeams | undefined
   const times = new Map<string, Diorama>()
   const landTags = more.project ? (typeof more.project.land === 'string' ? madeTags(more.project.land) : more.project.land.doc.tags) : doc.tags
-  const indoor = !!landTags?.includes('indoor')
-  // a room with a window onto the outdoors keeps its time of day and weather: they are seen through the window
-  const space = (indoor && !doc.outdoors) || !!landTags?.includes('space')
+  // where it is, and so how the sky reaches it (setting.ts): the one table every page and the scene player ask
+  const reach = exposureOf(doc, landTags)
+  const indoor = reach.kind === 'enclosed' || reach.kind === 'sheltered'
+  // nothing of the sky to set: no time of day and no weather (a place shut in, or out in space)
+  const space = !reach.time && !reach.weather
   const self: Diorama = {
     ...more,
     space,
     indoor,
+    exposure: reach,
     outdoors: doc.outdoors,
     id,
     label: c.name,
@@ -290,7 +296,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
     },
   }
   // out in space or inside a room there is no morning or night to set it in
-  if (space) self.timed = undefined
+  if (!reach.time) self.timed = undefined
   return self
 }
 

@@ -14,6 +14,8 @@ export const NIGHT_LAB: PropDoc = {
   foot: [0, 0, 0],
   doc: {
     name: 'Night laboratory',
+    // a room with no window: no weather, wind or time of day
+    setting: 'enclosed',
     loop: 12,
     light: { from: [-0.3, 1, 0.7], ambient: 0.62, shadow: 0.5 },
     palette: [
