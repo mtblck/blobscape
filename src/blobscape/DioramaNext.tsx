@@ -18,7 +18,7 @@ import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { underSky } from '../splat-engine/playedScene.ts'
 import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelStyle, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelSettingStart, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelSetting, type PixelSettingValue, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 
 declare global {
   interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array } }
@@ -63,6 +63,12 @@ export function DioramaNext() {
   const [which, setWhich] = useState(() => DIORAMAS.find((d) => d.id === params.get('scene'))?.id ?? DIORAMAS[0].id)
   const diorama = DIORAMAS.find((d) => d.id === which)!
   const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  // what the visitor has changed in each style, by style and then by the setting's place in it (the address holds the style on show's)
+  const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
+    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
+    return { [of.id]: got }
+  })
   const [detail, setDetail] = useState(() => one(DETAILS, params.get('detail')) ?? (coarse ? 'standard' : 'fine'))
   const [size, setSize] = useState(() => { const v = Number(params.get('px')); return v >= 1 && v <= 4 ? Math.round(v) : 2 })
   const [time, setTime] = useState<TimeId | undefined>(() => one(TIMES, params.get('time')))
@@ -107,8 +113,11 @@ export function DioramaNext() {
     put('scene', which); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timeNow)
     put('weather', weather ?? (diorama.weather && !clouds ? 'none' : undefined)); put('clouds', clouds); put('wind', wind)
     put('sky', skyEffect ?? (diorama.skyEffect ? 'none' : undefined)); put('palette', theme === 'none' ? undefined : theme)
+    for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
+    const mine = styleValues[styleId] ?? {}
+    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
-  }, [which, styleId, timeNow, weather, clouds, wind, skyEffect, theme])
+  }, [which, styleId, timeNow, weather, clouds, wind, skyEffect, theme, styleValues])
 
   // the stage
   useEffect(() => {
@@ -199,7 +208,9 @@ export function DioramaNext() {
   }, [shownId, weathered, overhead, skyEffect, space])
 
   // the style, the light and the finish: settings on the stage
-  const style = pixelStyle(styleId)
+  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const style = useMemo(() => styleWith(plain, mine), [plain, mine])
+  const setOne = (at: string, v: PixelSettingValue) => setStyleValues((all) => ({ ...all, [styleId]: { ...all[styleId], [at]: v } }))
   useEffect(() => {
     const st = stage.current
     if (!st) return
@@ -214,7 +225,7 @@ export function DioramaNext() {
       shadows: sun.shadows ?? l.shadows, lamps: sun.lamps ?? l.lamps, beams: sun.beams ?? l.beams,
     })
     if (calm) { const s = style.look?.screen; st.setLook({ hold: 0, screen: s?.kind === 'crt' ? { ...s, wobble: 0, noise: 0 } : s?.kind === 'glitch' ? { ...s, bursts: 0 } : s?.kind === 'neon' ? { ...s, pace: 0 } : s }) }
-  }, [styleId, size, sun, timeNow, which, shownId])
+  }, [style, size, sun, timeNow, which, shownId])
   useEffect(() => { stage.current?.setPalette(PALETTES.find((x) => x.id === theme)?.colors as [number, number, number][] | undefined, themeBy) }, [theme, themeBy])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, shownId])
   useEffect(() => { if (!offscreen) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing, shownId])
@@ -286,7 +297,7 @@ export function DioramaNext() {
         <h1 ref={h1} tabIndex={-1} className="font-display text-4xl outline-none sm:text-5xl">Diorama</h1>
         <p className="max-w-xl text-lg text-ink-muted">
           Small scenes made of blobs, drawn sharp on the new pixel renderer. This page is being moved onto it:
-          export, sharing and each style's own settings are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
+          export and sharing are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
         </p>
       </header>
       <Workbench
@@ -355,6 +366,10 @@ export function DioramaNext() {
                   ))}
                   <p className="text-xs text-ink-faint">{style.about}</p>
                 </div>
+                <div className="grid gap-2" data-testid="diorama-next-settings">
+                  {pixelStyleSettings(plain).map((s) => <SettingControl key={`${styleId} ${s.at}`} setting={s} value={mine?.[s.at] ?? pixelSettingStart(plain, s)} onChange={(v) => setOne(s.at, v)} />)}
+                  {mine && Object.keys(mine).length > 0 && <div><Button small onClick={() => setStyleValues((all) => ({ ...all, [styleId]: {} }))}>Back to how {plain.label} starts</Button></div>}
+                </div>
                 <Field label="Pixel size">
                   <div className="flex flex-wrap gap-1.5">{[1, 2, 3, 4].map((p) => <Chip key={p} small active={size === p} onClick={() => setSize(p)}>{p}</Chip>)}</div>
                 </Field>
@@ -420,3 +435,25 @@ export function DioramaNext() {
     </div>
   )
 }
+
+const hexOf = (c: readonly number[]) => `#${c.map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255).toString(16).padStart(2, '0')).join('')}`
+
+/** One of a style's own settings, drawn from the engine's list of them. */
+function SettingControl({ setting: s, value, onChange }: { setting: PixelSetting; value: PixelSettingValue; onChange: (v: PixelSettingValue) => void }) {
+  switch (s.kind) {
+    case 'range': {
+      const format = (v: number) => (s.unit === 'share' ? `${Math.round(v * 100)}%` : s.unit === 'px' ? `${v} px` : s.unit === 'degrees' ? `${v}°` : String(v))
+      return <Slider label={s.label} value={value as number} min={s.min} max={s.max} step={s.step} onChange={onChange} format={format} hint={s.hint} />
+    }
+    case 'toggle': return <Toggle label={s.label} checked={value as boolean} onChange={onChange} />
+    case 'choice': return <Field label={s.label}><div className="flex flex-wrap gap-1.5">{s.options.map((o) => <Chip key={o.id} small active={value === o.id} onClick={() => onChange(o.id)}>{o.label}</Chip>)}</div></Field>
+    case 'color': return (
+      <label className="flex items-center justify-between gap-3 text-sm">
+        <span>{s.label}</span>
+        <input type="color" className="h-8 w-12 cursor-pointer rounded border border-rule bg-paper" value={hexOf(value as readonly number[])} onChange={(e) => onChange([1, 3, 5].map((i) => parseInt(e.target.value.slice(i, i + 2), 16) / 255) as unknown as [number, number, number])} />
+      </label>
+    )
+    case 'text': return <Field label={s.label}><input type="text" maxLength={s.most} className="w-full rounded border border-rule bg-paper px-2 py-1 text-sm" value={value as string} onChange={(e) => onChange(e.target.value)} /></Field>
+  }
+}
+
