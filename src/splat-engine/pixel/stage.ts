@@ -7,6 +7,7 @@ import { LOOSE_ROW, SurfelView, type ClayLook, type CutoutLook, type EngravingLo
 import type { ScreenLook } from './screens.ts'
 import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
+import { blockTable } from './blocks.ts'
 import type { PixelStyle } from './styles.ts'
 
 /**
@@ -109,6 +110,8 @@ export interface PixelLook {
   clay: ClayLook | undefined
   /** Stop motion: the scene is held on this many frames a second; 0 for every frame. */
   hold: number
+  /** Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. */
+  blocks: { size: number } | undefined
   /** A style that is a pass over the finished picture at the screen's own size (dots, letters, tiles, a picture tube); or the art as it is. */
   screen: ScreenLook | undefined
 }
@@ -152,6 +155,7 @@ export const DEFAULT_LOOK: PixelLook = {
   strokes: undefined,
   clay: undefined,
   hold: 0,
+  blocks: undefined,
   screen: undefined,
 }
 
@@ -287,7 +291,7 @@ export class PixelStage {
   /** Puts a cut scene on show with what plays it. With `keepView` the view stays where it is (the same scene cut again). */
   setScene(scene: PixelScene, player: PixelPlayer, keepView = false) {
     const r = this.renderer
-    r.setSurfels(scene.data, scene.count, scene.reach, scene.solid)
+    this.surfelsOf(scene, this.look.blocks)
     r.setField(scene.field)
     r.setPaints(scene.paints)
     r.setWater(scene.water)
@@ -364,15 +368,30 @@ export class PixelStage {
    */
   setStyle(style: PixelStyle) {
     this.light = style.light === null ? undefined : { ...DEFAULT_LIGHT, ...style.light }
+    const was = this.look.blocks?.size
     this.look = { ...DEFAULT_LOOK, size: this.look.size, weather: this.look.weather, ...style.look }
+    if (this.scene && this.look.blocks?.size !== was) this.surfelsOf(this.scene, this.look.blocks)
     this.dirty = true
   }
 
   /** The finish, any of its settings. */
   setLook(look: Partial<PixelLook>) {
+    const was = this.look.blocks?.size
     this.look = { ...this.look, ...look }
+    if (this.scene && this.look.blocks?.size !== was) this.surfelsOf(this.scene, this.look.blocks)
     this.dirty = true
   }
+
+  /** Hands the renderer a scene's surfels, or its cubes where the look is blocks. */
+  private surfelsOf(scene: PixelScene, blocks: PixelLook['blocks']) {
+    if (!blocks) { this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid); this.cubes = 0; return }
+    const cell = (scene.spacing ?? scene.reach / 120) * Math.max(1, blocks.size)
+    const t = blockTable(scene.data, scene.count, scene.solid, cell)
+    this.renderer.setSurfels(t.data, t.count, scene.reach + cell, t.solid)
+    this.cubes = t.cubes
+  }
+  /** How many cubes the scene is drawn as, where the look is blocks (0 otherwise). */
+  cubes = 0
 
   /** A themed palette laid on as a grade (colors sRGB 0 to 255), `strength` 0 to 1; no colors for none. */
   setPalette(colors?: readonly Rgb[], strength = 1) {

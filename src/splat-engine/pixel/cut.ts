@@ -18,6 +18,8 @@ export interface PixelScene {
   data: Float32Array
   /** How far the furthest surfel is from the origin. */
   reach: number
+  /** The grid's spacing it was cut on, in the scene's units (blocks are whole cells of it). */
+  spacing?: number
   /** The scene's bones in their rest pose. */
   bones: Bone[]
   /** The still shapes as a coarse grid of distances, which lamps' shadows are marched through. @internal */
@@ -134,7 +136,7 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
   const s = surfelsOf(built, glass, paints?.materialOf, dressing)
   const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
   return {
-    count: s.count, solid: s.solid, data: s.data, reach: s.reach, bones,
+    count: s.count, solid: s.solid, data: s.data, reach: s.reach, spacing, bones,
     field: live && c ? distanceField(stillShapes(src, c, spacing, bones)) : undefined,
     paints: paints && paints.materials > 0 ? { data: paints.data, rows: paints.rows, materials: paints.materials } : undefined,
     water: c ? waterOf(c) : undefined,

@@ -68,7 +68,7 @@ const PINCH_STEP = 1.4
 const HALF_FOV = (20 * Math.PI) / 180
 /** The styles in the order the tab lists them, under a heading each. */
 const GROUPS: { label: string; ids: string[] }[] = [
-  { label: 'Pixel art', ids: ['pixel', 'inked', 'crt', 'glitch'] },
+  { label: 'Pixel art', ids: ['pixel', 'blocks', 'inked', 'crt', 'glitch'] },
   { label: 'Drawn and painted', ids: ['cel', 'cutout', 'oil', 'gouache', 'watercolor', 'inkwash', 'pencil', 'colorpencil', 'charcoal', 'chalk'] },
   { label: 'Printed', ids: ['engraving', 'woodcut', 'stipple', 'linocut', 'linocut2', 'halftone', 'newsprint', 'riso', 'blueprint'] },
   { label: 'Made of things', ids: ['text', 'words', 'typewriter', 'braille', 'boxart', 'mosaic', 'knit', 'crossstitch'] },

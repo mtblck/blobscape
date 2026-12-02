@@ -33,8 +33,8 @@ export const FAINT_FROM = 0.2
 /** The most parts and materials an id holds. */
 export const MAX_IDS = 4096
 
-/** What a surfel is, in the low four bits of its kind: only still or bone-carried surfaces yet; motion kinds come with weather. */
-export const KIND = { surface: 0 } as const
+/** What a surfel is, in the low four bits of its kind (a `face` is a square, one face of a cube, whose axes' cross is the way out of the cube: blocks.ts): only still or bone-carried surfaces yet; motion kinds come with weather. */
+export const KIND = { surface: 0, face: 1 } as const
 /** Flags over the kind. */
 export const FLAG = { noOutline: 1, water: 2, glass: 4, outward: 8 } as const
 

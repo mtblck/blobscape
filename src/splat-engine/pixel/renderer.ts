@@ -1,5 +1,5 @@
 import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
-import { FLAG, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
+import { FLAG, KIND, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
 
@@ -308,16 +308,21 @@ void main() {
   if (dot(B[0].xyz, B[0].xyz) < 1e-8) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec3 c = (B * vec4(a.xyz, 1.)).xyz - uOrigin;
   vec3 u0 = mat3(B) * b.xyz, v0 = mat3(B) * c4.xyz;
-  vec3 u = u0 * uReach, v = v0 * uReach;
+  // a cube's face is a square as big as its axes say, and only its outside is ever seen
+  bool face = (kind & 15) == ${KIND.face};
+  float reach = face ? 1. : uReach;
+  vec3 u = u0 * reach, v = v0 * reach;
   // the same two axes in the rest pose: where on the part each corner lies, for paint worked out a pixel at a time
-  vec3 ru = b.xyz * uReach, rv = c4.xyz * uReach;
+  vec3 ru = b.xyz * reach, rv = c4.xyz * reach;
   vec2 sc = vec2(dot(c, uRight), dot(c, uUp)) * uInvUnit;
   vec2 su = vec2(dot(u, uRight), dot(u, uUp)) * uInvUnit, sv = vec2(dot(v, uRight), dot(v, uUp)) * uInvUnit;
   float zu = dot(u, uFwd), zv = dot(v, uFwd);
   float lu = length(su), lv = length(sv);
   if (lv > lu) { vec2 t = su; su = sv; sv = t; float z = zu; zu = zv; zv = z; lu = lv; vec3 r = ru; ru = rv; rv = r; }
   float whole = 0.;
-  if (lu < 0.5) {
+  if (face) {
+    // a face is drawn as it projects, however thin
+  } else if (lu < 0.5) {
     // smaller than a pixel: one pixel
     su = vec2(0.5, 0.); sv = vec2(0., 0.5); zu = 0.; zv = 0.; whole = 1.; ru = vec3(0.); rv = vec3(0.);
   } else {
@@ -327,6 +332,7 @@ void main() {
   }
   // it faces along the cross of its axes, and what is seen faces the eye
   vec3 n = normalize(cross(u0, v0));
+  if (face) { if (dot(n, uFwd) > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; } whole = 1.; }
   // glass whose outside is known is drawn only where that side faces the eye: the front of the near wall and the
   // inside of the far one, never the two skins of one wall
   if (uGlass > 0.5 && ((kind >> 4) & ${FLAG.outward}) != 0 && dot(n, uFwd) > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
@@ -338,7 +344,7 @@ void main() {
   int part = ids % ${MAX_IDS}, material = ids / ${MAX_IDS};
   // part in two bytes, the material's low byte, and the flags over a 1 that says something is here, under the material's three high bits
   // (for glass the third is how much it glows, since its paint's fourth number says how much shows through)
-  vIds = vec4(float(part & 255), float(part >> 8), uGlass > 0.5 ? d.y * 255. : float(material & 255), float(((kind >> 4) << 1) | 1 | (((material >> 8) & 7) << 5))) / 255.;
+  vIds = vec4(float(part & 255), float(part >> 8), uGlass > 0.5 ? d.y * 255. : float(material & 255), float((((kind >> 4) & 15) << 1) | 1 | (((material >> 8) & 7) << 5))) / 255.;
   vWhole = whole;
   vMaterial = material;
   // a solid surfel's own color kept over its paint, and its side of a near paint (a glass surfel's two numbers are its see and mirror)

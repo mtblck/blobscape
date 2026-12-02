@@ -62,6 +62,11 @@ export const PIXEL_STYLES: PixelStyle[] = [
     look: { dither: 0, levels: 256, halo: 0, lines: { outline: 0.9, creases: 0, parts: 0, shadows: 0 }, engraving: { kind: 'stipple', spacing: 1, ink: [0.1, 0.09, 0.12], paper: [0.94, 0.91, 0.84], color: 0, weight: 1 } },
   },
   {
+    id: 'blocks', label: 'Blocks', about: 'The scene built of cubes on a grid, each in one flat color, lit in a few hard steps with a line along every edge.',
+    light: { steps: 3, stepDither: 0, shift: 0.35, corners: 0.8 },
+    look: { blocks: { size: 8 }, dither: 0, levels: 256, lines: { outline: 0.6, creases: 0.55, parts: 0, shadows: 0 } },
+  },
+  {
     id: 'inked', label: 'Inked', about: 'The pixel art picture drawn over in one dark ink: outlines, creases, where things meet and the edges of shadows.',
     look: { lines: { outline: 1, creases: 0.8, parts: 0.7, shadows: 0.6, ink: [0.08, 0.07, 0.1] } },
   },
