@@ -73,18 +73,18 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   )
 }
 
-export function Slider({ label, value, min, max, step, onChange, format, hint }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; format: (v: number) => string; hint?: string }) {
+export function Slider({ label, value, min, max, step, onChange, format, hint, disabled }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; format: (v: number) => string; hint?: string; /** Shown but not to be moved, grayed: the hint says why. */ disabled?: boolean }) {
   const id = useId()
   return (
     <div className="text-sm">
       <label className="slider-row grid gap-x-3 gap-y-1 sm:grid-cols-[8.5rem_1fr_4.5rem] sm:items-center">
         <span className="text-ink-muted">{label}</span>
         <input
-          type="range" min={min} max={max} step={step} value={value}
+          type="range" min={min} max={max} step={step} value={value} disabled={disabled}
           onChange={(e) => onChange(Number(e.target.value))}
           aria-valuetext={format(value)}
           aria-describedby={hint ? id : undefined}
-          className="w-full accent-[var(--c-accent)]"
+          className="w-full accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-45"
         />
         <span aria-hidden className="slider-value tabular-nums text-ink-faint sm:text-right">{format(value)}</span>
       </label>

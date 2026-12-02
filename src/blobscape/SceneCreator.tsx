@@ -1692,8 +1692,8 @@ export function SceneCreator() {
                       {lightNow?.live ? (
                         <>
                         <div {...lightGesture}>
-                          <Slider label="Time of day" value={lightNow.live.hour} min={0} max={24} step={0.25} format={clock} onChange={(v) => draftLight({ live: { hour: v } })}
-                            hint={stage?.backend === 'webgpu' ? 'The sun and moon cross the sky and their shadows move as you drag.' : 'The sun and moon cross the sky as you drag. This browser draws without shadows from them.'} />
+                          <Slider label="Time of day" value={lightNow.live.hour} min={0} max={24} step={0.25} format={clock} onChange={(v) => draftLight({ live: { hour: v } })} disabled={shown.exposure?.time === false}
+                            hint={shown.exposure?.time === false ? shown.exposure.why : stage?.backend === 'webgpu' ? 'The sun and moon cross the sky and their shadows move as you drag.' : 'The sun and moon cross the sky as you drag. This browser draws without shadows from them.'} />
                         </div>
                         <Field label="Lamps and fires">
                           <div className="flex flex-wrap gap-1.5" data-testid="creator-lamps-lit">
