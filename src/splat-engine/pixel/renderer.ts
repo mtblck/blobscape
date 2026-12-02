@@ -216,6 +216,8 @@ export interface WaterBody { x: number; z: number; r: number; over: number }
 /** A drop landing: where, its half width and its depth. */
 export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
+/** The most frames a new frame waits for the card to finish the last. */
+const WAIT_MOST = 30
 /** Surfels a row of the loose things' table. */
 export const LOOSE_ROW = 256
 export const MAX_LAMPS = 16
@@ -1153,6 +1155,8 @@ export class SurfelView {
   private readonly looseTable: WebGLTexture
   private readonly still: WebGLTexture
   private looseCount = 0
+  private mark_: WebGLSync | null = null
+  private waited = 0
   private looseRows = 0
   private readonly cut: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
@@ -1951,7 +1955,7 @@ export class SurfelView {
     gl.uniform2i(this.u(l, 'uCell'), corner[0], corner[1])
     gl.uniform1f(this.u(l, 'uKeepGlow'), sc ? 1 : 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    if (!sc) return
+    if (!sc) { this.leaveMark(); return }
 
     // a screen: one more pass, at the canvas's own size, that reads the finished art
     let sp = this.screens.get(sc.look.kind)
@@ -1999,6 +2003,15 @@ export class SurfelView {
     gl.uniform1f(this.u(sp, 'uDepth'), depth)
     gl.uniform1f(this.u(sp, 'uReach'), this.reach)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    this.leaveMark()
+  }
+
+  private leaveMark() {
+    const gl = this.gl
+    if (this.mark_) gl.deleteSync(this.mark_)
+    this.mark_ = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    this.waited = 0
+    gl.flush()
   }
 
   /** The canvas as it was last drawn (the art, or under a screen the art times its scale): RGBA bytes, rows from the bottom. */
@@ -2028,6 +2041,22 @@ export class SurfelView {
     const e = gl.getError()
     if (e !== gl.NO_ERROR) return `the graphics card reported error 0x${e.toString(16)}`
     return undefined
+  }
+
+  /**
+   * Whether the graphics card has finished the last frame drawn. A page can hand frames over faster than a phone's card
+   * draws them, and each brings what it sent up with it; the backlog grows until the browser drops the context. So a
+   * mark is left after each frame and the next waits for it (never more than `WAIT_MOST` frames, in case a card never says).
+   */
+  caughtUp(): boolean {
+    const gl = this.gl
+    if (!this.mark_) return true
+    const st = gl.clientWaitSync(this.mark_, 0, 0)
+    if (st === gl.TIMEOUT_EXPIRED && ++this.waited < WAIT_MOST) return false
+    gl.deleteSync(this.mark_)
+    this.mark_ = null
+    this.waited = 0
+    return true
   }
 
   /** What draws here, as the browser names it. */

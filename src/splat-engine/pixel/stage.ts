@@ -379,6 +379,8 @@ export class PixelStage {
   private tick = () => {
     this.raf = requestAnimationFrame(this.tick)
     if (!this.dirty && !(this.playing && this.skeleton)) return
+    // no new frame while the graphics card is still on the last one: frames and what they send up would pile up behind it
+    if (!this.renderer.caughtUp()) return
     this.dirty = false
     try { this.draw() } catch (e) { this.fail(e instanceof Error ? e.message : String(e)); return }
     // the first frames of a scene are asked whether the device drew them: a phone's card can fail without a word
@@ -467,7 +469,9 @@ export class PixelStage {
       let shown = 0
       this.extras.forEach((a, i) => {
         const first = lay[i] * LOOSE_ROW, was = this.looseEnds.get(a)
-        if (a.lies && was !== undefined && !this.changed.has(a) && this.looseTick % LIES_EVERY !== 0) { shown += was - first; return }
+        // (even while it is changing: snow deepens slowly, and sending tens of thousands of surfels up every frame
+        // outran a phone's graphics card at a small pixel size until the browser dropped the context)
+        if (a.lies && was !== undefined && this.looseTick % LIES_EVERY !== 0) { shown += was - first; return }
         const end = looseSurfels(a, this.loose, first)
         // what it no longer fills is put on the bone that hides it
         for (let k = end; k < (was ?? first + a.blobs.count); k++) this.loose[k * SURFEL_FLOATS + 3] = packBones(1, 1, 1)
