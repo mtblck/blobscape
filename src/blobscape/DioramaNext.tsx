@@ -268,6 +268,7 @@ export function DioramaNext() {
     st.setPlayer(pixel)
     st.setExtras(player.extras)
     playing_.current = { player, dressed, pixel }
+    if (window.__dioramaNext) Object.assign(window.__dioramaNext, { player })
     if (offscreen) st.frame(0)
     if (window.__dioramaNext) window.__dioramaNext.ready = true
   }, [shownId, weathered, overhead, skyEffect, space])
