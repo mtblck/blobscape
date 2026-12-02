@@ -29,7 +29,9 @@ import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelStyle, pixelStyleS
 import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 
 declare global {
-  interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array } }
+  // `picture(t, step)` is one frame for a recorder, as Export draws it: the stage's own water moved on by `step` seconds,
+  // the moment `t` drawn and the canvas copied in that same moment, at the art's own size (finer only under a screen or clouds)
+  interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array; picture(t: number, step?: number): ImageData } }
 }
 
 /**
@@ -170,7 +172,10 @@ export function DioramaNext() {
     try { st = stage.current = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
     st.onFrame = (info) => setNote(`${info.surfels.toLocaleString('en-US')} surfels, art ${info.art[0] - 2} × ${info.art[1] - 2}${info.fps ? `, ${info.fps.toFixed(0)} frames a second` : ''}`)
     st.onError = (message) => setFailed(message)
-    window.__dioramaNext = { ready: false, stage: st, surfels: 0, draw: (t) => st.frame(t ?? 0), read: () => st.read() }
+    window.__dioramaNext = {
+      ready: false, stage: st, surfels: 0, draw: (t) => st.frame(t ?? 0), read: () => st.read(),
+      picture: (t, step = 0) => { if (step) st.stepWater(step); st.frame(t); const p = pictureOf(st, canvas.current!, 1); return p.getContext('2d')!.getImageData(0, 0, p.width, p.height) },
+    }
     const seen = new ResizeObserver(() => st.invalidate())
     seen.observe(box.current!)
     return () => { seen.disconnect(); st.dispose(); stage.current = undefined; delete window.__dioramaNext }
