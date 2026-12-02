@@ -107,6 +107,8 @@ export class SceneWeather {
   /** The clouds' own colors, and the gray and dark they were last shaded for (`shade`). */
   private readonly cloudColors: Float32Array
   private shaded = [-1, -1]
+  /** The height rain and snow come in at. */
+  private readonly top: number
   private readonly sim: { loop: number; view: Orbit; colors: readonly string[]; run?: CloudRun; cells?: Uint8Array }
 
   /** Whether the clouds are drawn over the scene; without them rain and snow come in from over the top of the picture. */
@@ -121,6 +123,7 @@ export class SceneWeather {
     this.sim = { loop: d.loop, view: d.view, colors: clouds?.colors ? [clouds.colors[2], clouds.colors[0]] : [CLOUD_COLORS[0], CLOUD_COLORS[2]] }
     const view0 = d.view, top = out ? out.top : overhead ? cloudBase(view0) : aboveView(view0)
     // a scene that asks for clouds of its own colors has every cloud in them, so the few it has and a storm's many match
+    this.top = top
     const docs = weatherDocs(view0, d.loop, { colors: clouds?.colors, glow: clouds?.glow }, top, out)
     const ground = d.ground ?? ((_x: number, _z: number, _top: number, bottom: number) => bottom)
     // a scene with water of its own: rain that comes down on it rings it, as the scene's own rain does
@@ -207,6 +210,15 @@ export class SceneWeather {
       cells: m.cells, size: CLOUD_CELLS, level: cloudLevel(m.run, cover * COVER_MOST), at: [v.target[0], v.target[2]], half: Math.max(0.8, v.distance * 0.45) * CLOUD_REACH,
       base: cloudBase(v), thick: v.distance * CLOUD_THICK, top: shade(m.colors[0]), under: shade(m.colors[1]), share: (((t / m.loop) % 1) + 1) % 1,
     }
+  }
+
+  /**
+   * What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and
+   * snow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its
+   * fall, along x and z), the square it falls over and the height it comes in at.
+   */
+  falling(t: number, s: SkyState): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number } {
+    return { rain: s.rain, snow: s.snow, wind: windAt(s, t, this.sim.loop), at: [this.square.at[0], this.square.at[1]], half: this.square.half, top: this.top }
   }
 
   /** Poses both for `t` seconds under a sky. */

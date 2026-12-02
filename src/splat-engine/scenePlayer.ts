@@ -64,6 +64,8 @@ export interface PlayerOptions {
   effectDrawn?: boolean
   /** True where the host draws the clouds itself from `clouds()` (the pixel stage marches them): the cloud actor is then left out of `extras`. */
   cloudsDrawn?: boolean
+  /** True where the host simulates what falls itself from `falling()` (the pixel stage, fallSim.ts): the rain and snow actors are then left out of `extras`. */
+  fallsDrawn?: boolean
   /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
   water?: SceneWater | null
   fire?: SceneFire | null
@@ -155,7 +157,7 @@ export class ScenePlayer {
   private readonly cloudsDrawn: boolean
 
   /** `built` is the scene's cut, of which only its bones are asked. */
-  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, cloudsDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, cloudsDrawn = false, fallsDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
     this.drawsSurface = surface
     this.scene = scene
@@ -195,7 +197,7 @@ export class ScenePlayer {
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
-    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []).filter((_, i) => !(cloudsDrawn && i === 0)), ...(this.effect && !effectDrawn ? [this.effect.actor] : [])]
+    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []).filter((_, i) => !(cloudsDrawn && i === 0) && !(fallsDrawn && (i === 1 || i === 2))), ...(this.effect && !effectDrawn ? [this.effect.actor] : [])]
   }
 
   /**
@@ -280,6 +282,9 @@ export class ScenePlayer {
 
   /** The simulated clouds as they stand just now, for a host that draws them itself (`cloudsDrawn`). Nothing where none are out. */
   clouds(): CloudSky | undefined { return this.moment && this.weather?.clouds(this.moment.t, this.moment.sky) }
+
+  /** What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where there is no weather. */
+  falling() { return this.moment && this.weather?.falling(this.moment.t, this.moment.sky) }
 
   /**
    * The aurora as it stands just now, for a host that draws it itself (`effectDrawn`): each curtain's foot and brightness

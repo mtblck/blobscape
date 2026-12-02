@@ -1,4 +1,5 @@
 import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
+import { FALL_ROOM, Fall } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
@@ -210,6 +211,19 @@ export interface PixelClouds {
   share: number
 }
 
+/** What falls over a scene at a moment (`PixelStage.setFalling`). */
+export interface PixelFalling {
+  /** How much rain and snow falls, 0 to 1 each. */
+  rain: number
+  snow: number
+  /** The wind: how far sideways it carries rain a unit of its fall, along x and z. */
+  wind: [number, number]
+  /** The middle of the square it falls over (x, z), half its side, and the height it comes in at. */
+  at: [number, number]
+  half: number
+  top: number
+}
+
 const AURORA_SHADES: [Vec3, Vec3, Vec3] = [[0.63, 0.97, 0.82], [0.2, 0.82, 0.6], [0.55, 0.36, 0.85]]
 
 /** A canvas that draws a cut scene as pixel art: see the top of this file. */
@@ -242,6 +256,8 @@ export class PixelStage {
   private swing = 0
   private aurora: PixelAurora | undefined
   private clouds: PixelClouds | undefined
+  private falling: PixelFalling | undefined
+  private fallSim: { key: string; sim: Fall; rows: Float32Array; count: number; at: number | undefined } | undefined
   private meteors: { streaks: Float32Array; count: number; out: number } | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
@@ -287,6 +303,8 @@ export class PixelStage {
     this.field = undefined
     this.aurora = undefined
     this.clouds = undefined
+    this.falling = undefined
+    this.fallSim = undefined
     this.meteors = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
@@ -409,6 +427,54 @@ export class PixelStage {
     if (!meteors && !this.meteors) return
     this.meteors = meteors
     this.dirty = true
+  }
+
+  /**
+   * What falls over the scene just now, worked out by what plays the scene (a scene player's `falling`): the stage
+   * simulates every drop and flake itself (fallSim.ts), in the air of the moment, landing on the scene's own shapes and
+   * its water. Set every frame; `undefined` for none.
+   */
+  setFalling(falling: PixelFalling | undefined) {
+    if (!falling && !this.falling) return
+    this.falling = falling
+    this.dirty = true
+  }
+
+  /** Steps what falls on to the frame being drawn and gives its rows, or nothing where nothing falls. */
+  private fell(at: number | undefined, now: number): { rows: Float32Array; count: number } | undefined {
+    const f = this.falling, scene = this.scene
+    if (!f || !scene || (f.rain <= 0.004 && f.snow <= 0.004 && !this.fallSim?.count)) { if (!f) this.fallSim = undefined; return undefined }
+    const field = scene.field, water = scene.water
+    const bottom = field ? field.min[1] : f.top - 3 * f.half
+    const key = [f.at[0], f.at[1], f.half, f.top, bottom].join()
+    if (this.fallSim?.key !== key) {
+      const sim = new Fall({
+        min: [f.at[0] - f.half, bottom, f.at[1] - f.half], span: [2 * f.half, Math.max(0.1, f.top - bottom), 2 * f.half],
+        solid: (x, y, z) => {
+          // its water's surface, then the scene's still shapes
+          if (water && y < water.level) { const cx = Math.floor((x - water.x0) / water.cell), cz = Math.floor((z - water.z0) / water.cell); if (cx >= 0 && cz >= 0 && cx < water.nx && cz < water.nz && water.wet[cz * water.nx + cx]) return -1 }
+          if (!field) return 1
+          const gx = Math.floor((x - field.min[0]) / field.cell), gy = Math.floor((y - field.min[1]) / field.cell), gz = Math.floor((z - field.min[2]) / field.cell)
+          if (gx < 0 || gy < 0 || gz < 0 || gx >= field.size[0] || gy >= field.size[1] || gz >= field.size[2]) return 1
+          return field.data[(gz * field.size[1] + gy) * field.size[0] + gx] ? 1 : -1
+        },
+      })
+      this.fallSim = { key, sim, rows: new Float32Array(FALL_ROOM), count: 0, at: undefined }
+      // the air is full of it from the first frame
+      for (let k = 0; k < 60; k++) sim.step(1 / 30, f)
+    }
+    const m = this.fallSim
+    // by the real time since the last frame while the scene plays; a frame drawn on demand moves it by the scene's own time since the last one
+    const dt = at === undefined ? (this.playing ? Math.min(0.1, (now - this.lastDrawn) / 1000) : 0) : m.at === undefined ? 0 : Math.min(0.25, Math.max(0, at - m.at) || 1 / 12)
+    m.at = at
+    for (let left = dt; left > 1e-4; left -= 1 / 30) {
+      m.sim.step(Math.min(1 / 30, left), f)
+      // rain rings the scene's water where it comes down on it (where the water is not handed in, which has its own)
+      if (water && !this.field) for (let i = 0; i < m.sim.landed.length; i += 3) if (Math.abs(m.sim.landed[i + 1] - water.level) < water.cell * 2 && this.drops.length < 40) this.drops.push({ x: m.sim.landed[i], z: m.sim.landed[i + 2], r: water.splash.r, depth: water.splash.depth })
+    }
+    m.count = m.sim.write(m.rows)
+    if (dt > 0 && m.count) this.dirty = true
+    return m.count ? { rows: m.rows, count: m.count } : undefined
   }
 
   /**
@@ -687,12 +753,14 @@ export class PixelStage {
       if (own) for (let n = (fall?.kind === 'rain' ? fall.amount * RINGS : 0) * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) this.drops.push(d) }
       v.stepWater(dt, own && sk ? pressing(wi, sk) : [], this.drops.splice(0))
     }
+    const fell = this.fell(at, now)
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam)
     v.draw(w, h, s.origin, b, unit, {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds,
+      falling: fell,
       meteors: this.meteors && { ...this.meteors, turn: rocked / 360 },
       aurora: this.aurora && this.aurora.out > 0 ? { rows: this.aurora.rows, bands: AURORA_BANDS, points: AURORA_POINTS, out: this.aurora.out, turn: rocked / 360, share: this.aurora.share, colors: this.aurora.colors ?? AURORA_SHADES } : undefined,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,

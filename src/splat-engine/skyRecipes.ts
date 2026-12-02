@@ -331,7 +331,7 @@ export function aboveView(camera: View): number {
 }
 
 /** The lowest the box rain and snow fall through reaches: scenes stand on about 0, and a small scene's air ends at -4. */
-const FALL_FLOOR = -3
+export const FALL_FLOOR = -3
 
 /** A square of ground [x, z] with its half side, which what falls is kept over (`SceneDoc.outdoors`: outside a room's window). */
 export interface FallSquare {

@@ -74,6 +74,11 @@ export interface Finish {
    * gone by. Marched a pixel at a time and laid over the picture where the scene is not in front.
    */
   clouds?: { cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number }
+  /**
+   * What falls, simulated (fallSim.ts `Fall.write`): eight numbers a particle (where it is, where its tail ends, which
+   * it is and its own number) and how many.
+   */
+  falling?: { rows: Float32Array; count: number }
   /** What falls: rain or snow, how many of them, the wind's push across x and z as a share of the fall, and the time in seconds. */
   fall?: { kind: 'rain' | 'snow'; count: number; wind: [number, number]; time: number }
 }
@@ -646,6 +651,52 @@ void main() {
   sum = min(sum * uOut, vec3(1.));
   if (max(sum.r, max(sum.g, sum.b)) < 0.004) discard;
   color = vec4(sum, min(1., glow * uOut) * 0.6);
+}`
+
+// What falls, simulated: a row of the table a particle. A raindrop is a streak a pixel wide from where it is to where
+// it was a moment ago; a flake is a pixel, or two by two for the bigger ones; a splash droplet a pixel that fades.
+const FELL_VERT = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+layout(location = 0) in vec2 corner;
+uniform sampler2D uRows;
+uniform vec3 uRight, uUp, uFwd, uOrigin;
+uniform float uInvUnit, uDepth;
+uniform vec2 uHalf;
+flat out vec2 vKind;
+void main() {
+  ivec2 at = ivec2((gl_InstanceID % 128) * 2, gl_InstanceID / 128);
+  vec4 r0 = texelFetch(uRows, at, 0), r1 = texelFetch(uRows, at + ivec2(1, 0), 0);
+  vec3 here = r0.xyz, tail = vec3(r0.w, r1.xy);
+  vKind = r1.zw;
+  vec2 a = vec2(dot(here - uOrigin, uRight), dot(here - uOrigin, uUp)) * uInvUnit, b = vec2(dot(tail - uOrigin, uRight), dot(tail - uOrigin, uUp)) * uInvUnit;
+  vec2 px;
+  if (r1.z < 0.5) {
+    vec2 along = b - a;
+    float l = length(along);
+    vec2 dir = l > 1e-4 ? along / l : vec2(0., 1.), side = vec2(-dir.y, dir.x);
+    px = mix(a, a + dir * max(l, 1.5), corner.y * 0.5 + 0.5) + side * 0.5 * corner.x;
+  } else {
+    // on the art's own pixels
+    float wide = r1.z < 1.5 && r1.w > 0.62 ? 1. : 0.5;
+    px = floor(a) + 0.5 + corner * wide;
+  }
+  gl_Position = vec4(px / uHalf, dot(here - uOrigin, uFwd) * uDepth, 1.);
+}`
+
+const FELL_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uDepthMap;
+uniform vec3 uDim;
+flat in vec2 vKind;
+out vec4 color;
+void main() {
+  if (gl_FragCoord.z > texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r) discard;
+  vec4 c = vKind.x < 0.5 ? vec4(0.78, 0.85, 0.93, 0.42 + 0.2 * vKind.y) : vKind.x < 1.5 ? vec4(0.97, 0.98, 1., 0.9) : vec4(0.86, 0.91, 0.97, 0.7 * vKind.y);
+  color = vec4(c.rgb * uDim, c.a);
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1372,6 +1423,9 @@ export class SurfelView {
   private readonly auroraPass: WebGLProgram
   private readonly cloudPass: WebGLProgram
   private readonly meteorPass: WebGLProgram
+  private readonly fell: WebGLProgram
+  private readonly fellRows: WebGLTexture
+  private fellData = new Float32Array(0)
   private readonly cloudCells: WebGLTexture
   private readonly auroraRows: WebGLTexture
   private auroraData = new Float32Array(0)
@@ -1444,6 +1498,8 @@ export class SurfelView {
     this.auroraPass = program(gl, FULL_VERT, AURORA_FRAG)
     this.cloudPass = program(gl, FULL_VERT, CLOUD_FRAG)
     this.meteorPass = program(gl, FULL_VERT, METEOR_FRAG)
+    this.fell = program(gl, FELL_VERT, FELL_FRAG)
+    this.fellRows = gl.createTexture()!
     this.cloudCells = gl.createTexture()!
     this.auroraRows = gl.createTexture()!
     this.looseTable = this.texture()
@@ -2248,6 +2304,40 @@ export class SurfelView {
     }
     if (eg) drawInk()
 
+    // what falls, simulated: over the lit picture, the water and the clouds, where the scene is not in front
+    const fl = f.falling
+    if (fl && fl.count > 0) {
+      const fp = this.fell, high = Math.ceil(fl.count / 128)
+      if (this.fellData.length < high * 128 * 8) this.fellData = new Float32Array(high * 128 * 8)
+      this.fellData.set(fl.rows.subarray(0, fl.count * 8))
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(fp)
+      gl.enable(gl.BLEND)
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.art.depth)
+      gl.uniform1i(this.u(fp, 'uDepthMap'), 0)
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, this.fellRows)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 256, high, 0, gl.RGBA, gl.FLOAT, this.fellData.subarray(0, high * 128 * 8))
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      gl.uniform1i(this.u(fp, 'uRows'), 1)
+      gl.uniform3fv(this.u(fp, 'uRight'), b.right)
+      gl.uniform3fv(this.u(fp, 'uUp'), b.up)
+      gl.uniform3fv(this.u(fp, 'uFwd'), b.fwd)
+      gl.uniform3fv(this.u(fp, 'uOrigin'), origin)
+      gl.uniform1f(this.u(fp, 'uInvUnit'), 1 / unit)
+      gl.uniform1f(this.u(fp, 'uDepth'), depth)
+      gl.uniform2f(this.u(fp, 'uHalf'), width / 2, height / 2)
+      gl.uniform3fv(this.u(fp, 'uDim'), lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, (lighting.ambient[k] + 0.5 * lighting.sunColor[k]) * 1.6)) ** (1 / 2.2)) : [1, 1, 1])
+      gl.bindVertexArray(this.quad)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fl.count)
+      gl.bindVertexArray(null)
+      gl.disable(gl.BLEND)
+    }
     // what falls, over the lit picture and the water
     if (f.fall && f.fall.count > 0) {
       const fp = this.fall, fd = this.hasField
