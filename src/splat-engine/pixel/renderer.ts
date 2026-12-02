@@ -1397,12 +1397,13 @@ const BLUR_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
 uniform sampler2D uSrc;
-uniform vec2 uInv, uWay;
+uniform vec2 uInv, uWay, uShift;
 uniform float uGlowOnly;
 out vec4 color;
 vec3 take(vec2 uv) { vec4 t = texture(uSrc, uv); return uGlowOnly > 0.5 ? t.rgb * t.a : t.rgb; }
 void main() {
-  vec2 uv = gl_FragCoord.xy * uInv;
+  // (shifted so a texel of the smaller picture always gathers the same pixels of the world's grid, wherever the view has slid)
+  vec2 uv = gl_FragCoord.xy * uInv + uShift;
   vec3 sum = take(uv) * 0.227;
   sum += (take(uv + uWay * 1.) + take(uv - uWay * 1.)) * 0.194;
   sum += (take(uv + uWay * 2.) + take(uv - uWay * 2.)) * 0.121;
@@ -1421,6 +1422,7 @@ uniform sampler2D uLit, uDepthMap, uHaloNear, uHaloFar;
 uniform sampler3D uGrade;
 uniform vec2 uInv;
 uniform float uHalo, uGradeBy, uKeepGlow;
+uniform vec4 uHaloAt;
 out vec4 color;
 ${BAYER}
 ${FINISH}
@@ -1429,8 +1431,9 @@ void main() {
   vec4 lit = texelFetch(uLit, p, 0);
   vec3 c = lit.rgb;
   if (uHalo > 0.) {
-    vec2 uv = gl_FragCoord.xy * uInv;
-    vec3 h = clamp((texture(uHaloNear, uv).rgb * 0.7 + texture(uHaloFar, uv).rgb) * uHalo, 0., 1.);
+    // where this pixel lies in the smaller pictures, which are laid on the world's grid (uHaloAt: the shift at half size, then at a quarter)
+    vec2 hp = (gl_FragCoord.xy + uHaloAt.xy) * 0.5, qp = (hp + uHaloAt.zw) * 0.5;
+    vec3 h = clamp((texture(uHaloNear, hp / vec2(textureSize(uHaloNear, 0))).rgb * 0.7 + texture(uHaloFar, qp / vec2(textureSize(uHaloFar, 0))).rgb) * uHalo, 0., 1.);
     // laid over as light is: it only ever brightens
     c = 1. - (1. - c) * (1. - h);
   }
@@ -2478,23 +2481,29 @@ export class SurfelView {
 
     // the halo: what glows, blurred across then up at a half of the art's size, and again at a quarter for its reach
     const haloOn = (f.halo ?? 0) > 0
+    // the halo's smaller pictures are laid on the world's grid of pixels, not the screen's: a half-size texel gathers the
+    // two by two pixels whose places in the world are even and odd, and a quarter-size one two by two of those, so the
+    // glow holds still as the view slides (laid on the screen it changed a few pixels in a thousand at every odd step)
+    const mod = (v: number, m: number) => ((Math.round(v) % m) + m) % m
+    const haloS = [mod(cell[0], 2), mod(cell[1], 2)], haloT = [mod((Math.round(cell[0]) - haloS[0]) / 2, 2), mod((Math.round(cell[1]) - haloS[1]) / 2, 2)]
     if (haloOn) {
       const b = this.blur
       gl.useProgram(b)
       gl.activeTexture(gl.TEXTURE0)
       gl.uniform1i(this.u(b, 'uSrc'), 0)
-      const pass = (from: Target, to: Target, across: boolean, glowOnly: boolean) => {
+      const pass = (from: Target, to: Target, across: boolean, glowOnly: boolean, shift: readonly number[] = [0, 0]) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
         gl.viewport(0, 0, to.width, to.height)
         gl.bindTexture(gl.TEXTURE_2D, from.tex)
         gl.uniform2f(this.u(b, 'uInv'), 1 / to.width, 1 / to.height)
         gl.uniform2f(this.u(b, 'uWay'), across ? 1 / to.width : 0, across ? 0 : 1 / to.height)
         gl.uniform1f(this.u(b, 'uGlowOnly'), glowOnly ? 1 : 0)
+        gl.uniform2f(this.u(b, 'uShift'), -shift[0] / from.width, -shift[1] / from.height)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
       }
       const [h0, h1, q0, q1] = this.halo
-      pass(lit, h0, true, true); pass(h0, h1, false, false)
-      pass(h1, q0, true, false); pass(q0, q1, false, false)
+      pass(lit, h0, true, true, haloS); pass(h0, h1, false, false)
+      pass(h1, q0, true, false, haloT); pass(q0, q1, false, false)
     }
 
     const l = this.last
@@ -2511,6 +2520,7 @@ export class SurfelView {
     gl.uniform1i(this.u(l, 'uGrade'), 4)
     gl.uniform2f(this.u(l, 'uInv'), 1 / width, 1 / height)
     gl.uniform1f(this.u(l, 'uHalo'), haloOn ? f.halo! : 0)
+    gl.uniform4f(this.u(l, 'uHaloAt'), haloS[0], haloS[1], haloT[0], haloT[1])
     gl.uniform1f(this.u(l, 'uGradeBy'), f.grade ?? 0)
     gl.uniform1f(this.u(l, 'uLevels'), f.levels)
     gl.uniform1f(this.u(l, 'uDither'), f.dither)
