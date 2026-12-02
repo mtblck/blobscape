@@ -22,11 +22,11 @@ import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './d
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { AUTOSAVE_MS, fileName, fileText, newId, newestFirst, openShelf, readFile, type SavedScene, type Shelf } from './creator/store.ts'
 import { clock, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
-import { SIZE_RANGE, projectDark, type SceneProject } from '../splat-engine/project.ts'
+import { PlacedPoser, SIZE_RANGE, projectDark, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { added, cardsFound, groundOf, heightAt, liftOn } from './creator/adding.ts'
 import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
-import { creatureSize, isCreature, libraryProp } from './creator/library.ts'
+import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { isModel } from './creator/models.ts'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
 import { START_LANDS, START_SCENES, nameFor, slug, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
@@ -181,6 +181,16 @@ export function SceneCreatorNext() {
     try {
       joined = joinPixelScenes(have.map((h, k) => (h!.placed || k === 0 ? h!.scene : placePixelScene(h!.scene, placer(cp.props[k - 1].prop.foot, cp.props[k - 1].placed)))))
     } catch (e) { setNote((e as Error).message); return }
+    // a creature's own move, played on its cut's bones taken back to where they stood before it was placed
+    const creatures: { poser: PlacedPoser; into: number[] }[] = []
+    project.props.forEach((placed, i) => {
+      if (typeof placed.prop !== 'string' || !isCreature(placed.prop)) return
+      const move = creatureMove(placed.prop, cp.loop), piece = joined.pieces[i + 1], cut = have[i + 1]!.scene
+      if (!move) return
+      const t = placer([0, 0, 0], placed)
+      const posable = { bones: cut.bones.map((x) => ({ ...x, head: t.back(x.head), tail: x.tail && t.back(x.tail) })), pose: (sk: Skeleton, time: number) => move.pose(sk, time), lights: () => [] }
+      creatures.push({ poser: new PlacedPoser(posable, [0, 0, 0], placed, placed.still), into: Array.from({ length: piece.bones }, (_, j) => piece.bone + j) })
+    })
     const o = shown.orbit
     const view = { target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, distance: o.distance, height: 2 * o.distance * Math.tan(HALF_FOV) }
     // The whole project as one scene (the land and every prop where it stands) is what the engine's scene player plays:
@@ -246,6 +256,7 @@ export function SceneCreatorNext() {
             if (k > 0 && describedRef(cp.props[k - 1].placed.prop)) cp.props[k - 1].poser.pose(sk, t, Array.from({ length: piece.bones }, (_, j) => piece.bone + j))
           })
         }
+        for (const c of creatures) c.poser.pose(sk, t, c.into)
         const pv = preview.current
         if (pv) { const piece = joined.pieces[pv.i + 1]; if (piece) redrawnIn(sk, piece.bone, piece.bones, cp.props[pv.i].placed, pv.at) }
       },
@@ -331,6 +342,25 @@ export function SceneCreatorNext() {
     url.searchParams.set(k, v)
     history.replaceState(history.state, '', url.pathname + url.search)
   }
+
+  // a ring on the picture at the picked prop's foot, where it stands or is being dragged to
+  const marker = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let raf = 0
+    const tick = () => {
+      raf = requestAnimationFrame(tick)
+      const el = marker.current, st = stage.current, { project, picked } = live.current, r = box.current?.getBoundingClientRect()
+      if (!el) return
+      const p = project && picked !== undefined ? project.props[picked] : undefined
+      const pv = preview.current
+      const at = p && (pv && pv.i === picked ? pv.at.at : p.at)
+      const s = at && st && r ? st.screenAt(at) : undefined
+      el.hidden = !s
+      if (s && r) { el.style.left = `${s.x - r.left}px`; el.style.top = `${s.y - r.top}px` }
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [])
 
   // --- kept in the browser: a scene is kept from its first edit on, and again a moment after each change ---
   const [shelf, setShelf] = useState<Shelf | null>()
@@ -496,6 +526,7 @@ export function SceneCreatorNext() {
   const view = (
           <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}>
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={`${nameFor(opened)}, a scene being arranged`} role="img" />
+            <div ref={marker} aria-hidden hidden className="pointer-events-none absolute z-10 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-dashed border-white shadow-[0_0_0_1px_rgba(0,0,0,0.5)]" data-testid="creator-next-marker" />
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
             {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
             {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?engine=new&scene=${opened.scene}`}>Diorama</a>.</p>}
