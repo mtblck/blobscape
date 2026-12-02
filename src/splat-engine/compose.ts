@@ -36,6 +36,8 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
   const floats = [...(ground.water?.floats ?? [])], bodies = [...(ground.water?.bodies ?? [])]
   // falling leaves come down from under each leafy prop's crown, onto whatever is under it
   const leaves: SpeckDoc[] = []
+  // and what hangs in each prop's own air
+  const carried: SpeckDoc[] = []
   project.props.forEach((placed, i) => {
     const prop = get(placed.prop, `props[${i}]`)
     const doc = refit(withMaterials(prop.doc), project.loop)
@@ -50,6 +52,12 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
       const lo = [0, 2].map((a) => Math.min(...corners.map((c) => c[a]))), hi = [0, 2].map((a) => Math.max(...corners.map((c) => c[a])))
       const bottom = t.point(fall.from)[1]
       leaves.push({ kind: 'leaves', count: LEAVES_EACH, colors: AUTUMN, size: fall.size * placed.size, land: true, from: [lo[0], bottom, lo[1]], to: [hi[0], corners[0][1], hi[1]] })
+    }
+    // what hangs in its own air (a chimney's smoke) comes with it, its box set down where it was (a turned box is the box round it)
+    for (const sp of doc.air?.specks ?? []) {
+      const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => t.point([k & 1 ? sp.to[0] : sp.from[0], k & 4 ? sp.to[1] : sp.from[1], k & 2 ? sp.to[2] : sp.from[2]]))
+      const lo = [0, 1, 2].map((a) => Math.min(...corners.map((c) => c[a]))) as Vec3, hi = [0, 1, 2].map((a) => Math.max(...corners.map((c) => c[a]))) as Vec3
+      carried.push({ ...sp, from: lo, to: hi, ...(sp.size !== undefined ? { size: sp.size * t.size } : {}), ...(sp.long !== undefined ? { long: sp.long * t.size } : {}), ...(sp.wind ? { wind: [sp.wind[0] * t.size, sp.wind[1] * t.size] as [number, number] } : {}), ...(lampsAlways(placed) && sp.lit === 'dark' ? { lit: 'always' as const } : {}) })
     }
     const at = t.same ? undefined : { foot: [...prop.foot] as Vec3, at: [...placed.at] as Vec3, turn: placed.turn, size: placed.size }
     for (const b of doc.bones ?? []) bones.push({ name: name(b.name), at: t.point(b.at), ...(b.parent ? { parent: name(b.parent) } : {}) })
@@ -95,11 +103,19 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
     ...(fires.length ? { fires: fires.slice(0, MAX_FIRES) } : {}),
     ...(potion ? { potion } : {}),
     ...(ground.water ? { water: { ...ground.water, floats: floats.slice(0, 12), bodies: bodies.slice(0, 12) } } : {}),
-    ...(leaves.length ? { air: { ...ground.air, specks: [...(ground.air?.specks ?? []), ...leaves.slice(0, Math.max(0, Math.floor((300 - (ground.air?.specks ?? []).reduce((n, x) => n + x.count, 0)) / LEAVES_EACH)))] } } : {}),
+    ...(leaves.length || carried.length ? { air: { ...ground.air, specks: withSpecks([...(ground.air?.specks ?? []), ...carried], leaves) } } : {}),
   }
 }
 
 const lampsAlways = (p: Placed) => p.lit === 'always'
+
+/** The land's specks and the props' own, as far as the scene has room for them (eight swarms, 300 specks), then as many falls of leaves as fit. */
+function withSpecks(own: SpeckDoc[], leaves: SpeckDoc[]): SpeckDoc[] {
+  const kept: SpeckDoc[] = []
+  let n = 0
+  for (const sp of own) if (kept.length < 8 && n + sp.count <= 300) { kept.push(sp); n += sp.count }
+  return [...kept, ...leaves.slice(0, Math.max(0, Math.min(8 - kept.length, Math.floor((300 - n) / LEAVES_EACH))))]
+}
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'prop'
 
@@ -119,6 +135,7 @@ function placedMove(m: MoveDoc, t: Placer, phase: number): MoveDoc {
     case 'sway': { const { axis, sign } = placedAxis(m.axis, t); return { ...m, axis, degrees: m.degrees * sign, ...later } }
     case 'bob': case 'drift': case 'pass': return { ...m, by: t.dir(m.by).map((c) => c * t.size) as Vec3, ...later }
     case 'dissolve': return { ...m, ...(m.by !== undefined ? { by: m.by * t.size } : {}), ...later }
+    case 'rustle': return { ...m, by: m.by * t.size, ...later }
     default: return { ...m, ...later }
   }
 }

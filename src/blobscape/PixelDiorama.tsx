@@ -335,7 +335,7 @@ export function PixelDiorama() {
     // everything that plays with the scene (its water, fires and sunbeams, the weather over it, the sky effect behind
     // it, the shared moon and stars, snow lying, pokes) is the engine's scene player's, made for this cut
     const d = dress(scene.of)
-    const player = new ScenePlayer(scene.of, scene.built, { dressed: d, weather: weathered, overhead, skyEffect: skyEffect || undefined })
+    const player = new ScenePlayer(scene.of, scene.built, { dressed: d, weather: weathered, overhead, skyEffect: skyEffect || undefined, glints: scene.built })
     playing_.current = player
     const pond = player.water
     stage.setActor(scene.built, undefined, player.extras)
@@ -375,6 +375,8 @@ export function PixelDiorama() {
       else if (held.current) stage.orbit = held.current
       wet.current?.()
     }, from)
+    // the cut's own colors back where the lamps' light off the water was laid on them
+    return () => player.release()
   }, [stage, scene, calm, rock, mirrored, dress, offscreen, pileAsked, overhead, skyEffect])
   // one of Brush and Ink's looks in place of pixel art: marks, outlines, characters or cel tones, with their own settings
   // a scene whose sky turns as it plays hands the styles each moment's sky too (their backdrop, cel shading's night,

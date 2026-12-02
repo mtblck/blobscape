@@ -21,7 +21,7 @@ import type { PaintDoc } from '../sceneDoc.ts'
  */
 export const PAINT_WIDTH = 256
 /** A node's kind. */
-export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12 } as const
+export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12, weathered: 13, weatherOf: 14 } as const
 
 /** A part's paint and how to get from the scene to where it was written. */
 export interface PaintSource { paint: PaintDoc; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean; ramp?: [string, string] }
@@ -51,6 +51,40 @@ function clumpCut(seed: number, amount: number): number {
   return tries[Math.floor((1 - amount) * (tries.length - 1))]
 }
 
+/** How wide a weathered paint's streak is in the scene, at least: fixed, so zooming in does not deal the streaks again (an art pixel where that is wider). */
+export const STREAK_WIDE = 0.008
+
+/**
+ * How stained a point of a `weathered` paint is, 0 to 1, worked out a pixel at a time: the twin of `stainOf` in
+ * `PAINT_GLSL`. The same streaks, blotches and tide mark as the cutter's `stainAt` (sceneDoc.ts), but on the reader's
+ * hashes and with lines an art pixel (`cell`) wide rather than a cell of the cut: the detail is finer than the blobs.
+ */
+export function weatherAt(p: Extract<PaintDoc, { kind: 'weathered' }>, q: [number, number, number], n: [number, number, number], cell: number): number {
+  const seed = (p.seed ?? 0) % 9973, flat = Math.abs(n[1]) > 0.6
+  const u = flat ? q[0] : Math.abs(n[0]) > Math.abs(n[2]) ? q[2] : q[0], v = flat ? q[2] : q[1]
+  let k = 0
+  if (!flat) {
+    const w = Math.max(cell, STREAK_WIDE), col = Math.floor(u / w), every = p.every ?? 0.5, long = p.long ?? 0.3
+    if (hash3(col, seed, 31) < (p.streaks ?? 0.35)) {
+      const row = Math.ceil(q[1] / every), top = row * every - hash3(col, row, 32 + seed) * every * 0.2
+      const d = top - q[1], len = long * (0.35 + 0.65 * hash3(col, row, 33 + seed))
+      if (d >= 0 && d < len) k = Math.max(k, (1 - d / len) ** 0.8 * (0.55 + 0.45 * hash3(col, row, 34 + seed)))
+    }
+  }
+  const mottle = p.mottle ?? 0.25
+  if (mottle > 0) {
+    const sz = 1 / (p.size ?? 0.08), sd = seed * 1.37, m = vnoise(u * sz + sd, v * sz - sd) * 0.65 + vnoise(u * sz * 2.9 - sd, v * sz * 2.9 + 1.7) * 0.35
+    const from = 0.75 - 0.5 * mottle
+    if (m > from) k = Math.max(k, Math.min(1, (m - from) / 0.18) * 0.7)
+  }
+  if (p.damp !== undefined && !flat) {
+    const edge = p.damp + (vnoise(u * 9 + seed * 1.37, 3.3) - 0.5) * 0.06 + (hash3(Math.floor(u / Math.max(cell, STREAK_WIDE)), 7, 35 + seed) - 0.5) * cell
+    if (q[1] < edge) k = Math.max(k, 0.85)
+    else if (q[1] < edge + 0.05) k = Math.max(k, 0.35 * (1 - (q[1] - edge) / 0.05))
+  }
+  return k
+}
+
 /** Whether the reader can work a paint out. */
 export function paintable(p: PaintDoc, depth = 0): boolean {
   if (typeof p === 'string') return true
@@ -60,6 +94,7 @@ export function paintable(p: PaintDoc, depth = 0): boolean {
     case 'near': return paintable(p.near, depth + 1) && paintable(p.far, depth + 1)
     case 'faces': return paintable(p.side, depth + 1) && (p.top === undefined || paintable(p.top, depth + 1)) && (p.under === undefined || paintable(p.under, depth + 1))
     case 'split': return paintable(p.below, depth + 1) && paintable(p.above, depth + 1)
+    case 'weathered': return paintable(p.paint, depth + 1)
     default: return false
   }
 }
@@ -89,6 +124,12 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
       case 'near': { const near = node(p.near), far = node(p.far); return body.push([PAINT.near, 0, 0, 0], [0, near, far, -1], [-1, 0, -1, -1]) - 3 }
       case 'faces': { const side = node(p.side), top = p.top === undefined ? side : node(p.top), under = p.under === undefined ? side : node(p.under); return body.push([PAINT.faces, p.up ?? 0.6, 0, 0], [0, top, side, under], [-1, 0, -1, -1]) - 3 }
       case 'split': { const below = node(p.below), above = node(p.above); return body.push([PAINT.split, AXIS[p.axis], p.at, 0], [0, below, above, -1], [-1, 0, -1, -1]) - 3 }
+      case 'weathered': {
+        // two nodes: the stain over its paint, and one more holding the numbers the first has no room for
+        const under = node(p.paint), stain = color(p.stain)
+        const more = body.push([PAINT.weatherOf, p.size ?? 0.08, p.damp ?? 0, (p.seed ?? 0) % 9973], [0, -1, -1, -1], [-1, p.damp === undefined ? 0 : 1, -1, -1]) - 3
+        return body.push([PAINT.weathered, p.streaks ?? 0.35, p.every ?? 0.5, p.long ?? 0.3], [0, under, more, -1], [stain, p.mottle ?? 0.25, -1, -1]) - 3
+      }
       default: throw new Error(`a ${p.kind} paint is not worked out a pixel at a time`)
     }
   }
@@ -158,8 +199,45 @@ float vnoise(vec2 p) {
   return mix(mix(hash3(i.x, i.y, 11), hash3(i.x + 1, i.y, 11), u.x), mix(hash3(i.x, i.y + 1, 11), hash3(i.x + 1, i.y + 1, 11), u.x), u.y);
 }
 float clumpsAt(vec2 p, float seed) { float s = seed * 7.31; return vnoise(vec2(p.x + s, p.y - s)) * 0.7 + vnoise(vec2(p.x * 2.7 - s, p.y * 2.7 + 3.1)) * 0.3; }
+const float STREAK_WIDE = ${STREAK_WIDE.toFixed(4)};
+// how stained a point of a weathered paint is: the twin of \`weatherAt\` in paint.ts
+float stainOf(vec4 a, vec4 c, vec4 e, vec4 f, vec3 q, vec3 n, float cell) {
+  int seed = int(e.w);
+  bool lying = abs(n.y) > 0.6;
+  float u = lying ? q.x : abs(n.x) > abs(n.z) ? q.z : q.x, v = lying ? q.z : q.y, k = 0.;
+  if (!lying) {
+    float w = max(cell, STREAK_WIDE), every = a.z, long_ = a.w;
+    int col = int(floor(u / w));
+    if (hash3(col, seed, 31) < a.y) {
+      int row = int(ceil(q.y / every));
+      float top = float(row) * every - hash3(col, row, 32 + seed) * every * 0.2;
+      float d = top - q.y, len = long_ * (0.35 + 0.65 * hash3(col, row, 33 + seed));
+      if (d >= 0. && d < len) k = max(k, pow(1. - d / len, 0.8) * (0.55 + 0.45 * hash3(col, row, 34 + seed)));
+    }
+  }
+  float mottle = c.y;
+  if (mottle > 0.) {
+    float sz = 1. / e.y, sd = float(seed) * 1.37;
+    float m = vnoise(vec2(u * sz + sd, v * sz - sd)) * 0.65 + vnoise(vec2(u * sz * 2.9 - sd, v * sz * 2.9 + 1.7)) * 0.35;
+    float from = 0.75 - 0.5 * mottle;
+    if (m > from) k = max(k, min(1., (m - from) / 0.18) * 0.7);
+  }
+  if (f.y > 0.5 && !lying) {
+    float edge = e.z + (vnoise(vec2(u * 9. + float(seed) * 1.37, 3.3)) - 0.5) * 0.06 + (hash3(int(floor(u / max(cell, STREAK_WIDE))), 7, 35 + seed) - 0.5) * cell;
+    if (q.y < edge) k = max(k, 0.85);
+    else if (q.y < edge + 0.05) k = max(k, 0.35 * (1. - (q.y - edge) / 0.05));
+  }
+  return k;
+}
 // \`near\` is which side of a near paint the surfel lies on, worked out when the scene was cut
+vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 stained);
 vec3 paintAt(int m, vec3 w, vec3 facing, float near) {
+  float stain; vec3 stained;
+  vec3 under = paintRaw(m, w, facing, near, stain, stained);
+  return mix(under, stained, stain);
+}
+vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 stained) {
+  stain = 0.; stained = vec3(0.);
   vec4 r0 = px(m * 4 + 1), r1 = px(m * 4 + 2), r2 = px(m * 4 + 3);
   vec3 q = vec3(dot(r0.xyz, w) + r0.w, dot(r1.xyz, w) + r1.w, dot(r2.xyz, w) + r2.w);
   vec3 n = normalize(vec3(dot(r0.xyz, facing), dot(r1.xyz, facing), dot(r2.xyz, facing)));
@@ -172,6 +250,11 @@ vec3 paintAt(int m, vec3 w, vec3 facing, float near) {
     if (kind == ${PAINT.faces}) { node = int(n.y > a.y ? b.y : n.y < -a.y ? b.w : b.z); continue; }
     if (kind == ${PAINT.split}) { int ax = int(a.y); node = int((ax == 0 ? q.x : ax == 1 ? q.y : q.z) < a.z ? b.y : b.z); continue; }
     if (kind == ${PAINT.near}) { node = int(near > 0.5 ? b.y : b.z); continue; }
+    // years of weather over another paint: the stain worked out here, then the paint under it (never in flat paint)
+    if (kind == ${PAINT.weathered}) {
+      if (uPaintFlat < 0.5) { int e = int(b.z); stain = stainOf(a, c, px(e), px(e + 2), q, n, cell); stained = px(int(c.x)).rgb; }
+      node = int(b.y); continue;
+    }
     // flat paint: a pattern is its commonest color alone (a clump paint's is its base), as a cel painter fills a shape
     if (uPaintFlat > 0.5) return px(int(kind == ${PAINT.clumps} ? c.z : c.x)).rgb;
     if (kind == ${PAINT.patches}) {

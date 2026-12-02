@@ -2,6 +2,13 @@ import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, ty
 import { FLAG, KIND, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
+import { CAUSTIC_LEAST, CAUSTIC_MOST, CAUSTIC_REFLECT } from '../caustics.ts'
+import { RUSTLE_BEAT, RUSTLE_BEATS, RUSTLE_UP, RUSTLE_WAY } from '../rustle.ts'
+
+/** How much more the ripples bend the lamps' light than their heights say: the swells are a hair high beside a cell, and by their true curve the light is hardly gathered at all. */
+export const GLINT_GAIN = 12
+/** How much brighter the thrown light is drawn than the engine's falloff leaves it: under the lamps' own light and on dark, damp stone it is otherwise lost. */
+export const GLINT_BRIGHT = 8
 
 /**
  * The spike's renderer: a bare WebGL 2 context that draws surfels (surfelData.ts) as hard-edged discs with a depth
@@ -294,6 +301,18 @@ flat out vec2 vDress;
 flat out vec3 vRestFacing;
 out vec3 vRest;
 mat4 bone(int j) { return mat4(texelFetch(uBones, ivec2(0, j), 0), texelFetch(uBones, ivec2(1, j), 0), texelFetch(uBones, ivec2(2, j), 0), texelFetch(uBones, ivec2(3, j), 0)); }
+// lod.ts \`lodRank\`, and rustle.ts \`rustled\`: the twins (change them together)
+float rankOf(uint i) {
+  uint h = (i ^ 61u) ^ (i >> 16);
+  h *= 9u; h ^= h >> 4; h *= 0x27d4eb2du; h ^= h >> 15;
+  return float(h >> 8) / 16777216.;
+}
+vec3 rustleOf(uint i, float by, float beat) {
+  float turn = rankOf(i ^ ${RUSTLE_WAY}u) * 6.2831853, h = rankOf(i ^ ${RUSTLE_BEAT}u);
+  float beats = 1. + floor(h * ${RUSTLE_BEATS.toFixed(1)});
+  float s = sin((beat * beats + h) * 6.2831853) * by;
+  return vec3(cos(turn) * s, sin(turn * 2.) * ${RUSTLE_UP.toFixed(3)} * s, sin(turn) * s);
+}
 void main() {
   // a surfel is four texels of the table (surfelData.ts)
   int id = gl_InstanceID + uFirst;
@@ -307,6 +326,9 @@ void main() {
   // a bone sized to nothing (a wall cut away, a spark not out) draws nothing
   if (dot(B[0].xyz, B[0].xyz) < 1e-8) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec3 c = (B * vec4(a.xyz, 1.)).xyz - uOrigin;
+  // a rustling bone (rustle.ts) carries how far its blobs tremble, as minus that, and where in its beat it is in its
+  // spare row: each surfel trembles on its own way and beat, from a hash of its number, so leaves never move in step
+  if (B[0].w < 0.) c += rustleOf(uint(id), -B[0].w, B[1].w);
   vec3 u0 = mat3(B) * b.xyz, v0 = mat3(B) * c4.xyz;
   // a cube's face is a square as big as its axes say, and only its outside is ever seen
   bool face = (kind & 15) == ${KIND.face};
@@ -798,6 +820,8 @@ float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHas
 uniform vec4 uWaterGrid;
 uniform vec2 uWaterCells;
 uniform float uWaterLevel, uCaustics, uRipple;
+// the lamps' light thrown back off the water (caustics.ts): how strong (0 for none) and how far from the water it lands
+uniform vec2 uGlints;
 out vec4 color;
 ${BAYER}
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
@@ -982,6 +1006,31 @@ void main() {
     float got = (fade * fade / (1. + d2 / r2)) * max(dot(n, to) * inversesqrt(max(d2, 1e-6)) * 0.8 + 0.2, 0.);
     if (got > 0.004 && uLampShadow > 0.) got *= mix(1., lampReaches(w, n, uLampAt[i].xyz), uLampShadow);
     light += uLampColor[i] * got * mix(1., open, 0.5);
+    // the same lamp seen in the water: its light thrown back up off the surface onto quay walls, posts and the underside
+    // of a bridge, gathered into bright lines and spread into dim patches by how the ripples curve where it bounces
+    // (the pixel twin of caustics.ts: a lens of focal length 1/(2·curvature), so 1/|1 + 2·throw·curvature|)
+    if (uGlints.x > 0. && uLampAt[i].y > uWaterLevel && w.y > uWaterLevel - uWaterGrid.z) {
+      vec3 seen = vec3(uLampAt[i].x, 2. * uWaterLevel - uLampAt[i].y, uLampAt[i].z) - w;
+      float s = (uWaterLevel - w.y) / min(seen.y, -1e-4);
+      vec3 hit = w + seen * clamp(s, 0., 1.);
+      float thrown = length(hit - w);
+      vec2 at = (hit.xz - uWaterGrid.xy) / uWaterGrid.z;
+      if (seen.y < -1e-4 && s > 0. && s < 1. && thrown < uGlints.y && all(greaterThan(at, vec2(1.))) && all(lessThan(at, uWaterCells - 1.))) {
+        vec2 uv = at / uWaterCells, e = 1. / uWaterCells;
+        float h = waterH(uv), hx0 = waterH(uv - vec2(e.x, 0.)), hx1 = waterH(uv + vec2(e.x, 0.)), hz0 = waterH(uv - vec2(0., e.y)), hz1 = waterH(uv + vec2(0., e.y));
+        // the sim leaves dry cells at exactly nothing: no bounce off a bank
+        if (h != 0. && hx0 != 0. && hx1 != 0. && hz0 != 0. && hz1 != 0.) {
+          float bend = (hx0 + hx1 + hz0 + hz1 - 4. * h) * uRipple / (uWaterGrid.z * uWaterGrid.z);
+          float focus = clamp(1. / max(abs(1. + 2. * thrown * bend * ${GLINT_GAIN.toFixed(3)}), 1e-3), ${CAUSTIC_LEAST.toFixed(3)}, ${CAUSTIC_MOST.toFixed(3)});
+          // as bright as the lamp is on the water where it bounces, fading over the reach: by the whole way there and
+          // back the engine's falloff leaves a lamp's reflection too faint to see on a wall a hand above the water
+          vec3 down = uLampAt[i].xyz - hit;
+          float g2 = dot(down, down), fade2 = max(1. - g2 / (r2 * 4.), 0.), near = 1. - thrown / uGlints.y;
+          float came = (fade2 * fade2 / (1. + g2 / r2)) * max(dot(n, seen) * inversesqrt(max(dot(seen, seen), 1e-6)) * 0.8 + 0.2, 0.);
+          light += uLampColor[i] * came * ${CAUSTIC_REFLECT.toFixed(3)} * uGlints.x * focus * near * near * ${GLINT_BRIGHT.toFixed(3)};
+        }
+      }
+    }
   }
   // light in steps: its strength is moved onto one of a few even steps (even to the eye, so by its root), with the
   // pattern between two steps if asked; and shade leans cool while full light leans warm, as a painted ramp does
@@ -2022,6 +2071,7 @@ export class SurfelView {
     gl.uniform1i(this.u(p, 'uBase'), 14)
     gl.uniform1f(this.u(p, 'uHasBase'), this.hasBase ? 1 : 0)
     gl.uniform1f(this.u(p, 'uCaustics'), w && look && this.simAt.length ? look.caustics : 0)
+    gl.uniform2f(this.u(p, 'uGlints'), w?.glints && this.simAt.length ? w.glints.strength : 0, w?.glints?.reach ?? 1)
     if (w) {
       gl.uniform4f(this.u(p, 'uWaterGrid'), w.x0, w.z0, w.cell, 0)
       gl.uniform2f(this.u(p, 'uWaterCells'), w.nx, w.nz)

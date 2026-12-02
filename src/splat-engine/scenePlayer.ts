@@ -1,5 +1,6 @@
 import type { Actor, PointLight } from './engine.ts'
 import type { Built } from './body.ts'
+import { Caustics } from './caustics.ts'
 import { castBy, glowGain } from './glow.ts'
 import { heavenBones, ownClouds, showHeavens } from './heavens.ts'
 import { PlayedWeather, SceneSkyEffect, type PlayedScene } from './playedScene.ts'
@@ -43,6 +44,8 @@ export interface PlayerHost {
   reshape(actor: Actor): void
   /** Sets the lights and the light from all round. */
   setLights(lights: PointLight[], ambient: number | readonly [number, number, number]): void
+  /** Sends a stretch of an actor's colors up again: where the lamps' light thrown off the water lands (`glints`). */
+  recolor?(actor: Actor, from?: number, to?: number): void
 }
 
 /** What a player is made with. */
@@ -81,6 +84,11 @@ export interface PlayerOptions {
   lights?: boolean
   /** More to do each frame, at two moments of the routine. */
   steps?: PlayerSteps
+  /**
+   * The scene's own cut, where its water asks for `caustics`: the lamps' light thrown back off the ripples is laid on its
+   * colors near the water each time the water is shaped (`wet`), through the host's `recolor`. Left out, none.
+   */
+  glints?: Actor
 }
 
 /** What a step is told: the moment's wind as it carries what falls, its level, the cloud over the scene (0 to 1) and the frame's own facts. */
@@ -124,6 +132,8 @@ export interface PlayerFrame {
   carrier?: (facts: StepFacts) => Skeleton | undefined
 }
 
+/** Each cut's caustics, made once: it keeps the cut's own colors to lay the light on afresh. */
+const glinted = new WeakMap<Actor, Caustics>()
 const weathers = new WeakMap<PlayedScene, Map<boolean, PlayedWeather>>()
 const effects = new WeakMap<PlayedScene, Map<SkyEffectId, SceneSkyEffect>>()
 /** How deep snow lies on each scene, 0 to 1: kept by the scene, so cutting it again at another detail does not melt it. */
@@ -155,9 +165,11 @@ export class ScenePlayer {
   private out = 0
   private moment: { t: number; sky: SkyState; wall: number; joined: boolean } | undefined
   private readonly cloudsDrawn: boolean
+  private readonly glint: { actor: Actor; caustics: Caustics } | undefined
+  private shone: { lights: PointLight[]; ambient: number | readonly [number, number, number] } | undefined
 
   /** `built` is the scene's cut, of which only its bones are asked. */
-  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, cloudsDrawn = false, fallsDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, cloudsDrawn = false, fallsDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps, glints }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
     this.drawsSurface = surface
     this.scene = scene
@@ -197,6 +209,13 @@ export class ScenePlayer {
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
+    // the lamps' light thrown off the ripples onto the quays and the bridge's underside (not off lava or a potion, which glow)
+    const plan = w?.plan
+    if (w && glints && plan?.caustics && !plan.lava && !plan.potion) {
+      let c = glinted.get(glints)
+      if (!c) glinted.set(glints, (c = new Caustics(glints.blobs, { level: plan.level, x0: plan.x0, z0: plan.z0, nx: plan.nx, nz: plan.nz, cell: plan.cell, wet: w.water.wet, ripple: plan.ripple }, plan.caustics, glints.glow, glints.seen)))
+      this.glint = { actor: glints, caustics: c }
+    }
     this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []).filter((_, i) => !(cloudsDrawn && i === 0) && !(fallsDrawn && (i === 1 || i === 2))), ...(this.effect && !effectDrawn ? [this.effect.actor] : [])]
   }
 
@@ -307,8 +326,13 @@ export class ScenePlayer {
   /** Sets the scene's lights for a time and a Glow setting: its own, its fires' as bright as they burn, the sky effect's. */
   light(t: number, glow: number, host: PlayerHost, shadows = false) {
     const d = this.dressed, lit = d.lights(t, shadows)
-    host.setLights(castBy([...(this.fire ? this.fire.shine(lit, t) : lit), ...(this.effect?.lights(this.out) ?? [])], glowGain(glow, d.finish.glow)), d.ambientAt?.(t) ?? d.ambient ?? 1)
+    const lights = castBy([...(this.fire ? this.fire.shine(lit, t) : lit), ...(this.effect?.lights(this.out) ?? [])], glowGain(glow, d.finish.glow)), ambient = d.ambientAt?.(t) ?? d.ambient ?? 1
+    host.setLights(lights, ambient)
+    this.shone = { lights, ambient }
   }
+
+  /** Puts the cut's own colors back where caustics were laid on them: when the player is done with it. */
+  release() { this.glint?.caustics.restore() }
 
   /** Shapes and colors the water's surface for a time, an eye and the last picture of what it mirrors: after a pose, a turn of the view, or a new picture in the mirror. */
   wet(t: number, eye: readonly [number, number, number], host: PlayerHost, mirror: MirrorImage | null = null) {
@@ -317,5 +341,10 @@ export class ScenePlayer {
     if (!this.drawsSurface) pond.at(t)
     else { pond.show(t, eye as [number, number, number], { mirror }); host.reshape(pond.surface) }
     if (pond.spray) host.reshape(pond.spray)
+    const g = this.glint
+    if (g && this.shone && host.recolor) {
+      g.caustics.cast(pond.water.h, this.shone.lights, this.shone.ambient)
+      host.recolor(g.actor, g.caustics.from, g.caustics.to)
+    }
   }
 }
