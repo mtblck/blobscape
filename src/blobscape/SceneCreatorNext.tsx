@@ -22,9 +22,9 @@ import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './d
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { AUTOSAVE_MS, fileName, fileText, newId, newestFirst, openShelf, readFile, type SavedScene, type Shelf } from './creator/store.ts'
 import { clock, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
-import { PlacedPoser, SIZE_RANGE, projectDark, type SceneProject } from '../splat-engine/project.ts'
+import { PlacedPoser, SIZE_RANGE, compileProject, projectDark, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { added, cardsFound, groundOf, heightAt, liftOn } from './creator/adding.ts'
+import { added, cardsFound, groundOf, heightAt, landSwapped, liftOn } from './creator/adding.ts'
 import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { isModel } from './creator/models.ts'
@@ -509,6 +509,16 @@ export function SceneCreatorNext() {
   useEffect(() => setDraft({}), [picked, project])
 
   const addProp = (id: string, kind: string) => {
+    if (kind === 'land') {
+      // another land under everything: each prop keeps its place and its lift and settles onto the new ground
+      if (!project) return
+      try {
+        const next = landSwapped(project, id, ground, groundOf(compileProject({ ...project, land: id }, libraryProp), spacing))
+        fresh.current = true
+        edit(next)
+      } catch (e) { setNote(`That land could not be swapped in: ${(e as Error).message}`) }
+      return
+    }
     const st = stage.current, r = box.current?.getBoundingClientRect()
     if (!project || !st || !r) return
     const g = groundAt(r.left + r.width / 2, r.top + r.height / 2, 0) ?? [0, 0, 0]
@@ -575,9 +585,9 @@ export function SceneCreatorNext() {
                   <label className="text-sm text-ink">Find a prop
                     <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} className="mt-1 block w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink" data-testid="creator-next-search" />
                   </label>
-                  <p className="mt-1 text-xs text-ink-faint">A tap sets one down where the middle of the view meets the land.</p>
+                  <p className="mt-1 text-xs text-ink-faint">A tap sets one down where the middle of the view meets the land. A land swaps what everything stands on.</p>
                 </div>
-                {found.filter((g) => g.id !== 'lands').map((g) => (
+                {found.map((g) => (
                   <div key={g.id}>
                     <h2 className="mb-2 text-sm font-semibold text-ink">{g.name}</h2>
                     <div className="grid grid-cols-3 gap-2">
