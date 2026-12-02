@@ -31,23 +31,20 @@
  * MP4); one finer than the art (a screen style, or clouds drawn smooth over the art) as another style is.
  * What falls is stepped, not posed, so rain and snow do not join at the loop's end.
  *
- * .github/workflows/loops.yml runs this on GitHub, a scene a job, for brand new scenes a push to
- * main left with no loop (scripts/loops-missing.mjs) or the ones asked for by hand, and opens a pull request
- * with the new loops.
+ * Only the engine page's gallery (`ENGINE_LOOPS`) plays loops now, and they are recorded by hand with this.
+ * Every scene's still picture (public/loops/<id>.png) is `npm run capture` (scripts/capture.mjs), which
+ * .github/workflows/captures.yml runs on GitHub.
  */
-import { chromium } from 'playwright-core'
-import { createServer } from 'node:http'
-import { readFileSync, existsSync, mkdirSync, statSync, writeFileSync, openSync, writeSync, closeSync, copyFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, openSync, writeSync, closeSync, copyFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { join, extname, dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { DIORAMAS } from '../src/blobscape/diorama/scenes.ts'
 import { loopTimes, leadIn } from '../src/blobscape/diorama/exportLoop.ts'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const dist = join(root, 'dist')
+import { startServer, launch, readyNew, root } from './capture-lib.mjs'
+
 const args = process.argv.slice(2)
 const flags = args.filter((a) => a.startsWith('--'))
 const [outArg, ...picked] = args.filter((a) => !a.startsWith('--'))
@@ -73,20 +70,9 @@ const SMOOTH_VIEW = { width: 1600, height: 1100 }
 /** A loop in another style: twice the gallery card's 410, so a card is sharp on a fine screen. */
 const SMOOTH_SIDE = 820
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json', '.wasm': 'application/wasm' }
-const server = createServer((req, res) => {
-  let file = join(dist, req.url.split('?')[0])
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html')
-  if (!existsSync(file)) { res.statusCode = 404; return res.end() }
-  res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream')
-  res.end(readFileSync(file))
-})
-const PORT = Number(process.env.PORT ?? 4182)
-await new Promise((r) => server.listen(PORT, r))
-const base = `http://localhost:${PORT}`
-
-const executablePath = process.env.CHROME_PATH || (existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'] })
+const served = await startServer(Number(process.env.PORT ?? 4182))
+const base = served.base
+const browser = await launch()
 
 const scenes = new Map(DIORAMAS.map((d) => [d.id, d]))
 const ids = picked.length ? picked : [...scenes.keys()]
@@ -177,11 +163,7 @@ async function recordNew(id) {
   address.set('offscreen', '1')
   await page.goto(`${base}/experiments/diorama/?${address}`)
   // ready once the scene is cut and played (no loading mark) and the art has a size; then hold still a moment for late effects
-  const ready = () => page.waitForFunction(() => {
-    const d = window.__dioramaNext, failed = document.querySelector('[data-testid=diorama-next-failed]')
-    if (failed) throw new Error(failed.textContent)
-    return !!d?.ready && !document.querySelector('[data-testid=diorama-next-loading]') && d.stage.info.art[0] > 2
-  }, null, { timeout: 300000, polling: 1000 })
+  const ready = () => readyNew(page)
   await ready()
   await page.waitForTimeout(1500)
   await ready()
@@ -219,5 +201,5 @@ await Promise.all(Array.from({ length: lanes }, async () => {
   }
 }))
 await browser.close()
-server.close()
+served.close()
 if (failed.length) { console.error(`not recorded: ${failed.join(' ')}`); process.exit(1) }
