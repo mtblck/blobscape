@@ -16,6 +16,9 @@ import { OPEN } from '../splat-engine/setting.ts'
 import { SkyEase, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
 import { WeatherControls } from './styles/SceneControls.tsx'
 import { described, type Diorama } from './diorama/scenes.ts'
+import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
+import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
+import { AUTOSAVE_MS, fileName, fileText, newId, newestFirst, openShelf, readFile, type SavedScene, type Shelf } from './creator/store.ts'
 import { clock, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
 import { SIZE_RANGE, projectDark, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
@@ -24,7 +27,7 @@ import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo
 import { creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { isModel } from './creator/models.ts'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
-import { START_LANDS, START_SCENES, nameFor, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
+import { START_LANDS, START_SCENES, nameFor, slug, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
 
 declare global {
   interface Window { __creatorNext?: { ready: boolean; stage: PixelStage; pieces: number; draw(t?: number): void; project(): SceneProject | undefined; pick(i: number | undefined): void } }
@@ -227,15 +230,17 @@ export function SceneCreatorNext() {
         if (pv) { const piece = joined.pieces[pv.i + 1]; if (piece) redrawnIn(sk, piece.bone, piece.bones, cp.props[pv.i].placed, pv.at) }
       },
     }
-    const keep = !!on.current && on.current.opened === openedRef.current
+    const keep = !!on.current && !fresh.current
     try { st.setScene(joined.scene, pixel, keep) } catch (e) { setFailed((e as Error).message); return }
     st.setExtras(player ? player.extras : [])
     on.current = { joined, project, opened: openedRef.current }
+    fresh.current = false
     preview.current = undefined
     setNote('')
     if (window.__creatorNext) Object.assign(window.__creatorNext, { ready: true, pieces: joined.pieces.length })
     if (offscreen) st.frame(0)
   }
+  const fresh = useRef(true)
   const openedRef = useRef(opened)
   openedRef.current = opened
 
@@ -295,6 +300,7 @@ export function SceneCreatorNext() {
   }, [style, size, zoom])
 
   const open = (o: Opened) => {
+    fresh.current = true
     setOpened(o)
     setHist(o.kind === 'project' ? begin(o.project) : undefined)
     setPicked(undefined)
@@ -304,6 +310,79 @@ export function SceneCreatorNext() {
     const [k, v] = queryFor(o)
     url.searchParams.set(k, v)
     history.replaceState(history.state, '', url.pathname + url.search)
+  }
+
+  // --- kept in the browser: a scene is kept from its first edit on, and again a moment after each change ---
+  const [shelf, setShelf] = useState<Shelf | null>()
+  const [savedList, setSavedList] = useState<SavedScene[]>([])
+  const [exportNote, setExportNote] = useState('')
+  const [exporting, setExporting] = useState<number>()
+  const [choice, setChoice] = useState<NextExportChoice>({ kind: 'mp4', fps: 24, side: 1080 })
+  const stopExport = useRef(false)
+  const savedId = opened.kind === 'project' && 'saved' in opened.from ? opened.from.saved : undefined
+  useEffect(() => {
+    let gone = false
+    openShelf().then(async (sh) => {
+      if (gone) return
+      setShelf(sh ?? null)
+      if (!sh) return
+      setSavedList(newestFirst(await sh.list()))
+      const id = new URLSearchParams(location.search).get('project')
+      const kept = id ? await sh.get(id) : undefined
+      if (kept && !gone) open({ kind: 'project', from: { saved: kept.id }, project: kept.project })
+    }, () => setShelf(null))
+    return () => { gone = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => {
+    // nothing is kept until a scene has been changed
+    if (!shelf || !project || !hist || (!savedId && !hist.past.length)) return
+    const timer = setTimeout(async () => {
+      const id = savedId ?? newId()
+      let picture: string | undefined
+      try { const st = stage.current; if (st && canvas.current) picture = pictureOf(st, canvas.current, 240).toDataURL('image/jpeg', 0.7) } catch { /* no picture */ }
+      try {
+        await shelf.put({ id, updated: Date.now(), project, picture })
+        await shelf.setLast(id)
+        setSavedList(newestFirst(await shelf.list()))
+      } catch { setNote('This browser would not keep the scene: save it as a file to keep it.'); return }
+      if (!savedId) {
+        setOpened((o) => (o.kind === 'project' ? { ...o, from: { saved: id } } : o))
+        const url = new URL(location.href)
+        url.searchParams.delete('scene'); url.searchParams.delete('land'); url.searchParams.set('project', id)
+        history.replaceState(history.state, '', url.pathname + url.search)
+      }
+    }, AUTOSAVE_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, shelf])
+  const openFile = async (f: File | undefined) => {
+    if (!f) return
+    const read = readFile(await f.text())
+    if (!read.project) { setExportNote(`Not opened: ${read.problems.slice(0, 3).join('; ') || 'not a Scene Creator file'}`); return }
+    const id = newId()
+    try { await shelf?.put({ id, updated: Date.now(), project: read.project }) } catch { /* opened all the same */ }
+    open({ kind: 'project', from: { saved: id }, project: read.project })
+    setExportNote(`Opened ${read.project.name}.`)
+  }
+  const saveFrame = async () => {
+    const st = stage.current
+    if (!st || !canvas.current) return
+    try { download(await frameOf(st, canvas.current, st.time, choice.side), exportName(slug(nameFor(opened)), style, 'frame', 'png'), 'image/png'); setExportNote('Saved this frame.') } catch (e) { setExportNote(`Not saved: ${(e as Error).message}`) }
+  }
+  const saveLoop = async () => {
+    const st = stage.current
+    if (!st || !canvas.current || exporting !== undefined) return
+    const at = st.time
+    stopExport.current = false
+    st.pause(); setExporting(0); setExportNote('')
+    try {
+      const bytes = await loopOf(st, canvas.current, shown.loop, choice, (share) => { setExporting(share); return !stopExport.current })
+      if (bytes) { download(bytes, exportName(slug(nameFor(opened)), style, 'loop', choice.kind), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the loop: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
+    } catch (e) { setExportNote(`The loop could not be exported: ${(e as Error).message}.${choice.kind === 'mp4' ? ' An animated PNG may work where a video does not.' : ''}`) }
+    setExporting(undefined)
+    st.frame(at)
+    if (!offscreen) st.play()
   }
 
   // --- the view: a tap picks, a drag on the picked prop slides it along the land, any other drag turns the view ---
@@ -427,6 +506,20 @@ export function SceneCreatorNext() {
                   </div>
                 </div>
                 <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Your scenes</h2>
+                  {shelf === null && <p className="text-sm text-ink-soft">This browser is not keeping scenes: save yours as a file from the Export tab.</p>}
+                  {shelf !== null && !savedList.length && <p className="text-sm text-ink-soft">A scene is kept here, in this browser, from the first change you make to it.</p>}
+                  <ul className="grid gap-1.5" data-testid="creator-next-saved">
+                    {savedList.map((sv) => (
+                      <li key={sv.id} className="flex items-center gap-2 text-sm">
+                        {sv.picture && <img src={sv.picture} alt="" width={48} height={36} className="h-9 w-12 rounded object-cover" />}
+                        <button type="button" className={`min-w-0 flex-1 cursor-pointer truncate text-left underline ${sv.id === savedId ? 'font-semibold text-ink' : 'text-ink-soft'}`} onClick={() => open({ kind: 'project', from: { saved: sv.id }, project: sv.project })}>{sv.project.name}</button>
+                        <Button small onClick={async () => { try { await shelf?.remove(sv.id); setSavedList(newestFirst((await shelf?.list()) ?? [])) } catch { /* still listed */ } }}>Delete</Button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
                   <h2 className="mb-2 text-sm font-semibold text-ink">Start from a scene</h2>
                   <div className="flex max-h-56 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-scenes">
                     {START_SCENES.map((d) => <Chip key={d.id} small active={opened.kind === 'project' ? 'scene' in opened.from && opened.from.scene === d.id : opened.scene === d.id} onClick={() => { const o = openingScene(d.id); if (o) open(o) }}>{d.label}</Chip>)}
@@ -516,6 +609,36 @@ export function SceneCreatorNext() {
                   const r = key === 'wind' ? (id ? windPicked(recipe, id as WindId) : recipe && { ...recipe, wind: undefined }) : weatherPicked(recipe, key, id as WeatherId | CloudId | undefined)
                   edit(lit(project, { recipe: r && Object.values(r).some((v) => v !== undefined) ? r : undefined }))
                 }} onOverhead={(on) => project && edit(lit(project, { recipe: overheadPicked(recipe, on) }))} calm={calm} prefix="creator-next" exposure={reach} />
+              </div>
+            ),
+          },
+          {
+            id: 'export', label: 'Export', content: (
+              <div className={TAB_SECTIONS}>
+                <div className="grid gap-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Chip small active={choice.kind === 'mp4'} onClick={() => setChoice({ ...choice, kind: 'mp4' })}>Video (MP4)</Chip>
+                    <Chip small active={choice.kind === 'png'} onClick={() => setChoice({ ...choice, kind: 'png', side: Math.min(choice.side, 720) })}>Animated PNG</Chip>
+                    {EXPORT_RATES.map((f) => <Chip key={f} small active={choice.fps === f} onClick={() => setChoice({ ...choice, fps: f })}>{f} a second</Chip>)}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {exporting !== undefined
+                      ? <Button small onClick={() => { stopExport.current = true }}>Stop</Button>
+                      : <Button small primary onClick={saveLoop} disabled={!on.current}>Export the loop</Button>}
+                    <Button small onClick={saveFrame} disabled={exporting !== undefined || !on.current}>Save this frame</Button>
+                  </div>
+                </div>
+                <div className="grid gap-2">
+                  <h2 className="text-sm font-semibold text-ink">The scene as a file</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button small disabled={!project} onClick={() => project && download(new Blob([fileText(project)], { type: 'application/json' }), fileName(project), 'application/json')}>Save as a file</Button>
+                    <label className="cursor-pointer rounded-lg border border-line px-3 py-1 text-sm text-ink hover:border-accent">Open a file
+                      <input type="file" accept=".json,application/json" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
+                    </label>
+                  </div>
+                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather. It opens here and in today's Scene Creator.</p>
+                </div>
+                <p role="status" className="text-xs text-ink-faint empty:hidden" data-testid="creator-next-export-note">{exporting !== undefined ? `Drawing the loop: ${Math.round(exporting * 100)}%` : exportNote}</p>
               </div>
             ),
           },
