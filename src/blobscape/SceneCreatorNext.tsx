@@ -1,7 +1,9 @@
+import type React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Chip, Slider } from '../shared/ui.tsx'
-import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
+import { TAB_SECTIONS } from '../shared/Workbench.tsx'
+import { ModeBar, panelId, tabId, useWorkspaceScreen, type Mode } from './sandbox/modes.tsx'
 import { useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import { SCENE_DETAIL } from '../splat-engine/styles/detail.ts'
@@ -39,6 +41,15 @@ const HALF_FOV = (20 * Math.PI) / 180
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
 /** How far a press may move and still be a tap, in CSS pixels. */
 const TAP = 6
+type CreatorMode = 'scene' | 'props' | 'arrange' | 'light' | 'style' | 'export'
+const MODES: Mode<CreatorMode>[] = [
+  { id: 'scene', name: 'Scene', note: '', icon: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6' },
+  { id: 'props', name: 'Props', note: '', icon: 'M4 7l8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10' },
+  { id: 'arrange', name: 'Arrange', note: '', icon: 'M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3' },
+  { id: 'light', name: 'Light', note: '', icon: 'M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10z' },
+  { id: 'style', name: 'Style', note: '', icon: 'M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.4-1-1.6-1-2.6 0-.8.6-1.3 1.5-1.3H16a5 5 0 0 0 5-5c0-4-4-7.5-9-7.5zM7.5 11h.01M10 7h.01M15 7h.01' },
+  { id: 'export', name: 'Export', note: '', icon: 'M12 3v12M7 10l5 5 5-5M4 19h16' },
+]
 /** The hours the Light tab offers. */
 const HOURS = [{ hour: 6.5, label: 'Dawn' }, { hour: 9, label: 'Morning' }, { hour: 12, label: 'Noon' }, { hour: 15, label: 'Afternoon' }, { hour: 18.5, label: 'Dusk' }, { hour: 22, label: 'Night' }]
 const DEG = Math.PI / 180
@@ -103,6 +114,15 @@ export function SceneCreatorNext() {
   const [note, setNote] = useState('')
   const [query, setQuery] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  const work = useRef<HTMLDivElement>(null)
+  useWorkspaceScreen(work)
+  const [mode, setModeState] = useState<CreatorMode>(() => MODES.find((m) => m.id === params.get('mode'))?.id ?? 'scene')
+  const setMode = (m: CreatorMode) => {
+    setModeState(m)
+    const url = new URL(location.href)
+    if (m === 'scene') url.searchParams.delete('mode'); else url.searchParams.set('mode', m)
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash)
+  }
   const canvas = useRef<HTMLCanvasElement>(null)
   const stage = useRef<PixelStage | undefined>(undefined)
   const worker = useRef<Worker | undefined>(undefined)
@@ -430,7 +450,7 @@ export function SceneCreatorNext() {
     if (!pr || !project) return
     const pv = preview.current
     if (pr.grab && pv) { edit(moved(project, pv.i, pv.at.at)); return }
-    if (pr.moved <= TAP) setPicked(propAt(e.clientX, e.clientY))
+    if (pr.moved <= TAP) { const i = propAt(e.clientX, e.clientY); setPicked(i); if (i !== undefined && mode !== 'arrange') setMode('arrange') }
   }
   useEffect(() => {
     const el = box.current
@@ -473,37 +493,20 @@ export function SceneCreatorNext() {
   const found = useMemo(() => cardsFound(query), [query])
   const status = failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
 
-  return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
-      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <h1 ref={heading} tabIndex={-1} className="font-display text-4xl text-ink outline-none">Scene Creator</h1>
-        <p className="max-w-xl text-sm text-ink-soft">
-          Being moved onto the new pixel renderer: scenes, props, arranging and styles work here so far. Light, export and your own
-          scenes are still on <a className="underline" href={href({ page: 'creator' })}>today's Scene Creator</a>.
-        </p>
-      </header>
-      <Workbench
-        viewLabel="The scene"
-        view={
-          <div ref={box} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}>
+  const view = (
+          <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}>
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={`${nameFor(opened)}, a scene being arranged`} role="img" />
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
             {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
             {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?engine=new&scene=${opened.scene}`}>Diorama</a>.</p>}
           </div>
-        }
-        status={<span role="status" data-testid="creator-next-status">{status}</span>}
-        tabsLabel="Scene Creator"
-        tabs={[
+  )
+  const tabs: { id: CreatorMode; label: string; content: React.ReactNode }[] = [
           {
             id: 'scene', label: 'Scene', content: (
               <div className={TAB_SECTIONS}>
                 <div>
                   <p className="mb-2 text-sm text-ink-soft">Open: <strong className="text-ink">{nameFor(opened)}</strong></p>
-                  <div className="flex items-center gap-2">
-                    <Button small onClick={() => setHist((h) => (h ? undo(h) : h))} disabled={!hist?.past.length}>Undo</Button>
-                    <Button small onClick={() => setHist((h) => (h ? redo(h) : h))} disabled={!hist?.future.length}>Redo</Button>
-                  </div>
                 </div>
                 <div>
                   <h2 className="mb-2 text-sm font-semibold text-ink">Your scenes</h2>
@@ -659,8 +662,44 @@ export function SceneCreatorNext() {
               </div>
             ),
           },
-        ]}
-      />
+        ]
+
+  return (
+    <div ref={work} className="flex h-[calc(100svh-3.5rem-1px)] min-h-[34rem] flex-col bg-paper"
+      onKeyDown={(ev) => {
+        if ((ev.target as HTMLElement).closest('input[type=text], input[type=search], textarea')) return
+        if ((ev.ctrlKey || ev.metaKey) && /^[zy]$/i.test(ev.key)) { ev.preventDefault(); setHist((h) => (h ? (ev.key.toLowerCase() === 'y' || ev.shiftKey ? redo(h) : undo(h)) : h)) }
+        if (project && picked !== undefined && (ev.key === 'Delete' || ev.key === 'Backspace') && ev.target === box.current) { edit(removed(project, picked)); setPicked(undefined) }
+        if (ev.key === 'Escape') setPicked(undefined)
+      }}>
+      <div className="flex min-w-0 flex-none items-center gap-x-4 px-4 py-1.5 lg:py-2.5">
+        <h1 ref={heading} tabIndex={-1} className="flex-none font-display text-2xl outline-none lg:text-3xl">Scene Creator</h1>
+        <p className="min-w-0 flex-1 truncate text-sm text-ink-muted"><span role="status" data-testid="creator-next-status">{status}</span><span className="max-lg:hidden"> · on the new renderer; <a className="underline" href={href({ page: 'creator' })}>today's Scene Creator</a></span></p>
+        {hist && (
+          <div className="flex flex-none gap-1.5">
+            <button type="button" onClick={() => setHist((h) => (h ? undo(h) : h))} disabled={!hist.past.length} title="Undo (Ctrl+Z)" data-testid="creator-next-undo" className="min-h-9 cursor-pointer rounded-full border border-rule bg-paper px-3 text-sm font-semibold hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-50">Undo</button>
+            <button type="button" onClick={() => setHist((h) => (h ? redo(h) : h))} disabled={!hist.future.length} title="Redo (Ctrl+Shift+Z)" data-testid="creator-next-redo" className="min-h-9 cursor-pointer rounded-full border border-rule bg-paper px-3 text-sm font-semibold hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-50">Redo</button>
+          </div>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:gap-3 lg:px-4 lg:pb-4">
+        <div className="order-3 flex-none lg:order-1 lg:flex lg:flex-col lg:gap-2">
+          <ModeBar mode={mode} setMode={setMode} base="creator-next" modes={MODES} label="Scene Creator modes" />
+        </div>
+        <section aria-label="Tools and settings" className="order-2 flex h-[38%] min-h-0 flex-none flex-col border-t border-rule bg-paper-sunk lg:h-auto lg:w-[22rem] lg:rounded-2xl lg:border">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+            {tabs.map((t) => (
+              <div key={t.id} role="tabpanel" id={panelId('creator-next', t.id)} aria-labelledby={tabId('creator-next', t.id)} hidden={t.id !== mode}>
+                <h2 className="mb-3 font-display text-xl max-lg:sr-only">{t.label}</h2>
+                {t.content}
+              </div>
+            ))}
+          </div>
+        </section>
+        <section aria-label="Scene" className="relative order-1 min-h-0 flex-1 overflow-hidden bg-black lg:order-3 lg:rounded-2xl lg:border lg:border-rule">
+          {view}
+        </section>
+      </div>
     </div>
   )
 }
