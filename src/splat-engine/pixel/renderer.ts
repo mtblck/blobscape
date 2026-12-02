@@ -2175,10 +2175,14 @@ export class SurfelView {
     if (me && me.count > 0 && me.out > 0.003) {
       const mp = this.meteorPass, n = Math.min(8, me.count), ends = new Float32Array(32), lights = new Float32Array(16)
       // a place round the sky is across the picture by how far it is from where the view faces
-      const across = (u: number) => { let d = (u - me.turn) % 1; if (d > 0.5) d -= 1; if (d < -0.5) d += 1; return (0.5 - d / 0.3) * width }
+      const round = (d: number) => { d %= 1; return d > 0.5 ? d - 1 : d < -0.5 ? d + 1 : d }
+      const across = (d: number) => (0.5 - d / 0.3) * width
       for (let i = 0; i < n; i++) {
         const o = i * 6
-        ends.set([across(me.streaks[o]), me.streaks[o + 1] * height, across(me.streaks[o + 2]), me.streaks[o + 3] * height], i * 4)
+        // the far end of its train is placed from its head, not by itself: a meteor right behind the view had its two
+        // ends put off opposite sides of the picture, a streak straight across it (Matt saw it, 2026-12-02)
+        const head = round(me.streaks[o] - me.turn), tail = head + round(me.streaks[o + 2] - me.streaks[o])
+        ends.set([across(head), me.streaks[o + 1] * height, across(tail), me.streaks[o + 3] * height], i * 4)
         lights.set([me.streaks[o + 4], me.streaks[o + 5]], i * 2)
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
