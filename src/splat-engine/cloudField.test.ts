@@ -1,47 +1,53 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLOUD_CELLS, CLOUD_FPS, cloudLevel, cloudsAt, runClouds } from './cloudField.ts'
+import { CLOUD_CELLS, CLOUD_COUNT, CLOUD_LEVEL, cloudIn, cloudsAt, planClouds } from './cloudField.ts'
 
-const run = runClouds(8, 3), N = CLOUD_CELLS
+const plan = planClouds(3), N = CLOUD_CELLS
+const share = (f: Uint8Array) => { let n = 0; for (const v of f) if (v / 255 > CLOUD_LEVEL) n++; return n / f.length }
 
-test('a loop of clouds is kept a few moments a second and reaches full somewhere', () => {
-  assert.equal(run.frames.length, 8 * CLOUD_FPS)
-  let most = 0
-  for (const f of run.frames) { assert.equal(f.length, N * N); for (const v of f) most = Math.max(most, v) }
-  assert.equal(most, 255)
+test('a sky has its clouds, the first few well apart, the same for a seed', () => {
+  assert.equal(plan.puffs.length, CLOUD_COUNT)
+  assert.deepEqual(planClouds(3), plan)
+  assert.notDeepEqual(planClouds(4).puffs[2], plan.puffs[2])
+  for (let i = 0; i < 3; i++) for (let j = 0; j < i; j++) assert.ok(Math.hypot(plan.puffs[i].x - plan.puffs[j].x, plan.puffs[i].z - plan.puffs[j].z) > 0.25)
 })
 
-test('the same seed gives the same sky', () => {
-  assert.deepEqual(runClouds(8, 3).frames[4], run.frames[4])
-  assert.notDeepEqual(runClouds(8, 4).frames[4], run.frames[4])
-})
-
-test('a cover is a level: about that share of the sky is over it, and a heavier cover holds the lighter one', () => {
-  const share = (level: number) => { let n = 0; for (const f of run.frames) for (const v of f) if (v / 255 >= level) n++; return n / (run.frames.length * N * N) }
-  let last = 2
-  for (const cover of [0.1, 0.3, 0.5, 0.8]) {
-    const level = cloudLevel(run, cover)
-    assert.ok(level < last, 'levels come down as cover goes up')
-    last = level
-    assert.ok(Math.abs(share(level) - cover) < 0.05, `${cover}: ${share(level)}`)
+test('with no cover there is no cloud, and more cover is more cloud', () => {
+  assert.equal(share(cloudsAt(plan, 0, 0)), 0)
+  let last = 0
+  for (const cover of [0.1875, 0.5, 1]) {
+    const now = share(cloudsAt(plan, cover, 0))
+    assert.ok(now > last + 0.03, `${cover}: ${now} after ${last}`)
+    last = now
   }
-  assert.ok(share(cloudLevel(run, 0)) < 0.001)
+  assert.ok(last > 0.5, `the heaviest cover is ${last} of the sky`)
 })
 
-test('the loop joins and the sky is smooth from cell to cell', () => {
-  const n = run.frames.length
-  const jump = (a: Uint8Array, b: Uint8Array) => { let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m }
-  let most = 0
-  for (let k = 0; k + 1 < n; k++) most = Math.max(most, jump(run.frames[k], run.frames[k + 1]))
-  assert.ok(most > 0 && jump(run.frames[n - 1], run.frames[0]) <= most * 1.3)
-  const f = run.frames[3]
+test('clouds come in one after another, and one that is in stays as the cover rises', () => {
+  assert.equal(cloudIn(0, 0), 0)
+  assert.equal(cloudIn(0, 1 / CLOUD_COUNT), 1)
+  assert.equal(cloudIn(5, 5 / CLOUD_COUNT), 0)
+  assert.ok(cloudIn(5, 5.5 / CLOUD_COUNT) > 0.4 && cloudIn(5, 5.5 / CLOUD_COUNT) < 0.6)
+  // the cells that are cloud under a light cover are still cloud under a heavier one
+  const few = cloudsAt(plan, 0.1875, 0).slice(), more = cloudsAt(plan, 0.5, 0)
+  for (let i = 0; i < few.length; i++) if (few[i] / 255 > CLOUD_LEVEL && !(more[i] >= few[i])) assert.fail(`cell ${i} lost cloud`)
+})
+
+test('a cloud stays where it is as the loop plays: it only billows, and the loop joins', () => {
+  const a = cloudsAt(plan, 0.5, 0).slice(), b = cloudsAt(plan, 0.5, 0.5).slice(), c = cloudsAt(plan, 0.5, 1)
+  assert.deepEqual(c, a)
+  let moved = 0, kept = 0, was = 0
+  for (let i = 0; i < a.length; i++) {
+    moved = Math.max(moved, Math.abs(a[i] - b[i]))
+    if (a[i] / 255 > CLOUD_LEVEL + 0.2) { was++; if (b[i] / 255 > CLOUD_LEVEL) kept++ }
+  }
+  assert.ok(moved > 2, 'it moves')
+  assert.ok(kept / was > 0.97, `${kept} of ${was} cells well inside a cloud are still cloud half a loop on`)
+})
+
+test('the field is smooth from cell to cell', () => {
+  const f = cloudsAt(plan, 1, 0.3)
   let step = 0
-  for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) step = Math.max(step, Math.abs(f[z * N + x] - f[z * N + ((x + 1) % N)]))
-  assert.ok(step < 70, `a step of ${step}`)
-})
-
-test('between kept moments it is blended', () => {
-  const half = cloudsAt(run, 0.5 / CLOUD_FPS), i = 1000
-  assert.ok(Math.abs(half[i] - (run.frames[0][i] + run.frames[1][i]) / 2) <= 1)
-  assert.deepEqual(cloudsAt(run, 8 + 1), cloudsAt(run, 1))
+  for (let z = 0; z < N; z++) for (let x = 0; x + 1 < N; x++) step = Math.max(step, Math.abs(f[z * N + x] - f[z * N + x + 1]))
+  assert.ok(step < 60, `a step of ${step}`)
 })

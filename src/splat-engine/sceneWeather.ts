@@ -6,7 +6,7 @@ import { compileScene, type CompiledScene } from './sceneDoc.ts'
 import type { SceneWater } from './sceneWater.ts'
 import { CLOUD_COLORS, FLASH_SKY, WEATHERS, WIND_WAY, aboveView, cloudBase, windAt, WEATHER_COLORS, isClear, showWeather, skyUnder, weatherBones, weatherDocs, type SkyState, type WeatherBones } from './skyRecipes.ts'
 import { buildVoxels } from './voxel.ts'
-import { CLOUD_CELLS, cloudLevel, cloudsAt, runClouds, type CloudRun } from './cloudField.ts'
+import { CLOUD_CELLS, CLOUD_LEVEL, cloudsAt, planClouds, type CloudPlan } from './cloudField.ts'
 import { followSnow, makeSnowCover, pileSnow, warmthOf, type Lying, type SnowCover } from './snowCover.ts'
 import type { Bone, Skeleton } from './rig.ts'
 import { ownClouds, type HeavensDoc } from './heavens.ts'
@@ -89,8 +89,8 @@ export interface CloudSky {
   share: number
 }
 
-/** The share of the sky that is cloud under the heaviest cover, how far out the clouds reach beside what falls, and how tall they heap for a view. */
-const COVER_MOST = 0.92, CLOUD_REACH = 1.6, CLOUD_THICK = 0.2
+/** How far out the clouds reach beside what falls, and how tall they heap for a view. */
+const CLOUD_REACH = 1.6, CLOUD_THICK = 0.2
 
 export class SceneWeather {
   /** The clouds, the rain, the snow, then the snow lying: drawn in the scene's world as `extras`. */
@@ -109,7 +109,7 @@ export class SceneWeather {
   private shaded = [-1, -1]
   /** The height rain and snow come in at. */
   private readonly top: number
-  private readonly sim: { loop: number; view: Orbit; colors: readonly string[]; run?: CloudRun; cells?: Uint8Array }
+  private readonly sim: { loop: number; view: Orbit; colors: readonly string[]; plan?: CloudPlan; cells?: Uint8Array }
 
   /** Whether the clouds are drawn over the scene; without them rain and snow come in from over the top of the picture. */
   readonly overhead: boolean
@@ -193,22 +193,23 @@ export class SceneWeather {
   }
 
   /**
-   * The clouds simulated (cloudField.ts) as they stand at `t` seconds under a sky, for a host that draws them itself in
-   * place of the cloud actor: nothing where no cloud is out or none is drawn overhead. The loop is played when first asked for.
+   * The clouds (cloudField.ts) as they stand at `t` seconds under a sky, for a host that draws them itself in place of
+   * the cloud actor: nothing where the sky has no cloud or none is drawn overhead. Only the weather's or the cover's
+   * clouds: with no weather picked there are none, whatever clouds the scene was written with (Matt, 2026-12-02).
    */
   clouds(t: number, s: SkyState): CloudSky | undefined {
-    const cover = this.overhead ? Math.max(s.clouds, this.own) : 0
+    const cover = this.overhead ? s.clouds : 0
     if (cover <= 0.004) return undefined
-    const m = this.sim, v = m.view
-    m.run ??= runClouds(m.loop)
-    m.cells = cloudsAt(m.run, t, m.cells)
+    const m = this.sim, v = m.view, share = (((t / m.loop) % 1) + 1) % 1
+    m.plan ??= planClouds()
+    m.cells = cloudsAt(m.plan, cover, share, m.cells)
     const shade = (hex: string): [number, number, number] => {
       const g = skyUnder([parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)], { ...s, lightning: 0 })
       return [g[0] / 255, g[1] / 255, g[2] / 255]
     }
     return {
-      cells: m.cells, size: CLOUD_CELLS, level: cloudLevel(m.run, cover * COVER_MOST), at: [v.target[0], v.target[2]], half: Math.max(0.8, v.distance * 0.45) * CLOUD_REACH,
-      base: cloudBase(v), thick: v.distance * CLOUD_THICK, top: shade(m.colors[0]), under: shade(m.colors[1]), share: (((t / m.loop) % 1) + 1) % 1,
+      cells: m.cells, size: CLOUD_CELLS, level: CLOUD_LEVEL, at: [v.target[0], v.target[2]], half: Math.max(0.8, v.distance * 0.45) * CLOUD_REACH,
+      base: cloudBase(v), thick: v.distance * CLOUD_THICK, top: shade(m.colors[0]), under: shade(m.colors[1]), share,
     }
   }
 

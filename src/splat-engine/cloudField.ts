@@ -1,34 +1,28 @@
 /**
- * Clouds, simulated: the water a sky holds as cloud, on a square grid seen from above. Warm air rises in thermals,
- * each at its own place and its own moment in the loop, and where one rises cloud forms over it; the air it stands in
- * turns slowly in a few wide eddies and carries the cloud along, so heaps are drawn out, lean into one another and
- * break up; and all the while it thins out and dries away. Everything that drives it repeats once a loop and all of it
- * fades, so after a warm run the sky itself repeats: one loop is kept, a few moments a second, and blended between.
+ * Clouds over a scene, as a field seen from above: how much cloud stands over each cell of a square grid. A sky has
+ * `CLOUD_COUNT` clouds, each with its own place (dealt so the first few stand well apart and later ones fill between
+ * them) and its own heap of rounded lobes. A cloud that is in the sky stays in it: nothing forms and dries away as it
+ * plays (Matt, 2026-12-02: the first, with thermals that came and went, had clouds appearing and vanishing every few
+ * seconds). What changes is the cover: as it rises the clouds come in one after another, each growing out from its
+ * core, and as it falls they go the same way, last in first out. While a cloud stands its lobes drift a little about
+ * their places, once a loop, so it billows without going anywhere.
  *
- * How much of the sky is cloud is not played again for each cover: one field serves them all. A cover is a level
- * (`cloudLevel`): cloud stands wherever the field is over it, and heaps higher the further over it is, so as a cover
- * comes on clouds grow out from their cores and join. Pure: no drawing here (the pixel renderer marches it, `CLOUD_FRAG`).
+ * Pure: no drawing here (the pixel renderer marches the field, `CLOUD_FRAG`).
  */
 
-/** Cells along a side of the grid, and the moments kept a second. */
-export const CLOUD_CELLS = 64, CLOUD_FPS = 4
+/** Cells along a side of the grid, the clouds a sky has, and the field's value cloud stands over. */
+export const CLOUD_CELLS = 64, CLOUD_COUNT = 16, CLOUD_LEVEL = 0.3
 
-/** Steps between kept moments, and loops run before the kept one. */
-const SUB = 3, WARM = 2
-/** How long cloud lasts (seconds), how fast it spreads (grids² a second) and how fast the eddies turn the air (grids a second). */
-const LAST = 5, SPREAD = 0.0002, TURN = 0.02
-/** Seconds between thermals over one spot of the sky, the eddies, and the cover levels worked out. */
-const EVERY = 0.12, EDDIES = 4, LEVELS = 64
-
-/** One loop of a sky's clouds. */
-export interface CloudRun {
-  /** The loop's length in seconds. */
-  loop: number
-  /** The moments kept: `CLOUD_CELLS`² bytes each, a row of x after a row of x along z. */
-  frames: Uint8Array[]
-  /** The field's value (0 to 1) that a share of the sky lies over, for shares from none to all in `LEVELS` steps. */
-  levels: Float32Array
+/** One cloud: where its middle is on the grid (0 to 1 each way) and the lobes it is heaped from. */
+export interface CloudPuff {
+  x: number
+  z: number
+  /** Each lobe: its place from the cloud's middle, its radius, how much cloud it holds, and where in the loop its drift starts. */
+  lobes: { dx: number; dz: number; r: number; much: number; phase: number }[]
 }
+
+/** A sky's clouds, in the order they come in. */
+export interface CloudPlan { puffs: CloudPuff[] }
 
 const hash = (a: number, b: number, c: number) => {
   let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca6b) ^ Math.imul(c | 0, 0xc2b2ae35)) >>> 0
@@ -37,94 +31,62 @@ const hash = (a: number, b: number, c: number) => {
   return ((h ^ (h >>> 15)) >>> 0) / 4294967296
 }
 
-const wrapped = (d: number) => { d = Math.abs(d) % 1; return d > 0.5 ? 1 - d : d }
-
-/** Plays one loop of a sky's clouds, `loop` seconds long, from a seed: the same seed and loop give the same sky. */
-export function runClouds(loop: number, seed = 1): CloudRun {
-  const N = CLOUD_CELLS, kept = Math.max(2, Math.round(loop * CLOUD_FPS)), steps = kept * SUB, dt = loop / steps, tau = Math.PI * 2
-  // thermals: where, when in the loop, how long, how wide and how strong; a few are big and long, most small
-  const count = Math.max(8, Math.round(loop / EVERY))
-  const thermals = Array.from({ length: count }, (_, j) => {
-    const big = hash(seed, j, 1) < 0.25
-    return { x: hash(seed, j, 2), z: hash(seed, j, 3), when: hash(seed, j, 4), long: Math.min(0.9, ((big ? 5 : 2.5) + 3 * hash(seed, j, 5)) / loop), wide: (big ? 0.05 : 0.025) + 0.02 * hash(seed, j, 6), much: (big ? 1 : 0.6) + 0.4 * hash(seed, j, 7) }
-  })
-  // eddies: a stream function of a few waves, each a whole number across the grid and sliding a whole number of times a loop
-  const eddies = Array.from({ length: EDDIES }, (_, j) => ({
-    kx: 1 + Math.floor(hash(seed, j, 11) * 2), kz: 1 + Math.floor(hash(seed, j, 12) * 2), px: hash(seed, j, 13), pz: hash(seed, j, 14), slide: hash(seed, j, 15) < 0.5 ? -1 : 1, much: 0.6 + 0.4 * hash(seed, j, 16),
-  }))
-  let c = new Float32Array(N * N), next = new Float32Array(N * N)
-  const feed = new Float32Array(N * N)
-  const at = (f: Float32Array, x: number, z: number) => {
-    const fx = x - Math.floor(x), fz = z - Math.floor(z), x0 = ((Math.floor(x) % N) + N) % N, z0 = ((Math.floor(z) % N) + N) % N, x1 = (x0 + 1) % N, z1 = (z0 + 1) % N
-    return (f[z0 * N + x0] * (1 - fx) + f[z0 * N + x1] * fx) * (1 - fz) + (f[z1 * N + x0] * (1 - fx) + f[z1 * N + x1] * fx) * fz
-  }
-  const step = (s: number) => {
-    const share = (s % steps) / steps
-    feed.fill(0)
-    for (const h of thermals) {
-      const since = (((share - h.when) % 1) + 1) % 1
-      if (since > h.long) continue
-      const much = h.much * Math.sin((since / h.long) * Math.PI) ** 2, reach = Math.ceil(h.wide * 2.5 * N)
-      const cx = Math.floor(h.x * N), cz = Math.floor(h.z * N)
-      for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
-        const x = (((cx + dx) % N) + N) % N, z = (((cz + dz) % N) + N) % N
-        const d = Math.hypot(wrapped((x + 0.5) / N - h.x), wrapped((z + 0.5) / N - h.z)) / h.wide
-        if (d < 2.5) feed[z * N + x] += much * Math.exp(-d * d)
-      }
+/** Plans a sky's clouds from a seed: the same seed gives the same sky. */
+export function planClouds(seed = 1): CloudPlan {
+  const puffs: CloudPuff[] = []
+  for (let i = 0; i < CLOUD_COUNT; i++) {
+    // each takes the best of a handful of places: the one furthest from the clouds before it, so the first few are well apart
+    let best = [0.5, 0.5], room = -1
+    for (let k = 0; k < 24; k++) {
+      const x = 0.14 + 0.72 * hash(seed, i * 32 + k, 1), z = 0.14 + 0.72 * hash(seed, i * 32 + k, 2)
+      let near = Infinity
+      for (const p of puffs) near = Math.min(near, Math.hypot(p.x - x, p.z - z))
+      // (the first stands near the middle, where a view looks)
+      if (!puffs.length) near = -Math.hypot(x - 0.5, z - 0.42)
+      if (near > room) { room = near; best = [x, z] }
     }
-    for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) {
-      // the air's way here, from the eddies' stream function (so it neither gathers nor thins the cloud)
-      const u = (x + 0.5) / N, w = (z + 0.5) / N
-      let vx = 0, vz = 0
-      for (const e of eddies) {
-        const a = (e.kx * u + e.px + e.slide * share) * tau, b = (e.kz * w + e.pz) * tau
-        vx += e.much * Math.sin(a) * Math.cos(b) * e.kz
-        vz -= e.much * Math.cos(a) * Math.sin(b) * e.kx
-      }
-      // carried from upwind
-      const from = at(c, x - vx * TURN * dt * N, z - vz * TURN * dt * N)
-      const i = z * N + x, l = c[z * N + ((x + N - 1) % N)], r = c[z * N + ((x + 1) % N)], d = c[(((z + N - 1) % N) * N) + x], f = c[(((z + 1) % N) * N) + x]
-      next[i] = from + dt * (SPREAD * N * N * (l + r + d + f - 4 * c[i]) - from / LAST + feed[i] / LAST)
-    }
-    const swap = c; c = next; next = swap
+    // later clouds are bigger, since they are there to close the sky
+    const size = (0.075 + 0.03 * hash(seed, i, 3)) * (i >= CLOUD_COUNT / 2 ? 1.35 : 1)
+    const count = 4 + Math.floor(hash(seed, i, 4) * 3)
+    const lobes = Array.from({ length: count }, (_, j) => {
+      // one in the middle, the rest round it, wider than deep so a cloud is longer than it is thick
+      const a = hash(seed, i * 16 + j, 5) * Math.PI * 2, out = j ? size * (0.55 + 0.5 * hash(seed, i * 16 + j, 6)) : 0
+      return { dx: Math.cos(a) * out * 1.25, dz: Math.sin(a) * out * 0.8, r: size * (j ? 0.5 + 0.35 * hash(seed, i * 16 + j, 7) : 0.85), much: j ? 0.55 + 0.35 * hash(seed, i * 16 + j, 8) : 1, phase: hash(seed, i * 16 + j, 9) }
+    })
+    puffs.push({ x: best[0], z: best[1], lobes })
   }
-  for (let s = 0; s < steps * WARM; s++) step(s)
-  const raw: Float32Array[] = []
-  for (let s = 0; s < steps; s++) {
-    if (s % SUB === 0) raw.push(c.slice())
-    step(s)
-  }
-  // sized to the most there ever is, and the level each share of the sky lies over, from every kept moment together
-  let most = 1e-6
-  for (const f of raw) for (let i = 0; i < f.length; i++) most = Math.max(most, f[i])
-  const counts = new Uint32Array(256)
-  const frames = raw.map((f) => {
-    const b = new Uint8Array(f.length)
-    for (let i = 0; i < f.length; i++) { b[i] = Math.round(Math.sqrt(f[i] / most) * 255); counts[b[i]]++ }
-    return b
-  })
-  const all = frames.length * N * N, levels = new Float32Array(LEVELS + 1)
-  // how many cells are at each value or over it
-  const above = new Float64Array(257)
-  for (let v = 255; v >= 0; v--) above[v] = above[v + 1] + counts[v]
-  for (let k = 0; k <= LEVELS; k++) {
-    // the lowest value that no more than this share of the sky reaches
-    let v = 0
-    while (v < 256 && above[v] > (k / LEVELS) * all) v++
-    levels[k] = v / 255
-  }
-  return { loop, frames, levels }
+  return { puffs }
 }
 
-/** The clouds as they stand at `t` seconds, written into `into` (`CLOUD_CELLS`² bytes). */
-export function cloudsAt(run: CloudRun, t: number, into: Uint8Array = new Uint8Array(CLOUD_CELLS * CLOUD_CELLS)): Uint8Array {
-  const n = run.frames.length, at = ((((t / run.loop) % 1) + 1) % 1) * n, a = Math.floor(at) % n, f = at - Math.floor(at), A = run.frames[a], B = run.frames[(a + 1) % n]
-  for (let i = 0; i < into.length; i++) into[i] = A[i] + (B[i] - A[i]) * f + 0.5
+/** How much of cloud `i` is in the sky under `cover` (0 none of the sky, 1 all of it): they come in one after another. */
+export function cloudIn(i: number, cover: number): number {
+  const p = Math.min(1, Math.max(0, cover * CLOUD_COUNT - i))
+  return p * p * (3 - 2 * p)
+}
+
+/**
+ * The clouds as they stand under `cover` with `share` of the loop gone by (0 to 1), written into `into`
+ * (`CLOUD_CELLS`² bytes, a row of x after a row of x along z): cloud stands where a cell is over `CLOUD_LEVEL`, and
+ * heaps higher the further over.
+ */
+export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Uint8Array = new Uint8Array(CLOUD_CELLS * CLOUD_CELLS), sum = new Float32Array(CLOUD_CELLS * CLOUD_CELLS)): Uint8Array {
+  const N = CLOUD_CELLS
+  sum.fill(0)
+  plan.puffs.forEach((puff, i) => {
+    const there = cloudIn(i, cover)
+    if (there <= 0) return
+    for (const l of puff.lobes) {
+      // it grows out from its core as it comes in, and drifts a little about its place once a loop
+      const turn = (share + l.phase) * Math.PI * 2, r = l.r * (0.45 + 0.55 * there)
+      const x = puff.x + l.dx * there + Math.sin(turn) * l.r * 0.16, z = puff.z + l.dz * there + Math.cos(turn) * l.r * 0.12
+      const reach = Math.ceil(r * 2.4 * N), cx = Math.floor(x * N), cz = Math.floor(z * N)
+      for (let gz = Math.max(0, cz - reach); gz <= Math.min(N - 1, cz + reach); gz++) for (let gx = Math.max(0, cx - reach); gx <= Math.min(N - 1, cx + reach); gx++) {
+        const d2 = (((gx + 0.5) / N - x) ** 2 + ((gz + 0.5) / N - z) ** 2) / (r * r)
+        if (d2 < 5.8) sum[gz * N + gx] += l.much * there * Math.exp(-d2)
+      }
+    }
+  })
+  // lobes that overlap heap up, but only so far
+  for (let i = 0; i < into.length; i++) into[i] = Math.round((1 - Math.exp(-sum[i] * 1.5)) * 255)
   return into
-}
-
-/** The level the field is cut at for `cover` of the sky to be cloud (0 none, 1 all): cloud stands where the field is over it. */
-export function cloudLevel(run: CloudRun, cover: number): number {
-  const at = Math.min(1, Math.max(0, cover)) * LEVELS, a = Math.floor(at), b = Math.min(LEVELS, a + 1)
-  return run.levels[a] + (run.levels[b] - run.levels[a]) * (at - a)
 }

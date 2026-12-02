@@ -759,7 +759,7 @@ export class PixelStage {
     v.draw(w, h, s.origin, b, unit, {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
-      clouds: this.clouds,
+      clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,
       meteors: this.meteors && { ...this.meteors, turn: rocked / 360 },
       aurora: this.aurora && this.aurora.out > 0 ? { rows: this.aurora.rows, bands: AURORA_BANDS, points: AURORA_POINTS, out: this.aurora.out, turn: rocked / 360, share: this.aurora.share, colors: this.aurora.colors ?? AURORA_SHADES } : undefined,

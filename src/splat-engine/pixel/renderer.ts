@@ -71,9 +71,11 @@ export interface Finish {
    * The clouds over the scene (cloudField.ts): how much cloud stands over each cell of a square grid (a byte a cell),
    * the level cloud stands over, where the grid lies (its middle x and z, half its side), the height of the clouds' flat
    * undersides, how tall the tallest heap is, their colors underneath and on top (sRGB 0 to 1) and the share of the loop
-   * gone by. Marched a pixel at a time and laid over the picture where the scene is not in front.
+   * gone by. Marched into a picture of their own and laid softly over the finished one, where the scene is not in front;
+   * `scale` is the device pixels an art pixel covers, and with no screen style the canvas is then that many times the
+   * art's size, so the clouds are smooth where the art is in pixels.
    */
-  clouds?: { cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number }
+  clouds?: { scale: number; cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number }
   /**
    * What falls, simulated (fallSim.ts `Fall.write`): eight numbers a particle (where it is, where its tail ends, which
    * it is and its own number) and how many.
@@ -548,20 +550,23 @@ void main() {
   color = vec4(sum, min(1., glow) * 0.5);
 }`
 
-// The clouds, marched: each pixel's line of sight is walked through the slab the clouds stand in, from their tops down
-// to their flat undersides or to the scene, whichever comes first. Cloud stands over a spot where the simulated field
-// is over the cover's level and heaps higher the further over it is, its edges eaten into by noise that rides with the
-// world; each step is lit by how high in its heap it is and by how much cloud lies toward the sun, in a few flat tones.
+// The clouds, marched into a picture of their own: each pixel's line of sight is walked through the slab the clouds
+// stand in, from their tops down to their flat undersides, whatever of the scene is in the way. Cloud stands over a
+// spot where the field is over its level and heaps higher the further over it is; how much cloud there is at a point
+// falls away gently toward a heap's top and its sides and is broken up by noise that rides with the world, so an edge
+// is a thinning veil, not a line. Each step is lit by how high in its heap it is and how much cloud lies toward the sun.
+// Beside the picture goes how far along the slab the cloud a pixel sees lies, for hiding it behind the scene later.
 const CLOUD_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
-uniform sampler2D uDepthMap, uCells;
+uniform sampler2D uCells;
 uniform vec3 uRight, uUp, uFwd, uOrigin, uUnder, uTop, uSunWay;
 uniform vec2 uHalf;
 uniform vec4 uBox;
-uniform float uUnit, uDepth, uLevel, uBase, uThick, uShare;
-out vec4 color;
+uniform float uUnit, uLevel, uBase, uThick, uShare;
+layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 where;
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
   vec3 i = floor(x), f = fract(x);
@@ -572,54 +577,92 @@ float noise(vec3 x) {
 // how much cloud there is at a point, 0 to 1
 float cloud(vec3 q) {
   float y = (q.y - uBase) / uThick;
-  if (y < 0. || y > 1.1) return 0.;
+  if (y < -0.04 || y > 1.15) return 0.;
   vec2 u = (q.xz - uBox.xy) / uBox.z;
-  float edge = 1. - smoothstep(0.72, 1., length(u));
-  float over = (texture(uCells, u * 0.5 + 0.5).r - uLevel) / max(0.12, 1. - uLevel) * edge;
+  float edge = 1. - smoothstep(0.75, 1., length(u));
+  float over = (texture(uCells, u * 0.5 + 0.5).r - uLevel) / (1. - uLevel) * edge;
   if (over <= 0.) return 0.;
-  // a heap's height: quick to stand up, slow to its full height
-  float tall = 1. - pow(1. - min(1., over * 1.8), 2.5);
-  vec3 p = q * (2.6 / uThick) + 0.35 * vec3(sin(uShare * 6.2831853), 0., cos(uShare * 6.2831853));
-  float n = 0.65 * noise(p) + 0.35 * noise(p * 2.3 + 7.);
-  return smoothstep(0., 0.14, tall - y - (n - 0.5) * 0.5 * (0.35 + y)) * smoothstep(0., 0.05, y + 0.02);
+  // a heap's height: quick to stand up, round on top
+  float tall = 1. - pow(1. - min(1., over * 1.7), 2.4);
+  // billows, three sizes of them, drifting a little round and back once a loop
+  vec3 p = q * (1.7 / uThick) + 0.3 * vec3(sin(uShare * 6.2831853), 0., cos(uShare * 6.2831853));
+  float n = 0.62 * noise(p) + 0.3 * noise(p * 2.3 + 7.) + 0.08 * noise(p * 5.1 + 13.);
+  // more cloud the deeper inside the heap, thinning to nothing at its top and sides; its underside is soft too
+  float inside = tall - y + (n - 0.5) * 1.1 * (0.3 + y);
+  return clamp(inside * 2.8, 0., 1.) * smoothstep(-0.04, 0.1, y) * smoothstep(0., 0.3, over);
 }
 void main() {
-  if (abs(uFwd.y) < 0.02) discard;
+  color = vec4(0.);
+  where = vec4(0.);
+  if (abs(uFwd.y) < 0.02) return;
   vec2 s = gl_FragCoord.xy - uHalf;
   vec3 o = uOrigin + (uRight * s.x + uUp * s.y) * uUnit;
-  float z = texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r;
-  float reach = z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth;
-  float a = (uBase + uThick * 1.1 - o.y) / uFwd.y, b = (uBase - o.y) / uFwd.y;
-  float from = min(a, b), to = min(max(a, b), reach);
-  if (to <= from) discard;
-  const int STEPS = 20;
+  float a = (uBase + uThick * 1.15 - o.y) / uFwd.y, b = (uBase - uThick * 0.04 - o.y) / uFwd.y;
+  float from = min(a, b), to = max(a, b);
+  const int STEPS = 48;
   float dl = (to - from) / float(STEPS);
-  // each pixel starts a different share of a step in, so steps do not show as bands
+  // each pixel starts a different share of a step in, so the steps do not show as bands (the grain that leaves is
+  // smoothed away where the picture is laid over)
   float start = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   vec3 sum = vec3(0.);
-  float through = 1.;
+  float through = 1., along = 0.;
   for (int i = 0; i < STEPS; i++) {
-    vec3 q = o + uFwd * (from + (float(i) + start) * dl);
+    float t = (float(i) + start) / float(STEPS);
+    vec3 q = o + uFwd * (from + t * (to - from));
     float d = cloud(q);
     if (d <= 0.001) continue;
     float cover = 1. - exp(-d * 9. * dl / uThick);
     float y = clamp((q.y - uBase) / uThick, 0., 1.);
-    float shadowed = cloud(q + uSunWay * uThick * 0.22);
-    float lit = (0.3 + 0.7 * smoothstep(0., 0.7, y)) * (1. - 0.6 * shadowed);
+    // lit from the sun's side: less where cloud lies that way, near and a little further off
+    float shadowed = 0.6 * cloud(q + uSunWay * uThick * 0.14) + 0.4 * cloud(q + uSunWay * uThick * 0.34);
+    float lit = (0.35 + 0.65 * smoothstep(0., 0.6, y)) * (1. - 0.8 * shadowed);
     sum += through * cover * mix(uUnder, uTop, lit);
+    along += through * cover * t;
     through *= 1. - cover;
     if (through < 0.02) break;
   }
   float alpha = 1. - through;
-  if (alpha < 0.004) discard;
-  // a cloud's edge is a few pixels of thinning cloud, not a wide veil (which the finish would dither into a checker)
-  alpha = smoothstep(0.12, 0.62, alpha);
-  // a few flat tones, as a cloud is painted
-  vec3 c = sum / (1. - through);
-  float tone = dot(c - uUnder, uTop - uUnder) / max(1e-4, dot(uTop - uUnder, uTop - uUnder));
-  c = mix(uUnder, uTop, clamp(floor(tone * 4. + 0.5) / 4., 0., 1.));
-  color = vec4(c * alpha, alpha);
+  if (alpha < 0.002) return;
+  color = vec4(sum, alpha);
+  where = vec4(along / alpha, 0., 0., 1.);
 }`
+
+// The clouds laid over a finished picture, at whatever size that picture is drawn: the clouds' own picture is read
+// smoothly between its pixels, so on a canvas the size of the screen they are soft where the art under them is in
+// pixels. A cloud is hidden where the scene stands in front of it.
+const CLOUD_OVER_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uClouds, uWhere, uDepthMap;
+uniform vec3 uRight, uUp, uFwd, uOrigin;
+uniform vec2 uHalf;
+uniform float uUnit, uDepth, uBase, uThick, uScale;
+out vec4 color;
+void main() {
+  vec2 art = gl_FragCoord.xy / uScale, uv = art / (uHalf * 2.);
+  // read softly: the pixel and the four a pixel off, which takes the marching's grain out
+  vec2 px = 1. / (uHalf * 2.);
+  vec4 c = texture(uClouds, uv) * 0.36 + (texture(uClouds, uv + vec2(px.x, 0.)) + texture(uClouds, uv - vec2(px.x, 0.)) + texture(uClouds, uv + vec2(0., px.y)) + texture(uClouds, uv - vec2(0., px.y))) * 0.16;
+  if (c.a < 0.003) discard;
+  vec3 o = uOrigin + (uRight * (art.x - uHalf.x) + uUp * (art.y - uHalf.y)) * uUnit;
+  float a = (uBase + uThick * 1.15 - o.y) / uFwd.y, b = (uBase - uThick * 0.04 - o.y) / uFwd.y;
+  float from = min(a, b), to = max(a, b), front = from + texture(uWhere, uv).r * (to - from);
+  float z = texelFetch(uDepthMap, ivec2(art), 0).r;
+  float reach = z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth;
+  // the scene in front of the cloud hides it; a thing standing in the cloud goes into it over a little way
+  float seen = clamp((reach - front) / (uThick * 0.25) + 0.5, 0., 1.);
+  color = c * seen;
+}`
+
+// A picture copied to a bigger one in whole pixels.
+const COPY_FRAG = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D uArt;
+uniform float uScale;
+out vec4 color;
+void main() { color = texelFetch(uArt, ivec2(gl_FragCoord.xy / uScale), 0); }`
 
 // Meteors, on the backdrop alone: each a head, a small round light, and a train behind it that narrows and fades
 // toward its far end. Laid on as light, and the head glows.
@@ -1422,6 +1465,10 @@ export class SurfelView {
   private looseCount = 0
   private readonly auroraPass: WebGLProgram
   private readonly cloudPass: WebGLProgram
+  private readonly cloudOver: WebGLProgram
+  private readonly copy: WebGLProgram
+  /** The clouds' own picture and how far along their slab each pixel's cloud lies, the size of the art. */
+  private cloudAt: { fbo: WebGLFramebuffer; color: WebGLTexture; where: WebGLTexture; width: number; height: number } | undefined
   private readonly meteorPass: WebGLProgram
   private readonly fell: WebGLProgram
   private readonly fellRows: WebGLTexture
@@ -1497,6 +1544,8 @@ export class SurfelView {
     this.loose = program(gl, VERT, LOOSE_FRAG)
     this.auroraPass = program(gl, FULL_VERT, AURORA_FRAG)
     this.cloudPass = program(gl, FULL_VERT, CLOUD_FRAG)
+    this.cloudOver = program(gl, FULL_VERT, CLOUD_OVER_FRAG)
+    this.copy = program(gl, FULL_VERT, COPY_FRAG)
     this.meteorPass = program(gl, FULL_VERT, METEOR_FRAG)
     this.fell = program(gl, FELL_VERT, FELL_FRAG)
     this.fellRows = gl.createTexture()!
@@ -1873,7 +1922,8 @@ export class SurfelView {
    */
   draw(width: number, height: number, origin: Vec3, b: Basis, unit: number, f: Finish, cell: readonly [number, number] = [0, 0], lighting?: Lighting) {
     const gl = this.gl, p = this.light
-    const sc = f.screen, across = width * (sc ? sc.scale : 1), down = height * (sc ? sc.scale : 1)
+    // (soft clouds over pixel art want a canvas the size of the screen, as a screen style does)
+    const sc = f.screen, big = sc ? sc.scale : f.clouds ? Math.max(1, Math.round(f.clouds.scale)) : 1, across = width * big, down = height * big
     if (this.canvas.width !== across || this.canvas.height !== down) { this.canvas.width = across; this.canvas.height = down }
     this.sized(width, height)
     // everything lies within the cut's reach of the world's origin
@@ -2258,52 +2308,59 @@ export class SurfelView {
       gl.bindVertexArray(null)
       gl.disable(gl.BLEND)
     }
-    // the clouds over the scene, marched through the slab they stand in
-    const cl = f.clouds
-    if (cl) {
+    // the clouds over the scene, marched into a picture of their own (laid over the finished one at the end)
+    const sky = f.clouds
+    if (sky) {
       const cp = this.cloudPass
-      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      if (!this.cloudAt || this.cloudAt.width !== width || this.cloudAt.height !== height) {
+        if (this.cloudAt) { gl.deleteTexture(this.cloudAt.color); gl.deleteTexture(this.cloudAt.where); gl.deleteFramebuffer(this.cloudAt.fbo) }
+        const fbo = gl.createFramebuffer()!, made = [0, 1].map((k) => {
+          const tex = gl.createTexture()!
+          gl.bindTexture(gl.TEXTURE_2D, tex)
+          for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR)
+          for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE)
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, tex, 0)
+          return tex
+        })
+        this.cloudAt = { fbo, color: made[0], where: made[1], width, height }
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.cloudAt.fbo)
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1])
       gl.viewport(0, 0, width, height)
       gl.disable(gl.DEPTH_TEST)
+      gl.disable(gl.BLEND)
       gl.useProgram(cp)
       gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, this.art.depth)
-      gl.uniform1i(this.u(cp, 'uDepthMap'), 0)
-      gl.activeTexture(gl.TEXTURE1)
       gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, cl.size, cl.size, 0, gl.RED, gl.UNSIGNED_BYTE, cl.cells)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, sky.size, sky.size, 0, gl.RED, gl.UNSIGNED_BYTE, sky.cells)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-      gl.uniform1i(this.u(cp, 'uCells'), 1)
+      gl.uniform1i(this.u(cp, 'uCells'), 0)
       gl.uniform3fv(this.u(cp, 'uRight'), b.right)
       gl.uniform3fv(this.u(cp, 'uUp'), b.up)
       gl.uniform3fv(this.u(cp, 'uFwd'), b.fwd)
       gl.uniform3fv(this.u(cp, 'uOrigin'), origin)
       gl.uniform1f(this.u(cp, 'uUnit'), unit)
-      gl.uniform1f(this.u(cp, 'uDepth'), depth)
       gl.uniform2f(this.u(cp, 'uHalf'), width / 2, height / 2)
-      gl.uniform4f(this.u(cp, 'uBox'), cl.at[0], cl.at[1], cl.half, 0)
-      gl.uniform1f(this.u(cp, 'uLevel'), cl.level)
-      gl.uniform1f(this.u(cp, 'uBase'), cl.base)
-      gl.uniform1f(this.u(cp, 'uThick'), cl.thick)
-      gl.uniform1f(this.u(cp, 'uShare'), cl.share)
+      gl.uniform4f(this.u(cp, 'uBox'), sky.at[0], sky.at[1], sky.half, 0)
+      gl.uniform1f(this.u(cp, 'uLevel'), sky.level)
+      gl.uniform1f(this.u(cp, 'uBase'), sky.base)
+      gl.uniform1f(this.u(cp, 'uThick'), sky.thick)
+      gl.uniform1f(this.u(cp, 'uShare'), sky.share)
       // as bright as the light of the moment leaves them, as the loose things are
       const dim = lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, (lighting.ambient[k] + 0.5 * lighting.sunColor[k]) * 1.6)) ** (1 / 2.2)) : [1, 1, 1]
-      gl.uniform3fv(this.u(cp, 'uUnder'), cl.under.map((v, k) => v * dim[k]))
-      gl.uniform3fv(this.u(cp, 'uTop'), cl.top.map((v, k) => v * dim[k]))
+      gl.uniform3fv(this.u(cp, 'uUnder'), sky.under.map((v, k) => v * dim[k]))
+      gl.uniform3fv(this.u(cp, 'uTop'), sky.top.map((v, k) => v * dim[k]))
       gl.uniform3fv(this.u(cp, 'uSunWay'), norm(lighting?.sun ?? [0.3, 1, 0.2]))
-      // over the picture; and over what glows behind them, which then glows less
-      gl.enable(gl.BLEND)
-      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
-      gl.disable(gl.BLEND)
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0])
     }
-    if (eg) drawInk()
-
     // what falls, simulated: over the lit picture, the water and the clouds, where the scene is not in front
     const fl = f.falling
     if (fl && fl.count > 0) {
@@ -2393,7 +2450,7 @@ export class SurfelView {
     }
 
     const l = this.last
-    gl.bindFramebuffer(gl.FRAMEBUFFER, sc ? this.shown!.fbo : null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sc || sky ? this.shown!.fbo : null)
     gl.viewport(0, 0, width, height)
     gl.useProgram(l)
     for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth], [2, 'uHaloNear', this.halo[1].tex], [3, 'uHaloFar', this.halo[3].tex]] as const) {
@@ -2412,6 +2469,46 @@ export class SurfelView {
     gl.uniform2i(this.u(l, 'uCell'), corner[0], corner[1])
     gl.uniform1f(this.u(l, 'uKeepGlow'), sc ? 1 : 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    if (sky && this.cloudAt) {
+      // the clouds over the finished picture: over the art itself under a screen style, which then draws them as it
+      // draws everything; otherwise over the art copied to a canvas the size of the screen, where they stay smooth
+      const over = (scale: number) => {
+        const op = this.cloudOver
+        gl.useProgram(op)
+        for (const [i, name, t] of [[0, 'uClouds', this.cloudAt!.color], [1, 'uWhere', this.cloudAt!.where], [2, 'uDepthMap', this.art.depth]] as const) {
+          gl.activeTexture(gl.TEXTURE0 + i)
+          gl.bindTexture(gl.TEXTURE_2D, t)
+          gl.uniform1i(this.u(op, name), i)
+        }
+        gl.uniform3fv(this.u(op, 'uRight'), b.right)
+        gl.uniform3fv(this.u(op, 'uUp'), b.up)
+        gl.uniform3fv(this.u(op, 'uFwd'), b.fwd)
+        gl.uniform3fv(this.u(op, 'uOrigin'), origin)
+        gl.uniform1f(this.u(op, 'uUnit'), unit)
+        gl.uniform1f(this.u(op, 'uDepth'), depth)
+        gl.uniform2f(this.u(op, 'uHalf'), width / 2, height / 2)
+        gl.uniform1f(this.u(op, 'uBase'), sky.base)
+        gl.uniform1f(this.u(op, 'uThick'), sky.thick)
+        gl.uniform1f(this.u(op, 'uScale'), scale)
+        gl.enable(gl.BLEND)
+        // (a screen style reads how much a pixel glows from the art's fourth number: under cloud it glows less)
+        gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, sc ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        gl.disable(gl.BLEND)
+      }
+      if (sc) over(1)
+      else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+        gl.viewport(0, 0, across, down)
+        gl.useProgram(this.copy)
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, this.shown!.tex)
+        gl.uniform1i(this.u(this.copy, 'uArt'), 0)
+        gl.uniform1f(this.u(this.copy, 'uScale'), big)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        over(big)
+      }
+    }
     if (!sc) { this.leaveMark(); return }
 
     // a screen: one more pass, at the canvas's own size, that reads the finished art
