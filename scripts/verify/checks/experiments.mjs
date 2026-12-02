@@ -627,8 +627,8 @@ export default [
       const changed = await d.page.waitForFunction((was) => { const now = [...document.querySelectorAll('[data-testid=palette-strip] span')].map((e) => e.style.background).join(); return !!window.__diorama && now !== was }, before, { timeout: 90000 }).then(() => true, () => false)
       if (!before || justAfter !== before || !changed) fails.push(`blobscape pixel diorama: on picking another scene the palette ${justAfter !== before ? 'changed before the scene did' : 'never changed'}`)
       else ok('blobscape pixel diorama: a newly picked scene brings its palette only when it reaches the view')
-      // the scene picker: a modal of every scene's card that opens on the playing one with the search ready, loads loops
-      // only for the cards near the screen, and is worked from the search box by typing, the arrows and Enter
+      // the scene picker: a modal of every scene's card that opens on the playing one with the search ready, loads still
+      // pictures only for the cards near the screen, and is worked from the search box by typing, the arrows and Enter
       {
         const picker = d.page.getByTestId('scene-picker')
         const current = () => d.page.getByTestId('diorama-current').innerText().catch(() => '')

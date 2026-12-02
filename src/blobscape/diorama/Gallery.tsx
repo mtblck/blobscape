@@ -1,15 +1,16 @@
 import { LOOP_SIZE, LOOPS, loopSrc } from './loops.ts'
 
 /**
- * One recorded loop; anyone who asks for less motion gets its first frame. Pixel art's loops (at most `LOOP_SIZE`
- * wide) are scaled up with no smoothing; a loop recorded wider is a style other than pixel art, drawn smoothly.
+ * One recorded loop; anyone who asks for less motion gets its first frame, and `still` always shows that frame (the
+ * scene picker's cards, too heavy as dozens of loops). Pixel art's loops (at most `LOOP_SIZE` wide) are scaled up
+ * with no smoothing; a loop recorded wider is a style other than pixel art, drawn smoothly.
  */
-export function Loop({ id }: { id: string }) {
+export function Loop({ id, still = false }: { id: string; still?: boolean }) {
   return (
     <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcSet={loopSrc(id, true)} />
+      {!still && <source media="(prefers-reduced-motion: reduce)" srcSet={loopSrc(id, true)} />}
       <img
-        src={loopSrc(id)}
+        src={loopSrc(id, still)}
         alt=""
         width={LOOP_SIZE.width}
         height={LOOP_SIZE.height}

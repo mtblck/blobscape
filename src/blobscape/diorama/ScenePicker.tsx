@@ -133,7 +133,7 @@ export function ScenePicker({ open, onClose, scenes, current, onPick }: { open: 
                   >
                     {s.loop === false
                       ? <div className="case grid aspect-[410/307] w-full place-items-center rounded-xl bg-paper p-3 text-center text-sm text-ink-muted ring-1 ring-rule">Opened from a file</div>
-                      : <Loop id={s.id} />}
+                      : <Loop id={s.id} still />}
                     <span className="flex flex-wrap items-baseline justify-between gap-x-2 px-1">
                       <span className="font-display text-lg leading-tight text-ink">{s.label}</span>
                       {playing && <span className="text-xs font-medium text-accent-ink">Playing now</span>}
