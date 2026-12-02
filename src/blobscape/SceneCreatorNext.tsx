@@ -1,0 +1,429 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { LoadingMark } from '../shared/BlobLoader.tsx'
+import { Button, Chip, Slider } from '../shared/ui.tsx'
+import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
+import { useFocusHeading } from './Shell.tsx'
+import { href } from './routes.ts'
+import { SCENE_DETAIL } from '../splat-engine/styles/detail.ts'
+import { placer, type Placement } from '../splat-engine/place.ts'
+import { axisAngle, mulQ, rotate, type Skeleton } from '../splat-engine/rig.ts'
+import { SIZE_RANGE, type SceneProject } from '../splat-engine/project.ts'
+import { PIXEL_STYLES, PixelStage, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { added, cardsFound, groundOf, heightAt, liftOn } from './creator/adding.ts'
+import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
+import { creatureSize, isCreature } from './creator/library.ts'
+import { isModel } from './creator/models.ts'
+import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
+import { START_LANDS, START_SCENES, nameFor, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
+
+declare global {
+  interface Window { __creatorNext?: { ready: boolean; stage: PixelStage; pieces: number; draw(t?: number): void; project(): SceneProject | undefined; pick(i: number | undefined): void } }
+}
+
+const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
+const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }] as const
+const HALF_FOV = (20 * Math.PI) / 180
+const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+/** How far a press may move and still be a tap, in CSS pixels. */
+const TAP = 6
+const DEG = Math.PI / 180
+const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
+
+/** Whether a prop is written as a description: cut once where it was written and set down by the page. */
+const describedRef = (ref: unknown) => !(typeof ref === 'string' && (isCreature(ref) || isModel(ref)))
+
+/** What a piece's cut is kept under: what it is and what changes its cut, never where a described prop stands. */
+function keyOf(project: SceneProject, i: number, spacing: number): string {
+  const light = JSON.stringify(project.light ?? null)
+  if (i < 0) return `L|${JSON.stringify(project.land)}|${light}|${spacing}`
+  const p = project.props[i]
+  return describedRef(p.prop)
+    ? `P|${JSON.stringify([p.prop, p.size, p.lit ?? null])}|${light}|${spacing}`
+    : `C|${JSON.stringify([p.prop, p.at, p.turn, p.size])}|${light}|${spacing}`
+}
+
+/**
+ * A piece of the joined scene drawn where `to` puts it though it was set down at `from`: its root bones turned, sized
+ * and moved about its foot (`redrawn` in arrange.ts, for the bones `first` to `first + count` of a joined skeleton).
+ */
+function redrawnIn(sk: Skeleton, first: number, count: number, from: Placement, to: Placement) {
+  const dt = to.turn - from.turn, k = to.size / from.size
+  if (dt === 0 && k === 1 && to.at[0] === from.at[0] && to.at[1] === from.at[1] && to.at[2] === from.at[2]) return
+  const q = axisAngle([0, 1, 0], dt * DEG)
+  for (let i = first; i < first + count; i++) {
+    const b = sk.bones[i]
+    if (b.parent >= 0) continue
+    const o = sk.offset.subarray(i * 3, i * 3 + 3)
+    const r = rotate(q, [b.head[0] + o[0] - from.at[0], b.head[1] + o[1] - from.at[1], b.head[2] + o[2] - from.at[2]])
+    o.set([to.at[0] + k * r[0] - b.head[0], to.at[1] + k * r[1] - b.head[1], to.at[2] + k * r[2] - b.head[2]])
+    sk.setRotation(i, mulQ(q, sk.rotation.subarray(i * 4, i * 4 + 4)))
+    sk.size[i] *= k
+  }
+}
+
+/**
+ * Scene Creator on the pixel renderer (`/scene-creator/?engine=new`), being moved onto it: a land and the props set
+ * down on it, each cut apart in a worker (`creator/pixelCut.ts`), set down and joined into one scene for a
+ * `PixelStage`, so a prop is moved, turned and sized without cutting anything again.
+ */
+export function SceneCreatorNext() {
+  const heading = useFocusHeading()
+  const params = useMemo(() => new URLSearchParams(typeof location === 'undefined' ? '' : location.search), [])
+  const offscreen = params.has('offscreen')
+  const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, [])
+  const [opened, setOpened] = useState<Opened>(() => openingAsked(typeof location === 'undefined' ? '' : location.search))
+  const [hist, setHist] = useState<History<SceneProject> | undefined>(() => (opened.kind === 'project' ? begin(opened.project) : undefined))
+  const project = hist?.now
+  const shown = useMemo(() => shownOf(opened.kind === 'project' && project ? { ...opened, project } : opened), [opened, project])
+  const cp = shown.cp
+  const [detail, setDetail] = useState<string>(coarse ? 'standard' : 'fine')
+  const spacing = FINEST / DETAILS.find((d) => d.id === detail)!.by
+  const [style, setStyle] = useState(params.get('style') ?? 'pixel')
+  const [size, setSize] = useState(2)
+  const [zoom, setZoom] = useState(1)
+  const [picked, setPicked] = useState<number>()
+  const [waiting, setWaiting] = useState(0)
+  const [failed, setFailed] = useState('')
+  const [note, setNote] = useState('')
+  const [query, setQuery] = useState('')
+  const box = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const stage = useRef<PixelStage | undefined>(undefined)
+  const worker = useRef<Worker | undefined>(undefined)
+  const cuts = useRef(new Map<string, PixelPiece>())
+  const asked = useRef(new Map<number, string>())
+  const nextId = useRef(1)
+  // what is on the stage: the joined scene's pieces and the project they were set down for
+  const on = useRef<{ joined: JoinedScene; project: SceneProject; opened: Opened } | undefined>(undefined)
+  // a prop drawn somewhere else than it was set down, while a drag or a slider is going
+  const preview = useRef<{ i: number; at: Placement } | undefined>(undefined)
+  const live = useRef({ project, shown, spacing, picked })
+  live.current = { project, shown, spacing, picked }
+  const ground = useMemo(() => (cp ? groundOf(cp, spacing) : []), [cp, spacing])
+
+  const edit = (next: SceneProject) => setHist((h) => (h ? did(h, next) : h))
+
+  // the stage
+  useEffect(() => {
+    let st: PixelStage
+    try { st = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
+    st.onError = (m) => setFailed(m)
+    stage.current = st
+    window.__creatorNext = { ready: false, stage: st, pieces: 0, draw: (t) => st.frame(t ?? 0), project: () => live.current.project, pick: (i) => setPicked(i) }
+    if (!offscreen) st.play()
+    return () => { st.dispose(); stage.current = undefined; delete window.__creatorNext }
+  }, [offscreen])
+
+  // sets the pieces down and joins them, once every one the project on show wants has been cut
+  const assemble = () => {
+    const st = stage.current, { project, shown, spacing } = live.current
+    if (!st || !project || !shown.cp) return
+    const cp = shown.cp
+    const keys = [keyOf(project, -1, spacing), ...project.props.map((_, i) => keyOf(project, i, spacing))]
+    const have = keys.map((k) => cuts.current.get(k))
+    setWaiting(have.filter((h) => !h).length)
+    if (have.some((h) => !h)) return
+    let joined: JoinedScene
+    try {
+      joined = joinPixelScenes(have.map((h, k) => (h!.placed || k === 0 ? h!.scene : placePixelScene(h!.scene, placer(cp.props[k - 1].prop.foot, cp.props[k - 1].placed)))))
+    } catch (e) { setNote((e as Error).message); return }
+    const o = shown.orbit
+    const pixel: PixelPlayer = {
+      loop: shown.loop,
+      sky: [srgb(shown.sky[0]), srgb(shown.sky[1])],
+      lights: (t) => shown.lights(t, false),
+      view: { target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, distance: o.distance, height: 2 * o.distance * Math.tan(HALF_FOV) },
+      pose: (sk, t) => {
+        // the land's bones come first, so its own pose finds them where it expects them
+        shown.poseLand(sk, t)
+        joined.pieces.forEach((piece, k) => {
+          if (k === 0) return
+          const p = cp.props[k - 1]
+          if (describedRef(p.placed.prop)) p.poser.pose(sk, t, Array.from({ length: piece.bones }, (_, j) => piece.bone + j))
+          const pv = preview.current
+          if (pv && pv.i === k - 1) redrawnIn(sk, piece.bone, piece.bones, p.placed, pv.at)
+        })
+      },
+    }
+    const keep = !!on.current && on.current.opened === openedRef.current
+    try { st.setScene(joined.scene, pixel, keep) } catch (e) { setFailed((e as Error).message); return }
+    on.current = { joined, project, opened: openedRef.current }
+    preview.current = undefined
+    setNote('')
+    if (window.__creatorNext) Object.assign(window.__creatorNext, { ready: true, pieces: joined.pieces.length })
+    if (offscreen) st.frame(0)
+  }
+  const openedRef = useRef(opened)
+  openedRef.current = opened
+
+  // the worker: a piece a job, each answer kept under what it is a cut of
+  useEffect(() => {
+    const w = new Worker(new URL('./creator/pixelCut.worker.ts', import.meta.url), { type: 'module' })
+    worker.current = w
+    w.onmessage = (ev: MessageEvent<PixelPieceDone>) => {
+      const m = ev.data, key = asked.current.get(m.id)
+      asked.current.delete(m.id)
+      if ('error' in m) { setNote(`Could not cut a piece: ${m.error}`); return }
+      if (key) cuts.current.set(key, m.piece)
+      assemble()
+    }
+    return () => w.terminate()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // ask for what the project on show has not been cut for yet
+  useEffect(() => {
+    const w = worker.current
+    if (!w || !project) return
+    const pending = new Set(asked.current.values())
+    const want = (i: number, job: PixelPieceJob) => {
+      const key = keyOf(project, i, spacing)
+      if (cuts.current.has(key) || pending.has(key)) return
+      pending.add(key)
+      const id = nextId.current++
+      asked.current.set(id, key)
+      w.postMessage({ id, job } satisfies PixelPieceAsk)
+    }
+    want(-1, { kind: 'land', project, spacing })
+    project.props.forEach((_, i) => want(i, { kind: 'prop', project, i, spacing }))
+    assemble()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project, spacing])
+
+  // the style and the pixel size
+  useEffect(() => {
+    const st = stage.current
+    if (!st) return
+    st.setStyle(pixelStyle(style))
+    st.setLook({ size })
+    st.setView({ zoom })
+  }, [style, size, zoom])
+
+  const open = (o: Opened) => {
+    setOpened(o)
+    setHist(o.kind === 'project' ? begin(o.project) : undefined)
+    setPicked(undefined)
+    setZoom(1)
+    const url = new URL(location.href)
+    url.searchParams.delete('scene'); url.searchParams.delete('land'); url.searchParams.delete('project')
+    const [k, v] = queryFor(o)
+    url.searchParams.set(k, v)
+    history.replaceState(history.state, '', url.pathname + url.search)
+  }
+
+  // --- the view: a tap picks, a drag on the picked prop slides it along the land, any other drag turns the view ---
+  const press = useRef<{ x: number; y: number; moved: number; grab?: { i: number; offset: [number, number]; lift: number } } | undefined>(undefined)
+  const propAt = (x: number, y: number): number | undefined => {
+    const hit = stage.current?.pick(x, y), j = on.current?.joined
+    if (!hit || !j) return undefined
+    const k = j.pieces.findIndex((p) => hit.bone >= p.bone && hit.bone < p.bone + p.bones)
+    return k > 0 ? k - 1 : undefined
+  }
+  const groundAt = (x: number, y: number, level: number): Vec3 | undefined => {
+    const ray = stage.current?.rayAt(x, y)
+    if (!ray) return undefined
+    const from: Vec3 = [ray.origin[0] - ray.dir[0] * 50, ray.origin[1] - ray.dir[1] * 50, ray.origin[2] - ray.dir[2] * 50]
+    return onGround(ground, from, ray.dir, level)
+  }
+  const onDown = (e: React.PointerEvent) => {
+    press.current = { x: e.clientX, y: e.clientY, moved: 0 }
+    const i = propAt(e.clientX, e.clientY)
+    if (project && i !== undefined && i === picked) {
+      const p = project.props[i], g = groundAt(e.clientX, e.clientY, p.at[1])
+      if (g) press.current.grab = { i, offset: [p.at[0] - g[0], p.at[2] - g[2]], lift: liftOn(ground, p) }
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+  const onMove = (e: React.PointerEvent) => {
+    const st = stage.current, pr = press.current
+    if (!st || !pr) return
+    const dx = e.clientX - pr.x, dy = e.clientY - pr.y
+    pr.x = e.clientX; pr.y = e.clientY
+    pr.moved += Math.abs(dx) + Math.abs(dy)
+    if (pr.grab && project) {
+      const p = project.props[pr.grab.i], g = groundAt(e.clientX, e.clientY, p.at[1])
+      if (!g) return
+      const x = g[0] + pr.grab.offset[0], z = g[2] + pr.grab.offset[1]
+      preview.current = { i: pr.grab.i, at: { ...p, at: [x, heightAt(ground, x, z, p.at[1]) + pr.grab.lift, z] } }
+      st.invalidate()
+      return
+    }
+    if (pr.moved > TAP) { const v = st.view; st.setView({ azimuth: (v.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, v.elevation + dy * 0.3)) }) }
+  }
+  const onUp = (e: React.PointerEvent) => {
+    const pr = press.current
+    press.current = undefined
+    if (!pr || !project) return
+    const pv = preview.current
+    if (pr.grab && pv) { edit(moved(project, pv.i, pv.at.at)); return }
+    if (pr.moved <= TAP) setPicked(propAt(e.clientX, e.clientY))
+  }
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    let owed = 0, last = 0
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const now = performance.now()
+      owed += e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 6 : 1)
+      if (Math.abs(owed) < 100) return
+      if (now - last < 160) { owed = 0; return }
+      const st = stage.current, z = st?.view.zoom ?? 1
+      const at = ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0)
+      const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, at + (owed < 0 ? 1 : -1)))]
+      st?.zoomAbout(next, e.clientX, e.clientY)
+      setZoom(next)
+      owed = 0; last = now
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
+
+  // a slider shows its change at once by posing the piece, and makes one undo step when let go
+  const sliding = (i: number, at: Placement) => { preview.current = { i, at }; stage.current?.invalidate() }
+  const [draft, setDraft] = useState<{ turn?: number; size?: number; lift?: number }>({})
+  useEffect(() => setDraft({}), [picked, project])
+
+  const addProp = (id: string, kind: string) => {
+    const st = stage.current, r = box.current?.getBoundingClientRect()
+    if (!project || !st || !r) return
+    const g = groundAt(r.left + r.width / 2, r.top + r.height / 2, 0) ?? [0, 0, 0]
+    const next = added(project, id, [g[0], heightAt(ground, g[0], g[2], g[1]), g[2]], kind === 'creature' ? creatureSize(id) : 1)
+    if (next === project) { setNote('The scene has as many props as it can hold.'); return }
+    edit(next)
+    setPicked(next.props.length - 1)
+  }
+
+  const p = project && picked !== undefined ? project.props[picked] : undefined
+  const items = shown.items
+  const found = useMemo(() => cardsFound(query), [query])
+  const status = failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-6">
+      <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <h1 ref={heading} tabIndex={-1} className="font-display text-4xl text-ink outline-none">Scene Creator</h1>
+        <p className="max-w-xl text-sm text-ink-soft">
+          Being moved onto the new pixel renderer: scenes, props, arranging and styles work here so far. Light, export and your own
+          scenes are still on <a className="underline" href={href({ page: 'creator' })}>today's Scene Creator</a>.
+        </p>
+      </header>
+      <Workbench
+        viewLabel="The scene"
+        view={
+          <div ref={box} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}>
+            <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={`${nameFor(opened)}, a scene being arranged`} role="img" />
+            {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
+            {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
+            {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?engine=new&scene=${opened.scene}`}>Diorama</a>.</p>}
+          </div>
+        }
+        status={<span role="status" data-testid="creator-next-status">{status}</span>}
+        tabsLabel="Scene Creator"
+        tabs={[
+          {
+            id: 'scene', label: 'Scene', content: (
+              <div className={TAB_SECTIONS}>
+                <div>
+                  <p className="mb-2 text-sm text-ink-soft">Open: <strong className="text-ink">{nameFor(opened)}</strong></p>
+                  <div className="flex items-center gap-2">
+                    <Button small onClick={() => setHist((h) => (h ? undo(h) : h))} disabled={!hist?.past.length}>Undo</Button>
+                    <Button small onClick={() => setHist((h) => (h ? redo(h) : h))} disabled={!hist?.future.length}>Redo</Button>
+                  </div>
+                </div>
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Start from a scene</h2>
+                  <div className="flex max-h-56 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-scenes">
+                    {START_SCENES.map((d) => <Chip key={d.id} small active={opened.kind === 'project' ? 'scene' in opened.from && opened.from.scene === d.id : opened.scene === d.id} onClick={() => { const o = openingScene(d.id); if (o) open(o) }}>{d.label}</Chip>)}
+                  </div>
+                </div>
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Or from an empty land</h2>
+                  <div className="flex max-h-40 flex-wrap gap-1.5 overflow-auto">
+                    {START_LANDS.map((l) => <Chip key={l.id} small active={opened.kind === 'project' && 'land' in opened.from && opened.from.land === l.id} onClick={() => { const o = openingLand(l.id); if (o) open(o) }}>{l.name}</Chip>)}
+                  </div>
+                </div>
+              </div>
+            ),
+          },
+          {
+            id: 'props', label: 'Props', content: (
+              <div className={TAB_SECTIONS}>
+                <div>
+                  <label className="text-sm text-ink">Find a prop
+                    <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} className="mt-1 block w-full rounded-lg border border-line bg-paper px-3 py-1.5 text-sm text-ink" data-testid="creator-next-search" />
+                  </label>
+                  <p className="mt-1 text-xs text-ink-faint">A tap sets one down where the middle of the view meets the land.</p>
+                </div>
+                {found.filter((g) => g.id !== 'lands').map((g) => (
+                  <div key={g.id}>
+                    <h2 className="mb-2 text-sm font-semibold text-ink">{g.name}</h2>
+                    <div className="grid grid-cols-3 gap-2">
+                      {g.cards.map((c) => (
+                        <button key={c.id} type="button" disabled={!project} onClick={() => addProp(c.id, c.kind)} title={c.about} className="cursor-pointer overflow-hidden rounded-lg border border-line bg-paper text-left text-xs text-ink hover:border-accent disabled:opacity-50" data-testid={`creator-next-card-${c.id}`}>
+                          <img src={c.picture} alt="" loading="lazy" width={320} height={240} className="block aspect-[4/3] w-full bg-black object-cover" style={{ imageRendering: 'pixelated' }} />
+                          <span className="block truncate px-1.5 py-1">{c.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ),
+          },
+          {
+            id: 'arrange', label: 'Arrange', content: (
+              <div className={TAB_SECTIONS}>
+                <div>
+                  <p className="mb-2 text-xs text-ink-faint">Tap a prop on the picture or in this list to pick it; drag the picked prop to slide it along the land.</p>
+                  <div className="flex max-h-48 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-list">
+                    {items.slice(1).map((it, i) => <Chip key={i} small active={picked === i} onClick={() => setPicked(picked === i ? undefined : i)}>{it.name}</Chip>)}
+                    {items.length < 2 && <span className="text-sm text-ink-soft">No props yet: add one from the Props tab.</span>}
+                  </div>
+                </div>
+                {p && project && picked !== undefined && (
+                  <div className="grid gap-3" data-testid="creator-next-picked">
+                    <Slider label="Turn" value={draft.turn ?? p.turn} min={-180} max={180} step={5} format={(v) => `${Math.round(v)}°`}
+                      onChange={(v) => { setDraft({ ...draft, turn: v }); if (describedRef(p.prop)) sliding(picked, { ...p, turn: v }); else edit(turned(project, picked, v)) }} />
+                    <Slider label="Size" value={draft.size ?? p.size} min={SIZE_RANGE[0]} max={SIZE_RANGE[1]} step={0.05} format={(v) => `${v.toFixed(2)}×`}
+                      onChange={(v) => { setDraft({ ...draft, size: v }); sliding(picked, { ...p, size: v }) }} />
+                    <Slider label="Lift" value={draft.lift ?? liftOn(ground, p)} min={0} max={2} step={0.02} format={(v) => v.toFixed(2)}
+                      onChange={(v) => { setDraft({ ...draft, lift: v }); sliding(picked, { ...p, at: [p.at[0], heightAt(ground, p.at[0], p.at[2], p.at[1]) + v, p.at[2]] }) }} />
+                    <div className="flex flex-wrap gap-2">
+                      <Button small primary disabled={draft.turn === undefined && draft.size === undefined && draft.lift === undefined} onClick={() => {
+                        let next = project
+                        if (draft.turn !== undefined) next = turned(next, picked, draft.turn)
+                        if (draft.size !== undefined) next = sized(next, picked, draft.size)
+                        if (draft.lift !== undefined) next = moved(next, picked, [p.at[0], heightAt(ground, p.at[0], p.at[2], p.at[1]) + draft.lift, p.at[2]])
+                        edit(next)
+                      }}>Keep</Button>
+                      <Button small onClick={() => { const span = 0.3 * p.size; const next = copied(project, picked, [span, 0, span]); edit(next); if (next !== project) setPicked(next.props.length - 1) }}>Copy</Button>
+                      <Button small onClick={() => { edit(removed(project, picked)); setPicked(undefined) }}>Delete</Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ),
+          },
+          {
+            id: 'style', label: 'Style', content: (
+              <div className={TAB_SECTIONS}>
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Drawn as</h2>
+                  <div className="flex max-h-64 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-styles">
+                    {PIXEL_STYLES.map((s) => <Chip key={s.id} small active={style === s.id} onClick={() => setStyle(s.id)}>{s.label}</Chip>)}
+                  </div>
+                </div>
+                <Slider label="Pixel size" value={size} min={1} max={6} step={1} format={(v) => `${v}`} onChange={setSize} />
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Detail</h2>
+                  <div className="flex flex-wrap gap-1.5">{DETAILS.map((d) => <Chip key={d.id} small active={detail === d.id} onClick={() => setDetail(d.id)}>{d.label}</Chip>)}</div>
+                </div>
+              </div>
+            ),
+          },
+        ]}
+      />
+    </div>
+  )
+}

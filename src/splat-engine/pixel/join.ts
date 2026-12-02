@@ -16,7 +16,7 @@ const BRANCHES = new Set<number>([PAINT.near, PAINT.faces, PAINT.split])
 
 /**
  * Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:
- * each piece keeps its own bones (named `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root
+ * each piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root
  * bones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance
  * field (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's.
  *
@@ -36,7 +36,7 @@ export function joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene {
     const parts = partsIn(p)
     places.push({ bone: bones.length, bones: p.bones.length, part, parts })
     const base = bones.length
-    for (const b of p.bones) bones.push({ ...b, name: `${i}/${b.name}`, parent: b.parent < 0 ? -1 : b.parent + base, head: [...b.head] as Bone['head'], tail: b.tail ? ([...b.tail] as Bone['head']) : undefined })
+    for (const b of p.bones) bones.push({ ...b, name: i === 0 ? b.name : `${i}/${b.name}`, parent: b.parent < 0 ? -1 : b.parent + base, head: [...b.head] as Bone['head'], tail: b.tail ? ([...b.tail] as Bone['head']) : undefined })
     firstMaterial.push(material)
     part += parts
     reach = Math.max(reach, p.reach)

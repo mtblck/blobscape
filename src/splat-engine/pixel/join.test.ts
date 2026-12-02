@@ -51,7 +51,7 @@ test('pieces keep their bones, parts and paints when joined', () => {
   assert.deepEqual(pieces.map((p) => [p.bone, p.bones, p.part]), [[0, 3, 0], [3, 2, 3], [5, 2, 5]])
   assert.equal(scene.count, 20)
   assert.equal(scene.solid, 17)
-  assert.deepEqual(scene.bones.map((x) => [x.name, x.parent]), [['0/b0', -1], ['0/b1', 0], ['0/b2', 1], ['1/b0', -1], ['1/b1', 3], ['2/b0', -1], ['2/b1', 5]])
+  assert.deepEqual(scene.bones.map((x) => [x.name, x.parent]), [['b0', -1], ['b1', 0], ['b2', 1], ['1/b0', -1], ['1/b1', 3], ['2/b0', -1], ['2/b1', 5]])
   assert.equal(scene.paints!.materials, a.paints!.materials + 2 * b.paints!.materials)
   // every surfel: the same record, its bones and part moved on by its piece's, its paint the same paint
   const seen = [0, 0, 0]
