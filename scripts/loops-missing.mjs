@@ -15,7 +15,7 @@ import { LOOPS } from '../src/blobscape/diorama/loops.ts'
 
 /** The gallery's scenes, in its order, for which `has(path)` finds no recorded loop. */
 export function missingLoops(has) {
-  return LOOPS.map((l) => l.id).filter((id) => !has(`public/loops/${id}.webp`))
+  return LOOPS.map((l) => l.id).filter((id) => !has(`public/loops/${id}.png`))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

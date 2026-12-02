@@ -8,6 +8,6 @@ test('only scenes with no recorded loop are named, in the gallery order', () => 
   assert.deepEqual(missingLoops(() => true), [])
   assert.deepEqual(missingLoops(() => false), ids)
   const fresh = new Set([ids[2], ids[0]])
-  assert.deepEqual(missingLoops((path) => ![...fresh].some((id) => path === `public/loops/${id}.webp`)), [ids[0], ids[2]])
+  assert.deepEqual(missingLoops((path) => ![...fresh].some((id) => path === `public/loops/${id}.png`)), [ids[0], ids[2]])
 })
 
