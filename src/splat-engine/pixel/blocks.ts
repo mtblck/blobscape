@@ -7,7 +7,7 @@ import { KIND, SURFEL_FLOATS, packBones, packIds, packKind } from './surfels.ts'
  *
  * Every solid surfel falls in one cell of a grid laid in the rest pose, a grid a bone (its heaviest), so a cube rides
  * its bone whole and never bends. A filled cell is one cube in the commonest color among its surfels (never their mix),
- * glowing as those glow. A face between two cubes of one bone is left out. Glass keeps its surfels as they are.
+ * glowing as those glow. An empty cell shut in on four sides or more is a hole in a surface and is filled. A face between two cubes of one bone is left out. Glass keeps its surfels as they are.
  * Pure: no drawing here.
  */
 export interface BlockTable {
@@ -26,6 +26,8 @@ const SIDES: readonly [readonly number[], readonly number[], readonly number[]][
   [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
   [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
 ]
+/** How many of an empty cell's six sides must have cubes for it to be a hole in a surface. */
+const HOLE_SIDES = 4
 /** Cells each way of the origin a grid reaches. */
 const SPAN = 2048
 
@@ -46,12 +48,28 @@ export function blockTable(data: Float32Array, count: number, solid: number, cel
     c.colors.set(paint, (c.colors.get(paint) ?? 0) + 1)
     c.glow.set(paint, Math.max(c.glow.get(paint) ?? 0, data[o + 13]))
   }
+  // a hole: an empty cell with cubes of one bone on four or more of its six sides is a gap in a surface (a slanted
+  // face's surfels can miss a cell), and takes a cube in the commonest color of those round it
+  const holes = new Map<number, { bone: number; x: number; y: number; z: number; round: Cell[] }>()
+  for (const c of cells.values()) for (const [out] of SIDES) {
+    const x = c.x + out[0], y = c.y + out[1], z = c.z + out[2], k = key(c.bone, x, y, z)
+    if (cells.has(k) || Math.abs(x) >= SPAN || Math.abs(y) >= SPAN || Math.abs(z) >= SPAN) continue
+    let h = holes.get(k)
+    if (!h) holes.set(k, (h = { bone: c.bone, x, y, z, round: [] }))
+    h.round.push(c)
+  }
+  const top = (c: Cell) => { let paint = 0, most = 0; for (const [p, n] of c.colors) if (n > most) { most = n; paint = p }; return paint }
+  for (const [k, h] of holes) {
+    if (h.round.length < HOLE_SIDES) continue
+    const colors = new Map<number, number>(), glow = new Map<number, number>()
+    for (const c of h.round) { const p = top(c); colors.set(p, (colors.get(p) ?? 0) + 1); glow.set(p, Math.max(glow.get(p) ?? 0, c.glow.get(p) ?? 0)) }
+    cells.set(k, { bone: h.bone, x: h.x, y: h.y, z: h.z, colors, glow, part: h.round[0].part })
+  }
   // a face shows unless a cube of the same bone stands against it
   const faces: number[] = []
   const h = cell / 2
   for (const c of cells.values()) {
-    let paint = 0, most = 0
-    for (const [p, n] of c.colors) if (n > most) { most = n; paint = p }
+    const paint = top(c)
     const glow = c.glow.get(paint) ?? 0, mid = [(c.x + 0.5) * cell, (c.y + 0.5) * cell, (c.z + 0.5) * cell]
     for (const [out, u, v] of SIDES) {
       if (cells.has(key(c.bone, c.x + out[0], c.y + out[1], c.z + out[2]))) continue

@@ -35,3 +35,12 @@ test('glass keeps its surfels, after the faces', () => {
   assert.equal(t.count, 7)
   assert.deepEqual([...t.data.subarray(6 * SURFEL_FLOATS)], [...data.subarray(SURFEL_FLOATS)])
 })
+
+test('a gap in a wall of cubes is filled, and the air beside a wall is not', () => {
+  const wall: number[] = []
+  for (let x = 0; x < 3; x++) for (let y = 0; y < 3; y++) if (!(x === 1 && y === 1)) wall.push(...surfel(x + 0.5, y + 0.5, 0.5, RED))
+  const t = blockTable(new Float32Array(wall), 8, 8, 1)
+  assert.equal(t.cubes, 9)
+  // a whole 3 by 3 by 1 slab shows 2 × 9 + 4 × 3 faces
+  assert.equal(t.solid, 30)
+})
