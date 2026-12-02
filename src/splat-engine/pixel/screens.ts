@@ -1052,6 +1052,8 @@ void main() {
     vec4 t = artAt(take);
     glow = t.a;
     glass = jewel(t.rgb, h, uA.w * 1.4);
+    // sky glass is deeper than the sky: a pale blue is cut from blue glass
+    glass = max(mix(vec3(lum(glass)), glass, 1.4) * 0.9, 0.);
     vec2 r = (p - a) * vec2(1., 5.) + h.xy * 30.;
     glass *= 1. + (vnoise(r * 3.) - 0.5) * 0.3 * uA.w;
   }

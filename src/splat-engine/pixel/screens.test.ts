@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spotLevel } from '../../splat-core/halftone.ts'
 import { SCREENS, SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenFont, screenUniforms, spotCut, stitchPixels } from './screens.ts'
-import { PIXEL_STYLES } from './styles.ts'
+import { PIXEL_STYLES, pixelStyle } from './styles.ts'
 
 test('every kind of screen has a shader, and every style with a screen names a kind there is', () => {
   for (const k of SCREENS) assert.ok(SCREEN_FRAG[k].startsWith('#version 300 es'), k)
@@ -44,4 +44,14 @@ test('the sweater has a chart a stitch a byte, with a pattern in it, made again 
   const chart = a.make()
   assert.ok(chart.some((v) => v === 1) && chart.some((v) => v === 0))
   assert.ok(chart.every((v) => v <= 2))
+})
+
+test('claymation is gone: an address or kept scene naming it falls back to the first style; Unstyled and Stained glass are there', () => {
+  assert.ok(!PIXEL_STYLES.some((s) => s.id === 'clay'))
+  assert.equal(pixelStyle('clay').id, PIXEL_STYLES[0].id)
+  const plain = pixelStyle('unstyled')
+  assert.equal(plain.id, 'unstyled')
+  assert.equal(plain.look?.screen, undefined)
+  assert.equal(plain.look?.levels, 256)
+  assert.equal(pixelStyle('glass').look?.screen?.kind, 'glass')
 })
