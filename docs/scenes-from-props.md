@@ -45,7 +45,7 @@ The koi pond (`src/blobscape/diorama/scenes/koi.ts`) is the first scene built th
    shared recipes do (rain, snow, clouds, the moon and stars): those come from the weather and `heavens`.
 5. **Write the scene** as a `SceneProject` setting each prop down where it stood (`at` is the old position of its
    foot), and give repeats different `turn`, `size` and `phase`.
-6. **Add the pieces to `MADE`** in `props/index.ts`, then `npm run build` and `npm run props` for their cards.
+6. **Add the pieces to `MADE`** in `props/index.ts`, then `npm run build` and `npm run capture` for their cards (the Captures workflow does it on main for any still missing).
 7. **Check it**: `npm test` (every scene builds at every detail with all its parts; a part now buried in another prop
    shows here as "a part caught no grid cell"), and `npm run scene -- scene.blobscape.json --shots out/` to look.
 
