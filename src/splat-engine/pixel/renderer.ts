@@ -55,6 +55,12 @@ export interface Finish {
   water?: WaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
   glass?: GlassLook
+  /**
+   * The aurora behind the scene (aurora.ts): each curtain's foot and brightness a point round the sky, how many curtains
+   * and points, how much of it is out (0 to 1), how far round the sky the view has turned (turns), the share of its loop
+   * gone by, and its colors from foot to top (sRGB 0 to 1). Drawn softly on the backdrop only.
+   */
+  aurora?: { rows: Float32Array; bands: number; points: number; out: number; turn: number; share: number; colors: [Vec3, Vec3, Vec3] }
   /** What falls: rain or snow, how many of them, the wind's push across x and z as a share of the fall, and the time in seconds. */
   fall?: { kind: 'rain' | 'snow'; count: number; wind: [number, number]; time: number }
 }
@@ -463,6 +469,65 @@ void main() {
   if (uOnlyGlow > 0.5) { color = vec4(0., 0., 0., glow * a); return; }
   // premultiplied: what glows covers less than it adds
   color = vec4(vColor.rgb * mix(mix(uTint, vec3(1.), vDress.y), vec3(uGlowGain), glow) * a, a * (1. - 0.6 * glow));
+}`
+
+// The aurora, on the backdrop alone: curtains hanging round the sky, the part of it the view faces laid across the
+// picture. A curtain's foot and brightness come from the simulation, a point round the sky, read smoothly between
+// points. Up from its foot a curtain comes on quickly and fades slowly; under it, it is gone within a few pixels. Fine
+// rays run up it and drift along it. Laid on as light (it only brightens), and it glows, so the halo softens it more.
+const AURORA_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uDepthMap, uRows;
+uniform vec2 uSize;
+uniform int uBands, uPoints;
+uniform float uOut, uTurn, uShare;
+uniform vec3 uFoot, uBody, uCrown;
+out vec4 color;
+vec2 point(int band, int i) { return texelFetch(uRows, ivec2((i % uPoints + uPoints) % uPoints, band), 0).rg; }
+// between points, a curve through four of them
+vec2 along(int band, float u) {
+  float x = fract(u) * float(uPoints), f = fract(x);
+  int i = int(floor(x));
+  vec2 a = point(band, i - 1), b = point(band, i), c = point(band, i + 1), d = point(band, i + 2);
+  return b + 0.5 * f * (c - a + f * (2. * a - 5. * b + 4. * c - d + f * (3. * (b - c) + d - a)));
+}
+float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+// smooth noise that comes round again after 'period' cells
+float rays(float x, float period) {
+  float i = floor(x), f = fract(x);
+  f = f * f * (3. - 2. * f);
+  return mix(hash1(mod(i, period)), hash1(mod(i + 1., period)), f);
+}
+void main() {
+  if (texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r < 1.) discard;
+  vec2 s = gl_FragCoord.xy / uSize;
+  vec3 sum = vec3(0.);
+  float glow = 0.;
+  for (int b = 0; b < uBands; b++) {
+    float fb = float(b), way = (b % 2 == 0) ? 1. : -1.;
+    // the picture is about a third of the way round the sky; curtains further off are set round a little
+    float u = uTurn - (s.x - 0.5) * (0.3 - 0.03 * fb) + fb * 0.37;
+    vec2 at = along(b, u);
+    float bright = clamp(at.y, 0., 1.);
+    float foot = 0.5 + 0.1 * fb + 0.13 * at.x, tall = (0.07 + 0.3 * bright) * (1. - 0.12 * fb);
+    float h = s.y - foot;
+    // under the foot gone in a few pixels, up from it on quickly and off slowly
+    float edge = 2.5 / uSize.y;
+    float shape = h < 0. ? exp(-(h * h) / (edge * edge)) : exp(-h / tall) * (0.55 + 0.45 * exp(-h / (tall * 0.12)));
+    // rays: fine ones that drift along the curtain and wider ones under them, weaker toward the foot's bright line
+    float drift = way * uShare;
+    float fine = rays(u * 420. + drift * 6., 420.), wide = rays(u * 96. - drift * 3., 96.);
+    float ray = mix(1., 0.45 + 0.55 * fine, clamp(h / (tall * 0.25), 0., 1.) * 0.7) * (0.7 + 0.3 * wide);
+    float much = uOut * 1.5 * (0.1 + 0.9 * bright) * shape * ray * (1. - 0.2 * fb);
+    float k = clamp(h / (tall * 1.6), 0., 1.);
+    vec3 c = mix(mix(uFoot, uBody, smoothstep(0., 0.12, k)), uCrown, smoothstep(0.3, 1., k));
+    sum += c * much;
+    glow += much;
+  }
+  sum = min(sum, vec3(1.));
+  color = vec4(sum, min(1., glow) * 0.5);
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1186,6 +1251,9 @@ export class SurfelView {
   private readonly looseTable: WebGLTexture
   private readonly still: WebGLTexture
   private looseCount = 0
+  private readonly auroraPass: WebGLProgram
+  private readonly auroraRows: WebGLTexture
+  private auroraData = new Float32Array(0)
   private mark_: WebGLSync | null = null
   private base!: WebGLTexture
   private hasBase = false
@@ -1252,6 +1320,8 @@ export class SurfelView {
     this.glassPass = program(gl, FULL_VERT, GLASS_FRAG)
     this.ink = program(gl, FULL_VERT, INK_FRAG)
     this.loose = program(gl, VERT, LOOSE_FRAG)
+    this.auroraPass = program(gl, FULL_VERT, AURORA_FRAG)
+    this.auroraRows = gl.createTexture()!
     this.looseTable = this.texture()
     this.still = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))
@@ -1803,6 +1873,40 @@ export class SurfelView {
         gl.drawArrays(gl.TRIANGLES, 0, 3)
         lit = to
       }
+    }
+    // the aurora, behind everything: on the backdrop's pixels alone, before the water mirrors the sky
+    const au = f.aurora
+    if (au && au.out > 0.003) {
+      const ap = this.auroraPass, n = au.bands * au.points
+      if (this.auroraData.length !== n * 4) this.auroraData = new Float32Array(n * 4)
+      for (let i = 0; i < n; i++) { this.auroraData[i * 4] = au.rows[i * 2]; this.auroraData[i * 4 + 1] = au.rows[i * 2 + 1] }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, lit.fbo)
+      gl.viewport(0, 0, width, height)
+      gl.disable(gl.DEPTH_TEST)
+      gl.useProgram(ap)
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, this.art.depth)
+      gl.uniform1i(this.u(ap, 'uDepthMap'), 0)
+      gl.activeTexture(gl.TEXTURE1)
+      gl.bindTexture(gl.TEXTURE_2D, this.auroraRows)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, au.points, au.bands, 0, gl.RGBA, gl.FLOAT, this.auroraData)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+      gl.uniform1i(this.u(ap, 'uRows'), 1)
+      gl.uniform2f(this.u(ap, 'uSize'), width, height)
+      gl.uniform1i(this.u(ap, 'uBands'), au.bands)
+      gl.uniform1i(this.u(ap, 'uPoints'), au.points)
+      gl.uniform1f(this.u(ap, 'uOut'), au.out)
+      gl.uniform1f(this.u(ap, 'uTurn'), au.turn)
+      gl.uniform1f(this.u(ap, 'uShare'), au.share)
+      gl.uniform3fv(this.u(ap, 'uFoot'), au.colors[0])
+      gl.uniform3fv(this.u(ap, 'uBody'), au.colors[1])
+      gl.uniform3fv(this.u(ap, 'uCrown'), au.colors[2])
+      // as light: what is there is only brightened
+      gl.enable(gl.BLEND)
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.disable(gl.BLEND)
     }
     // the lines, on the scene itself: before the water and the glass, which are then seen over them
     const ln = f.lines

@@ -12,7 +12,7 @@
  *
  * Not yet exported from the package's entry (`splat-engine/index.ts`): it goes out on npm once it is ready to be held to.
  */
-export { PixelStage, DEFAULT_LIGHT, DEFAULT_LOOK, type PixelInfo, type PixelLight, type PixelLook, type PixelPlayer, type PixelView, type PixelWeather } from './stage.ts'
+export { PixelStage, DEFAULT_LIGHT, DEFAULT_LOOK, type PixelAurora, type PixelInfo, type PixelLight, type PixelLook, type PixelPlayer, type PixelView, type PixelWeather } from './stage.ts'
 export { PIXEL_STYLES, pixelStyle, type PixelStyle } from './styles.ts'
 export { pixelSettingStart, pixelStyleSettings, settingFromText, settingText, soundSetting, styleWith, type PixelSetting, type PixelSettingValue, type PixelStyleValues } from './styleSettings.ts'
 export { cutPixelScene, pixelSceneBuffers, type PixelCutOptions, type PixelCutSource, type PixelScene } from './cut.ts'

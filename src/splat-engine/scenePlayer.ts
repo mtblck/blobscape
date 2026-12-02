@@ -60,6 +60,8 @@ export interface PlayerOptions {
   surface?: boolean
   /** The sky effect behind the scene, if any. */
   skyEffect?: SkyEffectId
+  /** True where the host draws the aurora itself from `aurora()` (the pixel stage's backdrop): its blobs are then left out of `extras`. */
+  effectDrawn?: boolean
   /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
   water?: SceneWater | null
   fire?: SceneFire | null
@@ -149,7 +151,7 @@ export class ScenePlayer {
   private out = 0
 
   /** `built` is the scene's cut, of which only its bones are asked. */
-  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, effectDrawn = false, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
     this.drawsSurface = surface
     this.scene = scene
@@ -188,7 +190,7 @@ export class ScenePlayer {
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
-    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []), ...(this.effect ? [this.effect.actor] : [])]
+    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []), ...(this.effect && !(effectDrawn && this.effect.id === 'aurora') ? [this.effect.actor] : [])]
   }
 
   /**
@@ -268,6 +270,15 @@ export class ScenePlayer {
       host.reshape(flames.actor)
     }
     if (o.lights) this.light(t, f.glow, host, f.shadows)
+  }
+
+  /**
+   * The aurora as it stands just now, for a host that draws it itself (`effectDrawn`): each curtain's foot and brightness
+   * round the sky, how much of it is out and the share of its loop gone by. Nothing where there is no aurora.
+   */
+  aurora(): { rows: Float32Array; out: number; share: number } | undefined {
+    const c = this.out > 0 ? this.effect?.curtains() : undefined
+    return c && { ...c, out: this.out }
   }
 
   /** The light the sky effect throws just now, for a page that gathers the lights itself. */

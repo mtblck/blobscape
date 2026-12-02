@@ -1,3 +1,4 @@
+import { auroraAt, auroraPower, runAurora, type AuroraRun } from './aurora.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import type { PixelLook, Rgb } from '../splat-core/pixel.ts'
 import type { Actor, PointLight } from './engine.ts'
@@ -109,33 +110,58 @@ export function underSky<T extends PlayedScene>(d: T, sky: () => SkyState, calm 
  * a scene and effect, and shown by how much a night the sky is and how clear. The scene itself is never cut again for it.
  */
 export class SceneSkyEffect {
-  /** The effect's blobs, to draw beside the scene's. */
-  readonly actor: Actor
   /** Which effect it is. */
   readonly id: SkyEffectId
-  private readonly c: CompiledScene
+  private readonly d: PlayedScene
   private readonly view: Orbit
+  private c: CompiledScene | undefined
+  private blobs: Actor | undefined
+  private run: AuroraRun | undefined
+  private rows: Float32Array | undefined
+  private t = 0
 
   constructor(d: PlayedScene, id: SkyEffectId) {
     this.id = id
+    this.d = d
     this.view = d.views[0].orbit
-    this.c = compileScene(skyEffectDoc(id, this.view, d.loop), { puffs: false })
-    this.actor = buildVoxels(this.c.spec(effectSpacing(this.view))) as Actor
-    // drawn as blocks, it stays soft blobs among the cubes, as falling weather does by default
-    this.actor.weather = true
   }
 
-  /** Poses it for `t` seconds with `out` of it showing (`effectOut`). */
+  /** The effect's blobs, to draw beside the scene's: cut when first asked for. */
+  get actor(): Actor {
+    if (!this.blobs) {
+      this.c = compileScene(skyEffectDoc(this.id, this.view, this.d.loop), { puffs: false })
+      this.blobs = buildVoxels(this.c.spec(effectSpacing(this.view))) as Actor
+      // drawn as blocks, it stays soft blobs among the cubes, as falling weather does by default
+      this.blobs.weather = true
+    }
+    return this.blobs
+  }
+
+  /** Poses it for `t` seconds with `out` of it showing (`effectOut`); its blobs only where they have been asked for. */
   pose(t: number, out: number) {
-    const sk = this.actor.skeleton
+    this.t = t
+    if (!this.blobs || !this.c) return
+    const sk = this.blobs.skeleton
     this.c.pose(sk, t)
     if (out < 1) for (let b = 0; b < sk.size.length; b++) sk.size[b] *= out
     sk.update()
   }
 
-  /** The light it throws onto the scene, if any. */
+  /**
+   * The aurora simulated (aurora.ts) as it stands at the moment last posed: each curtain's foot and brightness round the
+   * sky, and the share of the loop gone by. For a host that draws the aurora itself in place of its blobs; nothing for
+   * another effect. The loop is played when first asked for.
+   */
+  curtains(): { rows: Float32Array; share: number } | undefined {
+    if (this.id !== 'aurora') return undefined
+    this.run ??= runAurora(this.d.loop)
+    this.rows = auroraAt(this.run, this.t, this.rows)
+    return { rows: this.rows, share: (((this.t / this.d.loop) % 1) + 1) % 1 }
+  }
+
+  /** The light it throws onto the scene, if any: brighter and dimmer with a simulated aurora. */
   lights(out: number): PointLight[] {
-    const l = this.id === 'aurora' ? auroraLight(this.view, out) : undefined
+    const l = this.id === 'aurora' ? auroraLight(this.view, out * (this.run ? auroraPower(this.run, this.t) : 1)) : undefined
     return l ? [l] : []
   }
 }

@@ -230,7 +230,7 @@ export function SceneCreatorNext() {
     const bare = (d: Diorama): Diorama => ({ ...d, cutAway: undefined })
     const dressed = played && weathered ? underSky(played.whole, () => ease.current.at(offscreen ? Infinity : performance.now() / 1000), calm && !offscreen) : played?.whole
     const pond0 = played?.whole.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
-    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, skyEffect: (played.whole.exposure ?? OPEN).skyEffects ? air.current.skyEffect : undefined, surface: molten, beams: null }) : undefined
+    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, effectDrawn: true, skyEffect: (played.whole.exposure ?? OPEN).skyEffects ? air.current.skyEffect : undefined, surface: molten, beams: null }) : undefined
     const pixel: PixelPlayer = {
       loop: shown.loop,
       sky: [srgb((whole ?? shown).sky[0]), srgb((whole ?? shown).sky[1])],
@@ -248,6 +248,7 @@ export function SceneCreatorNext() {
           const now = dressed.skyAt?.(t) ?? dressed.sky
           pixel.sky = [srgb(now[0]), srgb(now[1])]
           st.setHaze(dressed.hazeAt ? dressed.hazeAt(view.distance) : dressed.haze)
+          st.setAurora(player.aurora())
           if (player.water) {
             player.wet(t, eye, st)
             if (!molten) st.setWaterField({ heights: player.water.water.h, foam: player.water.foam })

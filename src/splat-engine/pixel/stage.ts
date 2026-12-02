@@ -1,3 +1,4 @@
+import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import { gradeLut, type Rgb } from './grade.ts'
@@ -178,6 +179,20 @@ function rainDrop(w: WaterInfo, rnd: () => number): WaterDrop | undefined {
   return w.wet[z * w.nx + x] ? { x: w.x0 + (x + 0.5) * w.cell, z: w.z0 + (z + 0.5) * w.cell, r: w.splash.r, depth: w.splash.depth } : undefined
 }
 
+/** The aurora behind a scene at a moment (`PixelStage.setAurora`). */
+export interface PixelAurora {
+  /** Each curtain's foot and brightness, a point round the sky (aurora.ts `auroraAt`). */
+  rows: Float32Array
+  /** How much of it is out, 0 to 1: none by day or under cloud. */
+  out: number
+  /** The share of its loop gone by, 0 to 1, by which its rays drift. */
+  share: number
+  /** Its colors at the foot, up the curtain and at the top, sRGB 0 to 1; left out, pale green, green and violet. */
+  colors?: [Vec3, Vec3, Vec3]
+}
+
+const AURORA_SHADES: [Vec3, Vec3, Vec3] = [[0.63, 0.97, 0.82], [0.2, 0.82, 0.6], [0.55, 0.36, 0.85]]
+
 /** A canvas that draws a cut scene as pixel art: see the top of this file. */
 export class PixelStage {
   /** The canvas it draws to. */
@@ -206,6 +221,7 @@ export class PixelStage {
   private last = 0
   private field: { heights: Float32Array; foam?: Float32Array } | undefined
   private swing = 0
+  private aurora: PixelAurora | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
   private loose = new Float32Array(0)
@@ -248,6 +264,7 @@ export class PixelStage {
     if (!keepView) { this.extras = []; this.loose = new Float32Array(0) }
     // and so does the water handed in: the next scene's player hands its own
     this.field = undefined
+    this.aurora = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
@@ -348,6 +365,16 @@ export class PixelStage {
     // set every frame by what plays a scene: only a change asks for another frame
     if (was === haze || (was && haze && was.from === haze.from && was.to === haze.to && was.color.every((c, i) => c === haze.color[i]))) return
     this.haze = haze
+    this.dirty = true
+  }
+
+  /**
+   * The aurora behind the scene as it stands now, worked out by what plays the scene (aurora.ts, a scene player's
+   * `aurora`): drawn softly on the backdrop, turning with the view. Set every frame; `undefined` or `out` 0 for none.
+   */
+  setAurora(aurora: PixelAurora | undefined) {
+    if (!aurora && !this.aurora) return
+    this.aurora = aurora
     this.dirty = true
   }
 
@@ -622,6 +649,7 @@ export class PixelStage {
     v.draw(w, h, s.origin, b, unit, {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
+      aurora: this.aurora && this.aurora.out > 0 ? { rows: this.aurora.rows, bands: AURORA_BANDS, points: AURORA_POINTS, out: this.aurora.out, turn: rocked / 360, share: this.aurora.share, colors: this.aurora.colors ?? AURORA_SHADES } : undefined,
       fall: fall ? { kind: fall.kind, count: fall.amount * (fall.kind === 'snow' ? FLAKES : STREAKS), wind: [fall.wind, fall.wind * 0.4], time: at ?? (now - this.began) / 1000 } : undefined,
     }, s.cell, this.light ? this.lighting(this.light, p, t) : undefined)
     const c = this.canvas

@@ -239,7 +239,7 @@ export function DioramaNext() {
     // Water is drawn by the stage itself from the scene's own heights; lava and a potion are not water to it, so their
     // surfaces stay blobs of their own, laid over the picture like any loose thing
     const pond0 = scene.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
-    const player = new ScenePlayer(bare(scene), { skeleton: new Skeleton(cut.bones) }, { dressed: bare(dressed), weather: weathered && !space, overhead, skyEffect: space ? undefined : skyEffect, surface: molten, beams: null })
+    const player = new ScenePlayer(bare(scene), { skeleton: new Skeleton(cut.bones) }, { dressed: bare(dressed), weather: weathered && !space, overhead, effectDrawn: true, skyEffect: space ? undefined : skyEffect, surface: molten, beams: null })
     const o = scene.views[0].orbit
     const pixel: PixelPlayer = {
       loop: scene.loop,
@@ -254,6 +254,7 @@ export function DioramaNext() {
         pixel.sky = [srgb(now[0]), srgb(now[1])]
         // and the air: a scene's own haze, or the weather's, measured from the view's target so it stays put on the scene
         st.setHaze(dressed.hazeAt ? dressed.hazeAt(pixel.view.distance) : dressed.haze)
+        st.setAurora(player.aurora())
         // the scene's own water as it stands now: its swells, the wind's waves, the rain's rings, foam and spray. The stage
         // draws its surface from these heights (lava and potions, which are not water to it, keep their own)
         const pond = player.water
