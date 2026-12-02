@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CLOUD_CELLS, CLOUD_COUNT, CLOUD_LEVEL, cloudIn, cloudsAt, planClouds } from './cloudField.ts'
+import { CLOUD_CELLS, CLOUD_COUNT, CLOUD_LEVEL, CLOUD_TALL, cloudIn, cloudsAt, planClouds } from './cloudField.ts'
 
 const plan = planClouds(3), N = CLOUD_CELLS
-const share = (f: Uint8Array) => { let n = 0; for (const v of f) if (v / 255 > CLOUD_LEVEL) n++; return n / f.length }
+const share = (f: Uint8Array) => { let n = 0; for (let i = 0; i < f.length; i += 2) if (f[i] / 255 > CLOUD_LEVEL) n++; return n / (f.length / 2) }
 
 test('a sky has its clouds, the first few well apart, the same for a seed', () => {
   assert.equal(plan.puffs.length, CLOUD_COUNT)
@@ -30,14 +30,14 @@ test('clouds come in one after another, and one that is in stays as the cover ri
   assert.ok(cloudIn(5, 5.5 / CLOUD_COUNT) > 0.4 && cloudIn(5, 5.5 / CLOUD_COUNT) < 0.6)
   // the cells that are cloud under a light cover are still cloud under a heavier one
   const few = cloudsAt(plan, 0.1875, 0).slice(), more = cloudsAt(plan, 0.5, 0)
-  for (let i = 0; i < few.length; i++) if (few[i] / 255 > CLOUD_LEVEL && !(more[i] >= few[i])) assert.fail(`cell ${i} lost cloud`)
+  for (let i = 0; i < few.length; i += 2) if (few[i] / 255 > CLOUD_LEVEL && !(more[i] >= few[i])) assert.fail(`cell ${i} lost cloud`)
 })
 
 test('a cloud stays where it is as the loop plays: it only billows, and the loop joins', () => {
   const a = cloudsAt(plan, 0.5, 0).slice(), b = cloudsAt(plan, 0.5, 0.5).slice(), c = cloudsAt(plan, 0.5, 1)
   assert.deepEqual(c, a)
   let moved = 0, kept = 0, was = 0
-  for (let i = 0; i < a.length; i++) {
+  for (let i = 0; i < a.length; i += 2) {
     moved = Math.max(moved, Math.abs(a[i] - b[i]))
     if (a[i] / 255 > CLOUD_LEVEL + 0.2) { was++; if (b[i] / 255 > CLOUD_LEVEL) kept++ }
   }
@@ -48,6 +48,13 @@ test('a cloud stays where it is as the loop plays: it only billows, and the loop
 test('the field is smooth from cell to cell', () => {
   const f = cloudsAt(plan, 1, 0.3)
   let step = 0
-  for (let z = 0; z < N; z++) for (let x = 0; x + 1 < N; x++) step = Math.max(step, Math.abs(f[z * N + x] - f[z * N + x + 1]))
+  for (let z = 0; z < N; z++) for (let x = 0; x + 1 < N; x++) step = Math.max(step, Math.abs(f[(z * N + x) * 2] - f[(z * N + x + 1) * 2]))
   assert.ok(step < 60, `a step of ${step}`)
+})
+
+test('some clouds heap half as tall as the slab and the others two thirds, and a cell says which', () => {
+  const talls = new Set(plan.puffs.map((p) => p.tall))
+  assert.deepEqual([...talls].sort(), [...CLOUD_TALL])
+  const f = cloudsAt(plan, 1, 0)
+  for (let i = 0; i < f.length; i += 2) if (f[i] > 0 && !(f[i + 1] >= 126 && f[i + 1] <= 171)) assert.fail(`cell ${i / 2} is ${f[i + 1]} tall`)
 })

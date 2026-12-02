@@ -12,11 +12,17 @@
 
 /** Cells along a side of the grid, the clouds a sky has, and the field's value cloud stands over. */
 export const CLOUD_CELLS = 64, CLOUD_COUNT = 16, CLOUD_LEVEL = 0.3
+/** The numbers kept a cell: how much cloud stands over it, and how tall the cloud there heaps (a share of the tallest a cloud may be). */
+export const CLOUD_BYTES = 2
+/** How tall a cloud heaps, as a share of the slab the clouds stand in: some half of it, the others two thirds (Matt, 2026-12-02: shorter, and not all alike). */
+export const CLOUD_TALL = [0.5, 2 / 3] as const
 
 /** One cloud: where its middle is on the grid (0 to 1 each way) and the lobes it is heaped from. */
 export interface CloudPuff {
   x: number
   z: number
+  /** How tall it heaps, a share of the slab (one of `CLOUD_TALL`). */
+  tall: number
   /** Each lobe: its place from the cloud's middle, its radius, how much cloud it holds, and where in the loop its drift starts. */
   lobes: { dx: number; dz: number; r: number; much: number; phase: number }[]
 }
@@ -53,7 +59,7 @@ export function planClouds(seed = 1): CloudPlan {
       const a = hash(seed, i * 16 + j, 5) * Math.PI * 2, out = j ? size * (0.55 + 0.5 * hash(seed, i * 16 + j, 6)) : 0
       return { dx: Math.cos(a) * out * 1.25, dz: Math.sin(a) * out * 0.8, r: size * (j ? 0.5 + 0.35 * hash(seed, i * 16 + j, 7) : 0.85), much: j ? 0.55 + 0.35 * hash(seed, i * 16 + j, 8) : 1, phase: hash(seed, i * 16 + j, 9) }
     })
-    puffs.push({ x: best[0], z: best[1], lobes })
+    puffs.push({ x: best[0], z: best[1], tall: CLOUD_TALL[hash(seed, i, 10) < 0.5 ? 0 : 1], lobes })
   }
   return { puffs }
 }
@@ -66,10 +72,11 @@ export function cloudIn(i: number, cover: number): number {
 
 /**
  * The clouds as they stand under `cover` with `share` of the loop gone by (0 to 1), written into `into`
- * (`CLOUD_CELLS`² bytes, a row of x after a row of x along z): cloud stands where a cell is over `CLOUD_LEVEL`, and
- * heaps higher the further over.
+ * (`CLOUD_CELLS`² cells of `CLOUD_BYTES` bytes, a row of x after a row of x along z): cloud stands where a cell's first
+ * byte is over `CLOUD_LEVEL` and heaps higher the further over, up to the share of the slab its second byte gives (the
+ * heights of the clouds that reach the cell, each by how much of it is there).
  */
-export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Uint8Array = new Uint8Array(CLOUD_CELLS * CLOUD_CELLS), sum = new Float32Array(CLOUD_CELLS * CLOUD_CELLS)): Uint8Array {
+export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Uint8Array = new Uint8Array(CLOUD_CELLS * CLOUD_CELLS * CLOUD_BYTES), sum = new Float32Array(CLOUD_CELLS * CLOUD_CELLS * 2)): Uint8Array {
   const N = CLOUD_CELLS
   sum.fill(0)
   plan.puffs.forEach((puff, i) => {
@@ -82,11 +89,14 @@ export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Ui
       const reach = Math.ceil(r * 2.4 * N), cx = Math.floor(x * N), cz = Math.floor(z * N)
       for (let gz = Math.max(0, cz - reach); gz <= Math.min(N - 1, cz + reach); gz++) for (let gx = Math.max(0, cx - reach); gx <= Math.min(N - 1, cx + reach); gx++) {
         const d2 = (((gx + 0.5) / N - x) ** 2 + ((gz + 0.5) / N - z) ** 2) / (r * r)
-        if (d2 < 5.8) sum[gz * N + gx] += l.much * there * Math.exp(-d2)
+        if (d2 < 5.8) { const much = l.much * there * Math.exp(-d2), at = (gz * N + gx) * 2; sum[at] += much; sum[at + 1] += much * puff.tall }
       }
     }
   })
   // lobes that overlap heap up, but only so far
-  for (let i = 0; i < into.length; i++) into[i] = Math.round((1 - Math.exp(-sum[i] * 1.5)) * 255)
+  for (let i = 0; i < N * N; i++) {
+    into[i * 2] = Math.round((1 - Math.exp(-sum[i * 2] * 1.5)) * 255)
+    into[i * 2 + 1] = sum[i * 2] > 1e-6 ? Math.round((sum[i * 2 + 1] / sum[i * 2]) * 255) : 0
+  }
   return into
 }

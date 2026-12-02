@@ -68,7 +68,7 @@ export interface Finish {
    */
   meteors?: { streaks: Float32Array; count: number; out: number; turn: number }
   /**
-   * The clouds over the scene (cloudField.ts): how much cloud stands over each cell of a square grid (a byte a cell),
+   * The clouds over the scene (cloudField.ts): how much cloud stands over each cell of a square grid and how tall it heaps there (two bytes a cell),
    * the level cloud stands over, where the grid lies (its middle x and z, half its side), the height of the clouds' flat
    * undersides, how tall the tallest heap is, their colors underneath and on top (sRGB 0 to 1) and the share of the loop
    * gone by. Marched into a picture of their own and laid softly over the finished one, where the scene is not in front;
@@ -580,10 +580,11 @@ float cloud(vec3 q) {
   if (y < -0.04 || y > 1.15) return 0.;
   vec2 u = (q.xz - uBox.xy) / uBox.z;
   float edge = 1. - smoothstep(0.75, 1., length(u));
-  float over = (texture(uCells, u * 0.5 + 0.5).r - uLevel) / (1. - uLevel) * edge;
+  vec2 cell = texture(uCells, u * 0.5 + 0.5).rg;
+  float over = (cell.r - uLevel) / (1. - uLevel) * edge;
   if (over <= 0.) return 0.;
-  // a heap's height: quick to stand up, round on top
-  float tall = 1. - pow(1. - min(1., over * 1.7), 2.4);
+  // a heap's height: quick to stand up, round on top, as tall as the clouds that stand here heap
+  float tall = (1. - pow(1. - min(1., over * 1.7), 2.4)) * cell.g;
   // billows, three sizes of them, drifting a little round and back once a loop
   vec3 p = q * (1.7 / uThick) + 0.3 * vec3(sin(uShare * 6.2831853), 0., cos(uShare * 6.2831853));
   float n = 0.62 * noise(p) + 0.3 * noise(p * 2.3 + 7.) + 0.08 * noise(p * 5.1 + 13.);
@@ -615,7 +616,7 @@ void main() {
     float y = clamp((q.y - uBase) / uThick, 0., 1.);
     // lit from the sun's side: less where cloud lies that way, near and a little further off
     float shadowed = 0.6 * cloud(q + uSunWay * uThick * 0.14) + 0.4 * cloud(q + uSunWay * uThick * 0.34);
-    float lit = (0.35 + 0.65 * smoothstep(0., 0.6, y)) * (1. - 0.8 * shadowed);
+    float lit = (0.35 + 0.65 * smoothstep(0., 0.4, y)) * (1. - 0.8 * shadowed);
     sum += through * cover * mix(uUnder, uTop, lit);
     along += through * cover * t;
     through *= 1. - cover;
@@ -2335,7 +2336,7 @@ export class SurfelView {
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, sky.size, sky.size, 0, gl.RED, gl.UNSIGNED_BYTE, sky.cells)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, sky.size, sky.size, 0, gl.RG, gl.UNSIGNED_BYTE, sky.cells)
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)

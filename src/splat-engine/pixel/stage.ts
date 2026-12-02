@@ -194,7 +194,7 @@ export interface PixelAurora {
 
 /** The clouds over a scene at a moment (`PixelStage.setClouds`): the engine's `CloudSky`. */
 export interface PixelClouds {
-  /** How much cloud stands over each cell of a square grid, a byte a cell, `size` cells a side. */
+  /** How much cloud stands over each cell of a square grid and how tall it heaps there, two bytes a cell, `size` cells a side. */
   cells: Uint8Array
   size: number
   /** Cloud stands where a cell is over this (0 to 1). */

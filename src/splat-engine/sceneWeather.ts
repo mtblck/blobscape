@@ -72,7 +72,7 @@ interface Layer { c: CompiledScene; actor: Actor; bones: WeatherBones }
 /** The rain, snow and clouds for one scene: made once (it finds where every drop lands), then posed by time and sky. */
 /** A sky's simulated clouds at a moment (cloudField.ts), for a host that draws them itself. */
 export interface CloudSky {
-  /** How much cloud stands over each cell of the grid, a byte a cell, `size` cells a side. */
+  /** How much cloud stands over each cell of the grid and how tall it heaps there, two bytes a cell, `size` cells a side. */
   cells: Uint8Array
   size: number
   /** Cloud stands where a cell is over this (0 to 1), and heaps higher the further over. */
