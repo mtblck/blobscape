@@ -16,6 +16,8 @@ export { PixelStage, DEFAULT_LIGHT, DEFAULT_LOOK, type PixelInfo, type PixelLigh
 export { PIXEL_STYLES, pixelStyle, type PixelStyle } from './styles.ts'
 export { pixelSettingStart, pixelStyleSettings, settingFromText, settingText, soundSetting, styleWith, type PixelSetting, type PixelSettingValue, type PixelStyleValues } from './styleSettings.ts'
 export { cutPixelScene, pixelSceneBuffers, type PixelCutOptions, type PixelCutSource, type PixelScene } from './cut.ts'
+export { joinPixelScenes, type JoinedScene } from './join.ts'
+export { placePixelScene } from './place.ts'
 export { basisOf, eyeOf, panned, pixelOf, snapped, turnStep, type Basis, type IsoView, type Vec3 } from './camera.ts'
 export { ENGRAVINGS } from './renderer.ts'
 export type { ClayLook, CutoutLook, EngravingLook, GlassLook, StrokeLook, Lamp, LineLook, WaterLook, WindowBeam } from './renderer.ts'

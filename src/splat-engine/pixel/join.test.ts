@@ -80,3 +80,23 @@ test('more bones than a surfel can name are refused', () => {
   const big = piece(2, 130, [{ paint: '#ffffff' }])
   assert.throws(() => joinPixelScenes([big, big]), /255/)
 })
+
+test('a placed cut keeps its paint on it', async () => {
+  const { placePixelScene } = await import('./place.ts')
+  const { placer } = await import('../place.ts')
+  const a = piece(5, 2, PROP)
+  a.data.set([0.3, 0.2, -0.1], 2 * SURFEL_FLOATS); a.data.set([0.1, 0, 0], 2 * SURFEL_FLOATS + 4); a.data.set([0, 0, 0.05], 2 * SURFEL_FLOATS + 8)
+  const t = placer([0.1, 0, 0.2], { at: [2, 0.5, -1], turn: 90, size: 2 })
+  const b = placePixelScene(a, t)
+  const near = (x: ArrayLike<number>, y: ArrayLike<number>) => { for (let i = 0; i < 3; i++) assert.ok(Math.abs(x[i] - y[i]) < 1e-5, `${Array.from(x)} vs ${Array.from(y)}`) }
+  near(b.data.subarray(2 * SURFEL_FLOATS, 2 * SURFEL_FLOATS + 3), t.point([0.3, 0.2, -0.1]))
+  near(b.data.subarray(2 * SURFEL_FLOATS + 4, 2 * SURFEL_FLOATS + 7), t.dir([0.1, 0, 0]).map((v) => v * 2))
+  near(b.bones[1].head, t.point(a.bones[1].head))
+  // a point where it now stands, taken through a material's rows, is the point of the description it came from
+  const m = Math.floor(a.data[11] / MAX_IDS), rows = [1, 2, 3].map((r) => Array.from(b.paints!.data.subarray((m * 4 + r) * 4, (m * 4 + r) * 4 + 4)))
+  const p = t.point([0.3, 0.2, -0.1])
+  near(rows.map((r) => r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3]), [0.3, 0.2, -0.1])
+  // the cut handed in is left as it was
+  near(a.data.subarray(2 * SURFEL_FLOATS, 2 * SURFEL_FLOATS + 3), [0.3, 0.2, -0.1])
+  assert.equal(placePixelScene(a, placer([0, 0, 0], { at: [0, 0, 0], turn: 0, size: 1 })), a)
+})

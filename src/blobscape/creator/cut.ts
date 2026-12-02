@@ -25,7 +25,11 @@ export type CutJob = (
   | { kind: 'whole'; scene: string; spacing: number; plain?: boolean }
   | { kind: 'land'; project: SceneProject; spacing: number; plain?: boolean; model?: ModelJob }
   | { kind: 'prop'; project: SceneProject; i: number; spacing: number; plain?: boolean; model?: ModelJob }
-) & { finish?: CutFinish }
+) & {
+  finish?: CutFinish
+  /** No dark blob at a prop's foot standing in for its shadow: for a renderer that casts real ones. */
+  bare?: boolean
+}
 
 /**
  * Pixel art's finish that is cut in (styleSettings.ts `cutAsk`, as Diorama cuts it): paint in `steps` of a palette,
@@ -52,8 +56,12 @@ function delitOf(id: string, b: Blobs): Delit {
   return d
 }
 
+// whether the cut on its way wants no stand-in shadow (`CutJob.bare`)
+let bare = false
+
 /** Cuts what a job asks for. */
 export function cut(job: CutJob): Built {
+  bare = !!job.bare
   const texel = job.finish?.texel ?? 0
   return texel > 1 ? banded(texel, () => cutOne(job)) : cutOne(job)
 }
@@ -120,7 +128,7 @@ const SHADOW = { color: [0.03, 0.03, 0.05] as [number, number, number], opacity:
  */
 export function withShadow(b: Built, foot: ArrayLike<number>): Built {
   const n = b.blobs.count
-  if (!n) return b
+  if (!n || bare) return b
   let reach = 0
   for (let i = 0; i < n; i++) reach = Math.max(reach, Math.abs(b.blobs.center[i * 3] - foot[0]), Math.abs(b.blobs.center[i * 3 + 2] - foot[2]))
   const r = Math.max(0.02, reach * SHADOW.wide)
