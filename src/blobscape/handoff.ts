@@ -28,13 +28,11 @@ let pendingScan: File | null = null
 
 export function handOffScan(file: File) {
   pendingScan = file
-  // the drawing choices a check or a tester asked for carry across
+  // a check's off-screen drawing carries across (the pixel renderer has no WebGL switch: it is WebGL 2 alone)
   const q = new URLSearchParams(location.search)
-  const kept = new URLSearchParams([...q].filter(([k]) => k === 'offscreen' || k === 'webgl'))
-  // TODO: the Scene Creator drawn with the pixel renderer can't take a scan yet, so the scan goes to the old page
-  // (`?engine=old`) until it can; then this goes back to the plain address.
-  kept.set('engine', 'old')
-  navigate(href({ page: 'creator' }) + `?${kept}`)
+  const kept = new URLSearchParams([...q].filter(([k]) => k === 'offscreen'))
+  const query = kept.toString()
+  navigate(href({ page: 'creator' }) + (query ? `?${query}` : ''))
 }
 
 export function takeScan() {

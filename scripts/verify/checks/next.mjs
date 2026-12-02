@@ -1,4 +1,5 @@
 // The pages on the new pixel renderer (#507, #508): Diorama and Scene Creator with `?engine=new`.
+import { deskSplat } from './creator.mjs'
 
 /** In the page: draw the moment `t`, keep the picture as `window.__last`, and say how much of it is scene and how bright it is. */
 function grabIn({ t, hook, view }) {
@@ -146,8 +147,8 @@ export default [
   },
   {
     name: 'scene-creator-next',
-    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project',
-    entries: ['src/blobscape/SceneCreatorNext.tsx'],
+    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project, a splat scan opens as the land and a prop stands on its tabletop',
+    entries: ['src/blobscape/SceneCreatorNext.tsx', 'src/blobscape/creator/scanLand.ts', 'src/blobscape/creator/openModel.ts'],
     async run({ shots, join, fails, ok, open, axe }) {
       // a coarse pointer starts on Standard detail, which software rendering can manage
       const c = await open('/scene-creator/?offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
@@ -204,6 +205,24 @@ export default [
 
       await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next.png') })
       await axe(p, 'scene-creator-next')
+
+      // a splat scan from Open a file is the land of a new scene (#381), and a prop set on it stands on its tabletop
+      await mode('Export')
+      await p.getByTestId('creator-next-open').setInputFiles({ name: 'desk.splat', mimeType: 'application/octet-stream', buffer: deskSplat() })
+      const scanned = await p.waitForFunction(() => { const h = window.__creatorNext; return !!h.ready && /^model-/.test(String(h.project()?.land)) && h.project()?.props.length === 0 && h.pieces === 1 }, null, { timeout: 300000 }).then(() => true, () => false)
+      const desk = scanned ? await grab(1) : undefined
+      if (!(scanned && desk.scene > 0.02)) fails.push(`scene-creator-next: a splat scan did not open as the land ${JSON.stringify({ scanned, desk, note: await p.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
+      else {
+        await mode('Props')
+        await p.getByTestId('creator-next-card-kit-boulder').click()
+        const stood = await p.waitForFunction(() => { const h = window.__creatorNext; return h.project()?.props.length === 1 && h.pieces === 2 }, null, { timeout: 300000 }).then(() => true, () => false)
+        // it stands on the scan's ground (the leveled tabletop at 0, or the block on it), never under it
+        const y = await p.evaluate(() => window.__creatorNext.project()?.props[0]?.at[1] ?? -1)
+        await grab(1)
+        await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next-scan.png') })
+        if (!(stood && y > -0.005)) fails.push(`scene-creator-next: a boulder on the scan ${JSON.stringify({ stood, y })}`)
+        else ok(`scene-creator-next: a splat scan opens as the land (${pct(desk.scene)} scene) and a boulder set on it stands on its ground at ${y.toFixed(2)}`)
+      }
     },
   },
 ]

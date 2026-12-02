@@ -39,7 +39,7 @@ function farmGlb() {
 }
 
 /** A small splat scan in the .splat layout (#381): a level tabletop of flat blobs with a block standing on it, a little tipped, and a floater. */
-function deskSplat() {
+export function deskSplat() {
   const rows = []
   const tip = 0.12 // radians about x, so leveling has something to undo
   const put = (x, y, z, s, rgb) => {
@@ -535,7 +535,7 @@ export default [
       steps.push(['a link is given', /#shared=[\w-]+$/.test(link)])
       if (link) {
         const u = new URL(link)
-        const l = await open(`${u.pathname}?offscreen=1&detail=chunky${u.hash}`, { viewport: { width: 1280, height: 900 } })
+        const l = await open(`${u.pathname}?engine=old&offscreen=1&detail=chunky${u.hash}`, { viewport: { width: 1280, height: 900 } })
         watch(l.page)
         steps.push(['the link opens in a fresh browser', await opened(l.page, 9)])
         await l.page.waitForTimeout(1500)

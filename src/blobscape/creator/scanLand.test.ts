@@ -6,7 +6,7 @@ import { checkProject } from '../../splat-engine/project.ts'
 import { sampleScan } from '../scan/sample.ts'
 import { modelId } from './models.ts'
 import { known } from './store.ts'
-import { SCAN_SPAN, landFromScan, scanGround, scanProject } from './scanLand.ts'
+import { SCAN_SPAN, landFromScan, scanGround, scanProject, scanTall } from './scanLand.ts'
 
 test('a scan comes in level, cleaned, its table kept as the ground, and as wide as a land', () => {
   const { blobs, part } = sampleScan(7, 0.5)
@@ -47,6 +47,10 @@ test('a scan land opens as a project the checker takes', () => {
   const p = scanProject(modelId(new Uint8Array([4, 2])), 'Desk')
   assert.deepEqual(checkProject(p, known), [])
   assert.equal(p.props.length, 0)
+  // a tall scan with no table is looked at from far enough back, about its middle
+  const tall = scanProject(modelId(new Uint8Array([4, 2])), 'Mug', 3)
+  assert.ok(tall.camera!.distance > p.camera!.distance && tall.camera!.target[1] === 1.5)
+  assert.ok(Math.abs(scanTall(landFromScan(sampleScan(7, 0.3).blobs)) - 0.6) < 0.6)
 })
 
 test('a scan land takes the scene\'s sun (#463): baked under it, and its paint alone where light is live', async () => {

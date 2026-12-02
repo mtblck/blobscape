@@ -66,10 +66,21 @@ export function scanGround(b: Blobs, cell = SCAN_CELL): Shape {
   }
 }
 
-/** A new project with a scan for its land (a model id, `scan` on the model) and nothing on it yet. */
-export function scanProject(id: string, name: string): SceneProject {
+/**
+ * A new project with a scan for its land (a model id, `scan` on the model) and nothing on it yet, looked at from far
+ * enough to see it whole: a scan with no table left (one Scan Studio cut it from) is a single thing `SCAN_SPAN` wide and
+ * as tall as it stands, `tall`.
+ */
+export function scanProject(id: string, name: string, tall = 0.6): SceneProject {
   return {
     kind: 'blobscape-project', version: 1, name, loop: 12, land: id, props: [],
-    camera: { target: [0, 0.3, 0], distance: SCAN_SPAN * 1.5, azimuth: 24, elevation: 22 },
+    camera: { target: [0, tall / 2, 0], distance: 1.5 * Math.max(SCAN_SPAN, tall * 1.5), azimuth: 24, elevation: 22 },
   }
+}
+
+/** How tall a scan set down as a land stands: its highest blob over its lowest. */
+export function scanTall(b: Blobs): number {
+  if (!b.count) return 0
+  const { lo, hi } = extent(b)
+  return hi[1] - lo[1]
 }

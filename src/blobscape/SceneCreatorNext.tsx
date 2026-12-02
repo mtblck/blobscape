@@ -33,7 +33,11 @@ import { CARDS, added, cardsFound, groundOf, heightAt, joinedRoom, landSwapped, 
 import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, stepFor, turned, undo, wrapTurn, type History } from './creator/arrange.ts'
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { forgetKept, isModel, keepModel, keptModels, modelClip, modelId, modelJob, modelOf, modelSize, poseModel, type ModelProp } from './creator/models.ts'
-import { readModel } from './creator/openModel.ts'
+import { readModel, scanModel } from './creator/openModel.ts'
+import { scanGround, scanProject, scanTall } from './creator/scanLand.ts'
+import { takeScan } from './handoff.ts'
+import { ImportError } from '../splat-core/importer.ts'
+import { MeshFileError } from '../splat-engine/meshFile.ts'
 import { sceneRig } from './creator/engineFile.ts'
 import type { CutJob } from './creator/cut.ts'
 import { unpack, type PackedCut } from './creator/pack.ts'
@@ -72,6 +76,8 @@ const CARD_BY_ID = new Map(CARDS.map((e) => [e.id, e]))
 const DRAG_TYPE = 'application/x-blobscape-prop'
 /** How far the turn handle stands out from the picked prop's foot on the picture, in CSS pixels. */
 const HANDLE_OUT = 34
+/** The splat files a scan for a land comes in (#381). */
+const SCAN_FILE = /\.(ply|spz|splat|ksplat)$/i
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 
 /** Whether a prop is written as a description: cut once where it was written and set down by the page. */
@@ -81,7 +87,8 @@ const describedRef = (ref: unknown) => !(typeof ref === 'string' && (isCreature(
 function keyOf(project: SceneProject, i: number, spacing: number): string {
   // the stage lights everything itself, so of the project's light only what puts lamps out or on changes a cut
   const light = JSON.stringify([projectDark(project.light) ?? null, project.light?.lit ?? null])
-  if (i < 0) return `L|${JSON.stringify(project.land)}|${light}|${spacing}`
+  // a land that is a model of the visitor's own (a scan, #381) is cut again once the page has it
+  if (i < 0) return `L|${JSON.stringify(project.land)}|${isModel(project.land) && !!modelOf(project.land)}|${light}|${spacing}`
   const p = project.props[i]
   return describedRef(p.prop)
     ? `P|${JSON.stringify([p.prop, p.size, p.lit ?? null])}|${light}|${spacing}`
@@ -169,7 +176,12 @@ export function SceneCreatorNext() {
     const l = live.current.project?.light, d = lampDraft.current
     return l && d && l.lamps ? { ...l, lamps: l.lamps.map((x, k) => (k === d.i ? { ...x, at: d.at } : x)) } : l
   }
-  const ground = useMemo(() => (cp ? groundOf(cp, spacing) : []), [cp, spacing])
+  // the land's still shapes, for standing a prop on it; a scan for a land (#381) has none, so its ground is read from its blobs
+  const landModel = project && isModel(project.land) ? modelOf(project.land as string) : undefined
+  const ground = useMemo(() => {
+    if (landModel?.kind === 'splats') return [scanGround(unpack(landModel.rest).blobs)]
+    return cp ? groundOf(cp, spacing) : []
+  }, [cp, spacing, landModel])
   // the weather over the scene: the shared recipes, eased from one to the next
   const calm = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
   // kept in the project (`ProjectLight.recipe`), so it is undone and saved with it
@@ -350,7 +362,9 @@ export function SceneCreatorNext() {
       asked.current.set(id, key)
       w.postMessage({ id, job } satisfies PixelPieceAsk)
     }
-    want(-1, { kind: 'land', project, spacing })
+    // a scan for a land (#381) goes to the cutter with its job, as a model of the visitor's own does
+    const lm = isModel(project.land) ? modelOf(project.land as string) : undefined
+    want(-1, { kind: 'land', project, spacing, model: lm && modelJob(lm) })
     project.props.forEach((x, i) => {
       // a model of the visitor's own goes to the cutter with its job (one the page no longer has is cut as a speck)
       const m = isModel(x.prop) ? modelOf(x.prop) : undefined
@@ -476,17 +490,20 @@ export function SceneCreatorNext() {
   // the shelf, once the page is in the browser; then what the address asks for, a shared link, or the scene open last
   useEffect(() => {
     let gone = false
-    const linked = isLink(location.hash) ? location.hash : undefined
+    // a scan Scan Studio handed over (#385) opens as the land, in place of the scene open last or a shared link
+    const handed = takeScan()
+    const linked = !handed && isLink(location.hash) ? location.hash : undefined
     if (linked) void openLink(linked)
     openShelf().then(async (sh) => {
       if (gone) return
       setShelf(sh ?? null)
+      if (handed) void openScanLand(handed, sh ?? null)
       if (!sh) return
       // the visitor's own models kept here, opened again in the background
       void sh.models().then((list) => takeModels(list, 'this browser')).catch(console.warn)
       setSavedList(newestFirst(await sh.list()))
       const q = new URLSearchParams(location.search), asked = q.get('project')
-      const id = linked ? undefined : asked ?? (q.has('scene') || q.has('land') ? undefined : await sh.last().catch(() => undefined))
+      const id = linked || handed ? undefined : asked ?? (q.has('scene') || q.has('land') ? undefined : await sh.last().catch(() => undefined))
       const kept = id ? await sh.get(id).catch(() => undefined) : undefined
       if (kept && !gone) openKept(kept)
       else if (asked && !gone) setNote('That saved scene is not in this browser.')
@@ -553,8 +570,34 @@ export function SceneCreatorNext() {
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, shelf, look])
+  /** A splat scan opened as the land of a new scene (#381): leveled and cleaned, its scanned light taken out so the scene's own lights it (#463). */
+  const openScanLand = async (f: File, sh: Shelf | null | undefined = shelf) => {
+    setExportNote(`Opening ${f.name}: leveling and cleaning it…`)
+    setNote(`Opening ${f.name}: leveling and cleaning it…`)
+    try {
+      const bytes = new Uint8Array(await f.arrayBuffer())
+      const mf: ModelFile = { id: modelId(bytes), file: f.name, bytes, scan: true, added: Date.now() }
+      const m = await scanModel(mf)
+      keepModel(m)
+      modelFiles.current.set(mf.id, mf)
+      setModelsVersion((v) => v + 1)
+      sh?.putModel(mf).catch((e) => { console.warn(e); setNote(`This browser would not keep ${f.name}: save the scene as a file to keep it.`) })
+      const bare = cleanName(f.name.replace(/\.[^.]*$/, ''))
+      const project = scanProject(m.id, bare ? bare[0].toUpperCase() + bare.slice(1) : 'Your scan', scanTall(unpack(m.rest).blobs))
+      const id = newId()
+      try { await sh?.put({ id, updated: Date.now(), project }) } catch { /* opened all the same */ }
+      open({ kind: 'project', from: { saved: id }, project })
+      void sh?.setLast(id).catch(() => undefined)
+      const said = `Opened ${f.name} as the land: ${m.rest.count.toLocaleString('en-US')} blobs. The light it was scanned in is taken out, so this scene's sun, moon and lamps light it.`
+      setExportNote(said); setNote(said)
+    } catch (e) {
+      const said = `${f.name} could not be opened: ${e instanceof ImportError || e instanceof MeshFileError ? e.message : 'not a splat scan this page can read'}.`
+      setExportNote(said); setNote(said)
+    }
+  }
   const openFile = async (f: File | undefined) => {
     if (!f) return
+    if (SCAN_FILE.test(f.name)) { await openScanLand(f); return }
     const read = readFile(await f.text())
     if (!read.project) { setExportNote(`Not opened: ${read.problems.slice(0, 3).join('; ') || 'not a Scene Creator file'}`); return }
     const id = newId()
@@ -874,8 +917,8 @@ export function SceneCreatorNext() {
   const takeModels = async (files: readonly ModelFile[], from: string) => {
     const failed: string[] = []
     for (const mf of files) {
-      // scans for a land and models of whole scenes are opened by today's page only
-      if (mf.scan || mf.scene) continue
+      // models of whole scenes are opened by today's page only
+      if (mf.scene) continue
       const had = modelOf(mf.id)
       if (had) { keepModel(had); modelFiles.current.set(mf.id, mf); continue }
       try { keepModel((await readModel(mf)).model); modelFiles.current.set(mf.id, mf) } catch (e) { console.warn(e); failed.push(mf.file) }
@@ -1152,10 +1195,10 @@ export function SceneCreatorNext() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Button small disabled={!project} onClick={() => project && download(new Blob([fileText(project, [...modelFiles.current.values()])], { type: 'application/json' }), fileName(project), 'application/json')}>Save as a file</Button>
                     <label className="cursor-pointer rounded-lg border border-line px-3 py-1 text-sm text-ink hover:border-accent">Open a file
-                      <input type="file" accept=".json,application/json" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
+                      <input type="file" accept=".json,application/json,.ply,.spz,.splat,.ksplat" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
                     </label>
                   </div>
-                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather.</p>
+                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather. Open a file also takes a splat scan (.ply, .spz, .splat, .ksplat) as the land of a new scene, leveled and cleaned, with the light it was scanned in taken out so this scene's light falls on it.</p>
                 </div>
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">A link to the scene</h2>

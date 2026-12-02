@@ -1144,7 +1144,7 @@ export default [
   {
     name: 'scan-studio',
     about: 'Scan Studio: the sample is leveled and cleaned, cut blobs show red, a lamp relights, the scanned light is taken out and the sun lights it, .ply round trip, hand-off to the sandbox',
-    entries: ['src/blobscape/ScanStudio.tsx', 'src/blobscape/handoff.ts', 'src/blobscape/scan/delight.worker.ts'],
+    entries: ['src/blobscape/ScanStudio.tsx', 'src/blobscape/handoff.ts', 'src/blobscape/scan/delight.worker.ts', 'src/blobscape/creator/scanLand.ts'],
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       const k = await open('/experiments/scan-studio/?offscreen=1', { viewport: { width: 1280, height: 900 } })
       await k.page.waitForFunction(() => window.__scan?.kept() > 0, null, { timeout: 90000 }).catch(() => {})
@@ -1210,9 +1210,14 @@ export default [
       await k.page.waitForFunction(() => window.__scan?.kept() > 0, null, { timeout: 90000 }).catch(() => {})
       await tabClick(k.page.getByRole('button', { name: 'Open in Scene Creator' }))
       await k.page.waitForURL('**/scene-creator/**', { timeout: 30000 }).catch(() => {})
-      const landed = await k.page.waitForFunction(() => window.__creator?.ready() && /^model-/.test(String(window.__creator.land())) && window.__creator.blobs() > 1000, undefined, { timeout: 90000 }).then(() => true, () => false)
+      // the Scene Creator on the pixel renderer: the land is the scan, kept as a model, cut and drawn as one piece
+      const landed = await k.page.waitForFunction(() => { const h = window.__creatorNext; return !!h?.ready && /^model-/.test(String(h.project()?.land)) && h.pieces === 1 }, undefined, { timeout: 300000 }).then(() => true, () => false)
       if (!landed) fails.push(`blobscape scan: Open in Scene Creator did not open the scan as the land (${await k.page.evaluate(() => document.querySelector('[role=status]')?.textContent ?? '')})`)
-      else ok('blobscape scan: Open in Scene Creator opens the kept blobs as the land of a new scene')
+      else {
+        await k.page.evaluate(() => window.__creatorNext.draw(1))
+        await k.page.screenshot({ path: join(shots, 'blobscape-scan-in-scene-creator.png') })
+        ok('blobscape scan: Open in Scene Creator opens the kept blobs as the land of a new scene')
+      }
       await k.ctx.close()
     },
   },
