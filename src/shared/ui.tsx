@@ -102,6 +102,32 @@ export function Toggle({ label, checked, onChange, disabled = false }: { label: 
   )
 }
 
+/** One thing a `Select` offers; `disabled` shows it grayed, not to be picked. */
+export interface SelectOption { id: string; label: string; disabled?: boolean }
+/** A named section of a `Select`'s list. */
+export interface SelectGroup { label: string; options: SelectOption[] }
+
+/**
+ * One choice from a list as a dropdown, the browser's own (so a phone shows its wheel or sheet and a keyboard types to
+ * find): what the options panels use where a row of chips would run to several lines. An entry with `options` is a
+ * section under its own heading. `label` names it for a screen reader where no `Field` does.
+ */
+export function Select({ value, onChange, options, label, disabled, testId }: { value: string; onChange: (id: string) => void; options: (SelectOption | SelectGroup)[]; label?: string; disabled?: boolean; testId?: string }) {
+  const one = (o: SelectOption) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      data-testid={testId}
+      className="w-full cursor-pointer rounded border border-rule bg-paper px-2 py-1.5 text-sm text-ink hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-45"
+    >
+      {options.map((o) => ('options' in o ? <optgroup key={o.label} label={o.label}>{o.options.map(one)}</optgroup> : one(o)))}
+    </select>
+  )
+}
+
 export function Chip({ active, onClick, children, small, disabled }: { active?: boolean; onClick: () => void; children: ReactNode; small?: boolean; /** Shown but not to be picked: what a scene or a device has no use for stays in its place, grayed, so a visitor sees it exists. */ disabled?: boolean }) {
   return (
     <button

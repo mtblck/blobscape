@@ -758,7 +758,7 @@ export function SceneCreatorNext() {
                     </div>
                   )
                 })()}
-                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={(key, id) => {
+                <WeatherControls drop weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={(key, id) => {
                   if (!project) return
                   const r = key === 'wind' ? (id ? windPicked(recipe, id as WindId) : recipe && { ...recipe, wind: undefined }) : weatherPicked(recipe, key, id as WeatherId | CloudId | undefined)
                   edit(lit(project, { recipe: r && Object.values(r).some((v) => v !== undefined) ? r : undefined }))

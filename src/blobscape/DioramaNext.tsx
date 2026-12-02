@@ -1,7 +1,7 @@
 import { OPEN } from '../splat-engine/setting.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
-import { Button, Chip, Field, Slider, Toggle } from '../shared/ui.tsx'
+import { Button, Chip, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, ViewPopup, Workbench } from '../shared/Workbench.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
@@ -545,10 +545,9 @@ export function DioramaNext() {
         fullTools={
           <ViewPopup label="Export" title="Export" testId="diorama-next-full-export">
             <div className="grid gap-2">
-              <div className="flex flex-wrap gap-1.5">
-                <Chip small active={choice.kind === 'mp4'} onClick={() => setChoice({ ...choice, kind: 'mp4' })}>Video (MP4)</Chip>
-                <Chip small active={choice.kind === 'png'} onClick={() => setChoice({ ...choice, kind: 'png', side: Math.min(choice.side, 720) })}>Animated PNG</Chip>
-                {EXPORT_RATES.map((f) => <Chip key={f} small active={choice.fps === f} onClick={() => setChoice({ ...choice, fps: f })}>{f} a second</Chip>)}
+              <div className="grid grid-cols-2 gap-1.5">
+                <Select label="Saved as" value={choice.kind} onChange={(k) => setChoice(k === 'png' ? { ...choice, kind: 'png', side: Math.min(choice.side, 720) } : { ...choice, kind: 'mp4' })} options={[{ id: 'mp4', label: 'Video (MP4)' }, { id: 'png', label: 'Animated PNG' }]} />
+                <Select label="Frames a second" value={String(choice.fps)} onChange={(f) => setChoice({ ...choice, fps: Number(f) as typeof choice.fps })} options={EXPORT_RATES.map((f) => ({ id: String(f), label: `${f} a second` }))} />
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 {exporting
@@ -593,60 +592,14 @@ export function DioramaNext() {
                   </div>
                 </div>
                 <>
-                    <TimeControls time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" why={reach.time ? undefined : reach.why} />
-                    <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={setOverhead} calm={calm} prefix="diorama-next" window={!!diorama.outdoors} exposure={reach} />
+                    <TimeControls drop time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" why={reach.time ? undefined : reach.why} />
+                    <WeatherControls drop weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={setOverhead} calm={calm} prefix="diorama-next" window={!!diorama.outdoors} exposure={reach} />
                     <Field label="Sky effect">
-                      <div className="flex flex-wrap gap-1.5">
-                        <Chip active={!skyEffect || !reach.skyEffects} onClick={() => setSkyEffect(undefined)}>None</Chip>
-                        {SKY_EFFECTS.map((e) => <Chip key={e.id} disabled={!reach.skyEffects} active={reach.skyEffects && skyEffect === e.id} onClick={() => setSkyEffect(e.id)}>{e.label}</Chip>)}
-                      </div>
+                      <Select testId="diorama-next-sky" value={reach.skyEffects && skyEffect ? skyEffect : ''} onChange={(id) => setSkyEffect(SKY_EFFECTS.find((e) => e.id === id)?.id)} options={[{ id: '', label: 'None' }, ...SKY_EFFECTS.map((e) => ({ id: e.id, label: e.label, disabled: !reach.skyEffects }))]} />
                     </Field>
                   </>
-                <Field label="Changing scenes">
-                  <div className="flex flex-wrap gap-1.5" data-testid="diorama-next-transitions">
-                    <Chip small disabled={calm} active={transition === 'cut' || calm} onClick={() => setTransition('cut')}>Cut</Chip>
-                    {TRANSITIONS.map((t) => <Chip key={t.id} small disabled={calm} active={!calm && transition === t.id} onClick={() => setTransition(t.id)}>{t.name}</Chip>)}
-                  </div>
-                  <p className="mt-1.5 text-xs text-ink-faint">{calm ? 'Your device asks for less motion, so scenes change with a cut.' : 'How the last scene gives way to the next.'}</p>
-                </Field>
-              </div>
-            ),
-          },
-          {
-            id: 'style', label: 'Style', content: (
-              <div className={TAB_SECTIONS}>
-                <div className="grid gap-3">
-                  {GROUPS.map((g) => (
-                    <Field key={g.label} label={g.label}>
-                      <div className="flex flex-wrap gap-1.5" data-testid="diorama-next-styles">
-                        {g.ids.map((id) => pixelStyle(id)).filter((s, i) => s.id === g.ids[i]).map((s) => <Chip key={s.id} small active={styleId === s.id} onClick={() => setStyleId(s.id)}>{s.label}</Chip>)}
-                      </div>
-                    </Field>
-                  ))}
-                  <p className="text-xs text-ink-faint">{style.about}</p>
-                </div>
-                <div className="grid gap-2" data-testid="diorama-next-settings">
-                  {pixelStyleSettings(plain).map((s) => <SettingControl key={`${styleId} ${s.at}`} setting={s} value={mine?.[s.at] ?? pixelSettingStart(plain, s)} onChange={(v) => setOne(s.at, v)} />)}
-                  {mine && Object.keys(mine).length > 0 && <div><Button small onClick={() => setStyleValues((all) => ({ ...all, [styleId]: {} }))}>Back to how {plain.label} starts</Button></div>}
-                </div>
-                <Field label="Pixel size">
-                  <div className="flex flex-wrap gap-1.5">{[1, 2, 3, 4].map((p) => <Chip key={p} small active={size === p} onClick={() => setSize(p)}>{p}</Chip>)}</div>
-                </Field>
-                <div className="grid gap-2">
-                  <Field label="Palette">
-                    <select className="w-full rounded border border-rule bg-paper px-2 py-1 text-sm" value={theme} onChange={(e) => setTheme(e.target.value)} data-testid="diorama-next-palette">
-                      <option value="none">Full color</option>
-                      {PALETTES.filter((x) => x.id !== 'none' && x.colors.length).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
-                    </select>
-                  </Field>
-                  {theme !== 'none' && <Slider label="Palette strength" value={themeBy} min={0} max={1} step={0.05} onChange={setThemeBy} format={pct} hint="A palette colors the picture without limiting its steps." />}
-                </div>
-              </div>
-            ),
-          },
-          {
-            id: 'light', label: 'Light', content: lit ? (
-              <div className={TAB_SECTIONS}>
+                {lit ? <div className="grid gap-4" data-testid="diorama-next-light">
+                  <h3 className="text-sm font-semibold">Light</h3>
                 <div className="grid gap-2">
                   <Slider label="Sun from" value={sun.turn ?? sunFrom.turn} min={0} max={360} step={5} onChange={(v) => setSun({ ...sun, turn: v })} format={(v) => `${Math.round(v)}°`} />
                   <Slider label="Sun height" value={sun.height ?? sunFrom.height} min={5} max={85} step={1} onChange={(v) => setSun({ ...sun, height: v })} format={(v) => `${Math.round(v)}°`} />
@@ -659,8 +612,38 @@ export function DioramaNext() {
                   <Slider label="Sunbeams" value={sun.beams ?? base.beams} min={0} max={2} step={0.05} onChange={(v) => setSun({ ...sun, beams: v })} format={pct} hint="Through a room's windows, where it has them." />
                 </div>
                 <div><Button small onClick={() => setSun({})}>The scene's own light</Button></div>
+                </div> : <div className="grid gap-1.5"><h3 className="text-sm font-semibold">Light</h3><p className="text-sm text-ink-muted">This style works out no light.</p></div>}
+                <Field label="Changing scenes">
+                  <Select testId="diorama-next-transitions" value={calm ? 'cut' : transition} onChange={(id) => setTransition(id as typeof transition)} options={[{ id: 'cut', label: 'Cut' }, ...TRANSITIONS.map((t) => ({ id: t.id, label: t.name, disabled: calm }))]} />
+                  <p className="mt-1.5 text-xs text-ink-faint">{calm ? 'Your device asks for less motion, so scenes change with a cut.' : 'How the last scene gives way to the next.'}</p>
+                </Field>
               </div>
-            ) : <p className="text-sm text-ink-muted">This style works out no light.</p>,
+            ),
+          },
+          {
+            id: 'style', label: 'Style', content: (
+              <div className={TAB_SECTIONS}>
+                <div className="grid gap-3">
+                  <Field label="Drawn as">
+                    <Select testId="diorama-next-styles" value={styleId} onChange={setStyleId} options={GROUPS.map((g) => ({ label: g.label, options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i]).map((x) => ({ id: x.id, label: x.label })) }))} />
+                  </Field>
+                  <p className="text-xs text-ink-faint">{style.about}</p>
+                </div>
+                <div className="grid gap-2" data-testid="diorama-next-settings">
+                  {pixelStyleSettings(plain).map((s) => <SettingControl key={`${styleId} ${s.at}`} setting={s} value={mine?.[s.at] ?? pixelSettingStart(plain, s)} onChange={(v) => setOne(s.at, v)} />)}
+                  {mine && Object.keys(mine).length > 0 && <div><Button small onClick={() => setStyleValues((all) => ({ ...all, [styleId]: {} }))}>Back to how {plain.label} starts</Button></div>}
+                </div>
+                <Field label="Pixel size">
+                  <Select value={String(size)} onChange={(p) => setSize(Number(p))} options={[1, 2, 3, 4].map((p) => ({ id: String(p), label: `${p}×` }))} />
+                </Field>
+                <div className="grid gap-2">
+                  <Field label="Palette">
+                    <Select testId="diorama-next-palette" value={theme} onChange={setTheme} options={[{ id: 'none', label: 'Full color' }, ...PALETTES.filter((x) => x.id !== 'none' && x.colors.length).map((x) => ({ id: x.id, label: x.label }))]} />
+                  </Field>
+                  {theme !== 'none' && <Slider label="Palette strength" value={themeBy} min={0} max={1} step={0.05} onChange={setThemeBy} format={pct} hint="A palette colors the picture without limiting its steps." />}
+                </div>
+              </div>
+            ),
           },
           {
             id: 'export', label: 'Export', content: (
@@ -671,18 +654,15 @@ export function DioramaNext() {
                 </div>
                 <div className="grid gap-2">
                   <Field label="Saved as">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Chip small active={choice.kind === 'mp4'} onClick={() => setChoice({ ...choice, kind: 'mp4' })}>Video (MP4)</Chip>
-                      <Chip small active={choice.kind === 'png'} onClick={() => setChoice({ ...choice, kind: 'png', side: Math.min(choice.side, 720) })}>Animated PNG</Chip>
-                    </div>
+                    <Select value={choice.kind} onChange={(k) => setChoice(k === 'png' ? { ...choice, kind: 'png', side: Math.min(choice.side, 720) } : { ...choice, kind: 'mp4' })} options={[{ id: 'mp4', label: 'Video (MP4)' }, { id: 'png', label: 'Animated PNG' }]} />
                   </Field>
                   <Field label="Frames a second">
-                    <div className="flex flex-wrap gap-1.5">{EXPORT_RATES.map((f) => <Chip key={f} small active={choice.fps === f} onClick={() => setChoice({ ...choice, fps: f })}>{f}</Chip>)}</div>
+                    <Select value={String(choice.fps)} onChange={(f) => setChoice({ ...choice, fps: Number(f) as typeof choice.fps })} options={EXPORT_RATES.map((f) => ({ id: String(f), label: String(f) }))} />
                   </Field>
                   {style.look?.screen
                     ? <p className="text-xs text-ink-faint">This style is saved at the size it is drawn on this screen.</p>
                     : <Field label="Longest side">
-                        <div className="flex flex-wrap gap-1.5">{[480, 720, 1080, 1920].filter((x) => choice.kind === 'mp4' || x <= 720).map((x) => <Chip key={x} small active={choice.side === x} onClick={() => setChoice({ ...choice, side: x })}>{x}</Chip>)}</div>
+                        <Select value={String(choice.side)} onChange={(x) => setChoice({ ...choice, side: Number(x) })} options={[480, 720, 1080, 1920].filter((x) => choice.kind === 'mp4' || x <= 720).map((x) => ({ id: String(x), label: `${x} pixels` }))} />
                       </Field>}
                   <p className="text-xs text-ink-faint">Every art pixel is saved as a whole square of pixels, the biggest that fits the side picked, so nothing is smoothed.</p>
                 </div>
@@ -697,10 +677,7 @@ export function DioramaNext() {
                 </div>
                 <div className="grid gap-2">
                   <Field label="As a 3D model">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Chip small active={model.shape === 'blocks'} onClick={() => setModel({ ...model, shape: 'blocks' })}>Blocks</Chip>
-                      <Chip small active={model.shape === 'smooth'} onClick={() => setModel({ ...model, shape: 'smooth' })}>Smooth</Chip>
-                    </div>
+                    <Select value={model.shape} onChange={(v) => setModel({ ...model, shape: v as typeof model.shape })} options={[{ id: 'blocks', label: 'Blocks' }, { id: 'smooth', label: 'Smooth' }]} />
                   </Field>
                   <div><Button small onClick={saveModel} disabled={model.busy || !shownId} data-testid="diorama-next-save-model">Save as a 3D model (.glb)</Button></div>
                   <p className="text-xs text-ink-faint" role="status" data-testid="diorama-next-model-note">{model.note || 'The scene as a mesh on its bones, with its loop as one clip, for a game engine or a 3D program. Its lights, sky, water, weather and style are not in it.'}</p>
@@ -712,7 +689,7 @@ export function DioramaNext() {
             id: 'view', label: 'View', content: (
               <div className={TAB_SECTIONS}>
                 <Field label="Detail">
-                  <div className="flex flex-wrap gap-1.5" data-testid="diorama-next-detail">{DETAILS.map((d) => <Chip key={d.id} small active={detail === d.id} onClick={() => setDetail(d.id)}>{d.label}</Chip>)}</div>
+                  <Select testId="diorama-next-detail" value={detail} onChange={(id) => setDetail(id as typeof detail)} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
                 </Field>
                 <div className="grid gap-2">
                   <div className="flex flex-wrap gap-1.5">
@@ -723,10 +700,7 @@ export function DioramaNext() {
                     <Chip small onClick={reset}>Reset</Chip>
                   </div>
                   <Field label="Dragging">
-                    <div className="flex flex-wrap gap-1.5">
-                      <Chip small active={drag === 'turn'} onClick={() => setDrag('turn')}>Turns it freely</Chip>
-                      <Chip small active={drag === 'pan'} onClick={() => setDrag('pan')}>Slides the view</Chip>
-                    </div>
+                    <Select value={drag} onChange={(v) => setDrag(v as typeof drag)} options={[{ id: 'turn', label: 'Turns it freely' }, { id: 'pan', label: 'Slides the view' }]} />
                   </Field>
                   <p className="text-xs text-ink-faint">Zooming goes toward the cursor or the pinch; Reset view on the picture puts it back. Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
                 </div>
@@ -756,7 +730,7 @@ function SettingControl({ setting: s, value, onChange }: { setting: PixelSetting
       return <Slider label={s.label} value={value as number} min={s.min} max={s.max} step={s.step} onChange={onChange} format={format} hint={s.hint} />
     }
     case 'toggle': return <Toggle label={s.label} checked={value as boolean} onChange={onChange} />
-    case 'choice': return <Field label={s.label}><div className="flex flex-wrap gap-1.5">{s.options.map((o) => <Chip key={o.id} small active={value === o.id} onClick={() => onChange(o.id)}>{o.label}</Chip>)}</div></Field>
+    case 'choice': return <Field label={s.label}><Select value={String(value)} onChange={onChange} options={s.options.map((o) => ({ id: o.id, label: o.label }))} /></Field>
     case 'color': return (
       <label className="flex items-center justify-between gap-3 text-sm">
         <span>{s.label}</span>
