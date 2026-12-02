@@ -7,18 +7,21 @@ import { href } from './routes.ts'
 import { SCENE_DETAIL } from '../splat-engine/styles/detail.ts'
 import { placer, type Placement } from '../splat-engine/place.ts'
 import { Skeleton, axisAngle, mulQ, rotate } from '../splat-engine/rig.ts'
-import { compileScene } from '../splat-engine/sceneDoc.ts'
+import { compileScene, litFor } from '../splat-engine/sceneDoc.ts'
+import { composeScene } from '../splat-engine/compose.ts'
+import { daylight } from '../splat-engine/daylight.ts'
 import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { underSky } from '../splat-engine/playedScene.ts'
 import { OPEN } from '../splat-engine/setting.ts'
 import { SkyEase, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
 import { WeatherControls } from './styles/SceneControls.tsx'
-import type { Diorama } from './diorama/scenes.ts'
-import { SIZE_RANGE, type SceneProject } from '../splat-engine/project.ts'
+import { described, type Diorama } from './diorama/scenes.ts'
+import { clock, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
+import { SIZE_RANGE, projectDark, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { added, cardsFound, groundOf, heightAt, liftOn } from './creator/adding.ts'
 import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
-import { creatureSize, isCreature } from './creator/library.ts'
+import { creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { isModel } from './creator/models.ts'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
 import { START_LANDS, START_SCENES, nameFor, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
@@ -33,6 +36,8 @@ const HALF_FOV = (20 * Math.PI) / 180
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
 /** How far a press may move and still be a tap, in CSS pixels. */
 const TAP = 6
+/** The hours the Light tab offers. */
+const HOURS = [{ hour: 6.5, label: 'Dawn' }, { hour: 9, label: 'Morning' }, { hour: 12, label: 'Noon' }, { hour: 15, label: 'Afternoon' }, { hour: 18.5, label: 'Dusk' }, { hour: 22, label: 'Night' }]
 const DEG = Math.PI / 180
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 
@@ -41,7 +46,8 @@ const describedRef = (ref: unknown) => !(typeof ref === 'string' && (isCreature(
 
 /** What a piece's cut is kept under: what it is and what changes its cut, never where a described prop stands. */
 function keyOf(project: SceneProject, i: number, spacing: number): string {
-  const light = JSON.stringify(project.light ?? null)
+  // the stage lights everything itself, so of the project's light only what puts lamps out or on changes a cut
+  const light = JSON.stringify([projectDark(project.light) ?? null, project.light?.lit ?? null])
   if (i < 0) return `L|${JSON.stringify(project.land)}|${light}|${spacing}`
   const p = project.props[i]
   return describedRef(p.prop)
@@ -109,10 +115,10 @@ export function SceneCreatorNext() {
   const ground = useMemo(() => (cp ? groundOf(cp, spacing) : []), [cp, spacing])
   // the weather over the scene: the shared recipes, eased from one to the next
   const calm = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
-  const [weather, setWeather] = useState<WeatherId>()
-  const [clouds, setClouds] = useState<CloudId>()
-  const [wind, setWind] = useState<WindId>()
-  const [overhead, setOverhead] = useState(true)
+  // kept in the project (`ProjectLight.recipe`), so it is undone and saved with it
+  const recipe = project?.light?.recipe
+  const weather = recipe?.weather, clouds = recipe?.clouds, wind = recipe?.wind, overhead = recipe?.overhead !== false
+  const hour = project?.light?.live?.hour
   const reach = shown.exposure ?? OPEN
   const sky = useMemo(() => (!reach.weather ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind])
   const weathered = !isClear(sky)
@@ -123,8 +129,8 @@ export function SceneCreatorNext() {
     begun.current = true
     stage.current?.invalidate()
   }, [sky, offscreen, calm])
-  const air = useRef({ weathered, overhead })
-  air.current = { weathered, overhead }
+  const air = useRef({ weathered, overhead, hour })
+  air.current = { weathered, overhead, hour }
 
   const edit = (next: SceneProject) => setHist((h) => (h ? did(h, next) : h))
 
@@ -159,7 +165,14 @@ export function SceneCreatorNext() {
     // onto the joined cut's bones, found by name (a composed scene names a prop's bones `<prop><n>/<bone>`).
     let whole: Diorama | undefined, own: Skeleton | undefined, into: Int32Array | undefined
     try {
-      whole = shown.weatherScene()
+      // the project as one description, its lamps and fires lit or out as the hour has them, under that hour's sky
+      const doc = composeScene({ ...project, light: undefined }, libraryProp), dark = projectDark(project.light)
+      whole = described('creator', dark === undefined ? doc : litFor(doc, dark, project.light?.lit ?? doc.lamps), project.name)
+      const h = air.current.hour
+      if (h !== undefined) {
+        const day = daylight(h), [top, low] = liveSkyColors(day)
+        whole = { ...whole, sky: [rgbOf(top), rgbOf(low)] as unknown as Diorama['sky'], skyAt: undefined, ambient: 1 - 0.7 * day.dark, ambientAt: undefined }
+      }
       if (whole.doc) {
         own = new Skeleton(compileScene(whole.doc).bones)
         const at = new Map(joined.scene.bones.map((b, i) => [b.name, i]))
@@ -177,7 +190,7 @@ export function SceneCreatorNext() {
     const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, surface: molten, beams: null }) : undefined
     const pixel: PixelPlayer = {
       loop: shown.loop,
-      sky: [srgb(shown.sky[0]), srgb(shown.sky[1])],
+      sky: [srgb((whole ?? shown).sky[0]), srgb((whole ?? shown).sky[1])],
       lights: (t) => shown.lights(t, false),
       view,
       // a room's near walls are the land's own bones, which come first in the joined cut as they do in the land's
@@ -261,7 +274,16 @@ export function SceneCreatorNext() {
   }, [project, spacing])
 
   // other weather, played over the cuts on show
-  useEffect(() => { if (on.current) assemble() }, [weathered, overhead]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (on.current) assemble() }, [weathered, overhead, hour]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // the sun: the land's own, the project's, or the sky's at the hour picked (the moon once the sun is down)
+  useEffect(() => {
+    const st = stage.current
+    if (!st || !cp) return
+    if (hour === undefined) { const sun = sunNow(cp, project?.light); st.setLight({ sunTurn: sun.turn, sunHeight: sun.height, sunPower: 1 }); return }
+    const day = daylight(hour), up = day.sunHeight > 0, way = up ? day.sun : day.moon
+    st.setLight({ sunTurn: (Math.atan2(way[0], way[2]) * 180) / Math.PI, sunHeight: Math.max(8, (Math.asin(Math.max(-1, Math.min(1, way[1]))) * 180) / Math.PI), sunPower: up ? Math.max(0.35, Math.min(1, day.sunHeight / 25)) : 0.5 })
+  }, [hour, cp, project?.light, style])
 
   // the style and the pixel size
   useEffect(() => {
@@ -481,10 +503,19 @@ export function SceneCreatorNext() {
           {
             id: 'light', label: 'Light', content: (
               <div className={TAB_SECTIONS}>
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Time of day</h2>
+                  <div className="flex flex-wrap gap-1.5" data-testid="creator-next-hours">
+                    <Chip small active={hour === undefined} disabled={!project} onClick={() => project && edit(lit(project, { live: undefined }))}>Scene's own</Chip>
+                    {HOURS.map((h) => <Chip key={h.hour} small active={hour === h.hour} disabled={!project || !reach.time} onClick={() => project && edit(lit(project, { live: { hour: h.hour } }))}>{h.label}</Chip>)}
+                  </div>
+                  <p className="mt-1 text-xs text-ink-faint">{!reach.time ? reach.why : hour === undefined ? 'Lit as the land was written, with every lamp and fire on.' : `${clock(hour)}: the sun or the moon is where the sky has it then, and lamps and fires wait for the dark.`}</p>
+                </div>
                 <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={(key, id) => {
-                  if (key === 'wind') setWind(id as WindId | undefined)
-                  else { setWeather(key === 'weather' ? (id as WeatherId | undefined) : undefined); setClouds(key === 'clouds' ? (id as CloudId | undefined) : undefined); setWind(undefined) }
-                }} onOverhead={setOverhead} calm={calm} prefix="creator-next" exposure={reach} />
+                  if (!project) return
+                  const r = key === 'wind' ? (id ? windPicked(recipe, id as WindId) : recipe && { ...recipe, wind: undefined }) : weatherPicked(recipe, key, id as WeatherId | CloudId | undefined)
+                  edit(lit(project, { recipe: r && Object.values(r).some((v) => v !== undefined) ? r : undefined }))
+                }} onOverhead={(on) => project && edit(lit(project, { recipe: overheadPicked(recipe, on) }))} calm={calm} prefix="creator-next" exposure={reach} />
               </div>
             ),
           },

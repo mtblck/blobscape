@@ -628,7 +628,12 @@ export function compileProject(project: SceneProject, find: (id: string) => Prop
   const landProp = get(project.land, 'land')
   // under a live sun the hour says which lamps are lit: a prop's own setting first, then the project's, then the land's
   const dark = projectDark(project.light), lamps = project.light?.lit ?? landProp.doc.lamps
-  const timed = (doc: SceneDoc, own?: 'dark' | 'always') => (dark === undefined ? doc : litFor(doc, dark, own ?? lamps))
+  const timed = (doc: SceneDoc, own?: 'dark' | 'always') => {
+    if (dark === undefined) return doc
+    const out = litFor(doc, dark, own ?? lamps)
+    // a thing that is all gone at this hour (fireflies by day) is still a prop where it stands: a speck of clear glass holds its place
+    return out.parts.length ? out : { ...out, parts: [{ shape: { kind: 'sphere' as const, at: [0, 0.01, 0] as [number, number, number], r: 0.004 }, paint: '#808080', glass: { see: 1, mirror: 0 }, noShadow: true }] }
+  }
   const land = { prop: landProp, c: compileScene(refit(litLand(timed(landProp.doc), project.light), project.loop)) }
   const props = project.props.map((placed, i) => {
     // a leafy prop drops its own leaves when the weather is falling leaves
