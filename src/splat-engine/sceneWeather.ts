@@ -4,7 +4,7 @@ import type { Actor } from './engine.ts'
 import { joinPalettes } from './project.ts'
 import { compileScene, type CompiledScene } from './sceneDoc.ts'
 import type { SceneWater } from './sceneWater.ts'
-import { CLOUD_COLORS, FLASH_SKY, WEATHERS, WIND_WAY, aboveView, cloudBase, windAt, WEATHER_COLORS, isClear, showWeather, skyUnder, weatherBones, weatherDocs, type SkyState, type WeatherBones } from './skyRecipes.ts'
+import { CLOUD_COLORS, FLASH_SKY, WEATHERS, WIND_WAY, aboveView, cloudBase, lightningAt, lightningWhere, windAt, WEATHER_COLORS, isClear, showWeather, skyUnder, weatherBones, weatherDocs, type SkyState, type WeatherBones } from './skyRecipes.ts'
 import { buildVoxels } from './voxel.ts'
 import { CLOUD_CELLS, CLOUD_LEVEL, cloudDriftIn, cloudSpeed, cloudsAt, planClouds, type CloudPlan } from './cloudField.ts'
 import { followSnow, makeSnowCover, pileSnow, warmthOf, type Lying, type SnowCover } from './snowCover.ts'
@@ -87,6 +87,8 @@ export interface CloudSky {
   top: [number, number, number]
   /** The share of the loop gone by, 0 to 1. */
   share: number
+  /** Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. Left out with no storm. */
+  flash?: { at: [number, number]; much: number }
 }
 
 /** How far out the clouds reach beside what falls, and how tall they heap for a view. */
@@ -196,9 +198,10 @@ export class SceneWeather {
    * The clouds (cloudField.ts) as they stand at `t` seconds under a sky, for a host that draws them itself in place of
    * the cloud actor: nothing where the sky has no cloud or none is drawn overhead. Only the weather's or the cover's
    * clouds: with no weather picked there are none, whatever clouds the scene was written with (Matt, 2026-12-02).
-   * `clock` is the wall clock in seconds and whether the loop must join, by which they drift.
+   * `clock` is the wall clock in seconds and whether the loop must join, by which they drift, and whether less motion is
+   * asked for (no lightning then).
    */
-  clouds(t: number, s: SkyState, clock?: { wall: number; joined?: boolean }): CloudSky | undefined {
+  clouds(t: number, s: SkyState, clock?: { wall: number; joined?: boolean; calm?: boolean }): CloudSky | undefined {
     const cover = this.overhead ? s.clouds : 0
     const m = this.sim, v = m.view, share = (((t / m.loop) % 1) + 1) % 1
     // they drift with the wind: by the wall clock as the scene plays, so they go on at any speed and never jump; where
@@ -215,9 +218,13 @@ export class SceneWeather {
       const g = skyUnder([parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)], { ...s, lightning: 0 })
       return [g[0] / 255, g[1] / 255, g[2] / 255]
     }
+    const half = Math.max(0.8, v.distance * 0.45) * CLOUD_REACH
+    // a storm's lightning glows inside the clouds, each bolt at a spot of its own (none where less motion is asked for)
+    const much = s.lightning > 0 && !clock?.calm ? lightningAt(t, m.loop) * s.lightning : 0, spot = lightningWhere(t, m.loop)
     return {
-      cells: m.cells, size: CLOUD_CELLS, level: CLOUD_LEVEL, at: [v.target[0], v.target[2]], half: Math.max(0.8, v.distance * 0.45) * CLOUD_REACH,
+      cells: m.cells, size: CLOUD_CELLS, level: CLOUD_LEVEL, at: [v.target[0], v.target[2]], half,
       base: cloudBase(v), thick: v.distance * CLOUD_THICK, top: shade(m.colors[0]), under: shade(m.colors[1]), share,
+      flash: much > 0 ? { at: [v.target[0] + (spot[0] - 0.5) * 2 * half, v.target[2] + (spot[1] - 0.5) * 2 * half], much } : undefined,
     }
   }
 

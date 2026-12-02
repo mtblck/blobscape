@@ -280,8 +280,8 @@ export class ScenePlayer {
     if (o.lights) this.light(t, f.glow, host, f.shadows)
   }
 
-  /** The simulated clouds as they stand just now, for a host that draws them itself (`cloudsDrawn`). Nothing where none are out. */
-  clouds(): CloudSky | undefined { return this.moment && this.weather?.clouds(this.moment.t, this.moment.sky, this.moment) }
+  /** The clouds as they stand just now, for a host that draws them itself (`cloudsDrawn`). Nothing where none are out. `calm` leaves a storm's lightning out of them. */
+  clouds(calm = false): CloudSky | undefined { return this.moment && this.weather?.clouds(this.moment.t, this.moment.sky, { ...this.moment, calm }) }
 
   /** What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where there is no weather. */
   falling() { return this.moment && this.weather?.falling(this.moment.t, this.moment.sky) }

@@ -251,7 +251,7 @@ export function SceneCreatorNext() {
           st.setAurora(player.aurora())
           st.setFalling(player.falling())
           st.setMeteors(player.meteors())
-          st.setClouds(player.clouds())
+          st.setClouds(player.clouds(calm && !offscreen))
           if (player.water) {
             player.wet(t, eye, st)
             if (!molten) st.setWaterField({ heights: player.water.water.h, foam: player.water.foam })

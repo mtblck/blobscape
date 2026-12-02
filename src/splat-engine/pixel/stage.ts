@@ -209,6 +209,8 @@ export interface PixelClouds {
   top: Vec3
   /** The share of the loop gone by, 0 to 1. */
   share: number
+  /** Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. */
+  flash?: { at: [number, number]; much: number }
 }
 
 /** What falls over a scene at a moment (`PixelStage.setFalling`). */

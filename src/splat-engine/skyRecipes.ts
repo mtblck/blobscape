@@ -250,6 +250,15 @@ export function lightningAt(t: number, loop: number): number {
   return 0.85 * (1 - (dt - 0.3) / (BOLT_SECONDS - 0.3)) ** 2
 }
 
+/**
+ * Where in the sky the bolt of the moment is, as a place across the clouds' grid (0 to 1 each way, kept in from its
+ * edges): each bolt its own, by the same hash as its moment, so a flash lights the clouds from one spot inside them.
+ */
+export function lightningWhere(t: number, loop: number): [number, number] {
+  const n = Math.max(1, Math.round(loop / BOLT_EVERY)), k = Math.floor((((t % loop) + loop) % loop) / (loop / n))
+  return [0.28 + 0.44 * hash(k + 1, n, 8), 0.28 + 0.44 * hash(k + 1, n, 9)]
+}
+
 /** How much a full flash adds to the light, a channel: bluish white. */
 export const FLASH_LIGHT: Vec3 = [0.85, 0.95, 1.2]
 /** The sky at the top of a flash (sRGB 0 to 255). */

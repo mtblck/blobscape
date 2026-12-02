@@ -75,7 +75,7 @@ export interface Finish {
    * `scale` is the device pixels an art pixel covers, and with no screen style the canvas is then that many times the
    * art's size, so the clouds are smooth where the art is in pixels.
    */
-  clouds?: { scale: number; cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number; shadow?: number }
+  clouds?: { scale: number; cells: Uint8Array; size: number; level: number; at: [number, number]; half: number; base: number; thick: number; under: Vec3; top: Vec3; share: number; shadow?: number; flash?: { at: [number, number]; much: number } }
   /**
    * What falls, simulated (fallSim.ts `Fall.write`): eight numbers a particle (where it is, where its tail ends, which
    * it is and its own number) and how many.
@@ -565,6 +565,7 @@ uniform vec3 uRight, uUp, uFwd, uOrigin, uUnder, uTop, uSunWay;
 uniform vec2 uHalf;
 uniform vec4 uBox;
 uniform float uUnit, uLevel, uBase, uThick, uShare;
+uniform vec3 uFlash;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 where;
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -618,14 +619,22 @@ void main() {
     // lit from the sun's side: less where cloud lies that way, near and a little further off
     float shadowed = 0.6 * cloud(q + uSunWay * uThick * 0.14) + 0.4 * cloud(q + uSunWay * uThick * 0.34);
     float lit = (0.35 + 0.65 * smoothstep(0., 0.4, y)) * (1. - 0.8 * shadowed);
-    sum += through * cover * mix(uUnder, uTop, lit);
+    vec3 c = mix(uUnder, uTop, lit);
+    // lightning inside the cloud: a bluish white glow round the bolt's spot, strongest in the thick of it, and a
+    // fainter lift through the whole sky
+    if (uFlash.z > 0.) {
+      vec2 off = (q.xz - uFlash.xy) / (uBox.z * 0.42);
+      float glow = uFlash.z * (exp(-dot(off, off)) * (0.55 + 0.45 * d) + 0.12);
+      c = mix(c, vec3(0.9, 0.95, 1.), clamp(glow, 0., 1.)) + vec3(0.5, 0.56, 0.7) * glow * glow;
+    }
+    sum += through * cover * c;
     along += through * cover * t;
     through *= 1. - cover;
     if (through < 0.02) break;
   }
   float alpha = 1. - through;
   if (alpha < 0.002) return;
-  color = vec4(sum, alpha);
+  color = vec4(min(sum, vec3(alpha)), alpha);
   where = vec4(along / alpha, 0., 0., 1.);
 }`
 
@@ -2382,6 +2391,7 @@ export class SurfelView {
       gl.uniform1f(this.u(cp, 'uBase'), sky.base)
       gl.uniform1f(this.u(cp, 'uThick'), sky.thick)
       gl.uniform1f(this.u(cp, 'uShare'), sky.share)
+      gl.uniform3f(this.u(cp, 'uFlash'), sky.flash?.at[0] ?? 0, sky.flash?.at[1] ?? 0, sky.flash?.much ?? 0)
       // as bright as the light of the moment leaves them, as the loose things are
       const dim = lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, (lighting.ambient[k] + 0.5 * lighting.sunColor[k]) * 1.6)) ** (1 / 2.2)) : [1, 1, 1]
       gl.uniform3fv(this.u(cp, 'uUnder'), sky.under.map((v, k) => v * dim[k]))

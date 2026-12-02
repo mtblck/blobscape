@@ -257,7 +257,7 @@ export function DioramaNext() {
         st.setAurora(player.aurora())
         st.setFalling(player.falling())
         st.setMeteors(player.meteors())
-        st.setClouds(player.clouds())
+        st.setClouds(player.clouds(calm && !offscreen))
         // the scene's own water as it stands now: its swells, the wind's waves, the rain's rings, foam and spray. The stage
         // draws its surface from these heights (lava and potions, which are not water to it, keep their own)
         const pond = player.water
