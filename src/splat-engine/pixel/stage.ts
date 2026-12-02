@@ -203,6 +203,7 @@ export class PixelStage {
   private looseEnds = new Map<LooseActor, number>()
   private changed = new Set<LooseActor>()
   private looseTick = 0
+  private last = 0
   private loose = new Float32Array(0)
   private hostLights: Lamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
@@ -352,6 +353,7 @@ export class PixelStage {
   play() {
     if (this.playing) return
     this.playing = true
+    this.began = performance.now() - this.last * 1000
     this.dirty = true
     if (!this.raf) this.tick()
   }
@@ -392,6 +394,9 @@ export class PixelStage {
     if (now - this.since > 500) { this.state.fps = (this.frames * 1000) / (now - this.since); this.frames = 0; this.since = now }
     this.onFrame?.(this.info)
   }
+
+  /** The moment of the scene's loop last drawn, in seconds: where a paused scene stands and where `play` goes on from. */
+  get time(): number { return this.last }
 
   /** Draws one frame now: the scene at `t` seconds into its loop, with the water left as it is (step it with `stepWater`). */
   frame(t = 0) { this.draw(t) }
@@ -436,7 +441,9 @@ export class PixelStage {
     const iso: IsoView = { target: this.at.target, azimuth: this.at.azimuth, elevation: this.at.elevation, unit }
     const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
     const sk = this.skeleton, now = performance.now()
-    const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : 0)
+    // paused, the scene holds the moment it was last drawn at
+    const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : this.last)
+    this.last = live
     // stop motion holds the scene on whole frames
     const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
     if (sk) {

@@ -6,6 +6,9 @@ import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import { ScenePicker } from './diorama/ScenePicker.tsx'
 import { stepped } from './diorama/pick.ts'
+import { ShareDialog } from './diorama/ShareDialog.tsx'
+import { download, frameOf, loopOf, type NextExportChoice } from './diorama/exportNext.ts'
+import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { PALETTES } from './diorama/scene.ts'
 import { DIORAMAS, type Diorama } from './diorama/scenes.ts'
 import type { PixelCutDone, PixelCutJob } from './diorama/pixelCut.worker.ts'
@@ -79,7 +82,14 @@ export function DioramaNext() {
   const [skyEffect, setSkyEffect] = useState<SkyEffectId | undefined>(() => (params.get('sky') === 'none' ? undefined : skyEffectAsked(params.get('sky')) ?? diorama.skyEffect))
   const [theme, setTheme] = useState(() => PALETTES.find((x) => x.id === params.get('palette'))?.id ?? 'none')
   const [themeBy, setThemeBy] = useState(1)
-  const [zoom, setZoom] = useState(1)
+  // a shared link's view: `?view=azimuth,elevation,zoom,x,y,z`, taken by the first cut and then dropped from the address
+  const askedView = useRef<number[] | undefined>((() => { const v = (params.get('view') ?? '').split(',').map(Number); return v.length === 6 && v.every(Number.isFinite) ? v : undefined })())
+  const [zoom, setZoom] = useState(() => (askedView.current ? Math.max(0.5, Math.min(4, askedView.current[2])) : 1))
+  const [sharing, setSharing] = useState<string>()
+  const [choice, setChoice] = useState<NextExportChoice>({ kind: 'mp4', fps: 24, side: 1080 })
+  const [exporting, setExporting] = useState<{ share: number } | undefined>()
+  const [exportNote, setExportNote] = useState('')
+  const stopExport = useRef(false)
   const [drag, setDrag] = useState<'pan' | 'turn'>('turn')
   const [playing, setPlaying] = useState(!offscreen && !calm)
   const [picking, setPicking] = useState(false)
@@ -112,6 +122,7 @@ export function DioramaNext() {
     const url = new URL(location.href), put = (k: string, v: string | undefined) => { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
     put('scene', which); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timeNow)
     put('weather', weather ?? (diorama.weather && !clouds ? 'none' : undefined)); put('clouds', clouds); put('wind', wind)
+    url.searchParams.delete('view')
     put('sky', skyEffect ?? (diorama.skyEffect ? 'none' : undefined)); put('palette', theme === 'none' ? undefined : theme)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
@@ -159,7 +170,10 @@ export function DioramaNext() {
       }
       const same = cutOf.current?.scene.id === scene.id || (cutOf.current?.scene.of ?? cutOf.current?.scene)?.id === of.id
       try { st.setScene(m.scene, pixel, same) } catch (e) { setFailed((e as Error).message); return }
-      if (!same) setZoom(1)
+      const asked = askedView.current
+      askedView.current = undefined
+      if (asked) st.setView({ azimuth: asked[0], elevation: asked[1], target: [asked[3], asked[4], asked[5]] })
+      else if (!same) setZoom(1)
       cutOf.current = { scene, bones: m.scene.bones }
       setShownId(`${scene.id} ${timeNow ?? ''} ${performance.now()}`)
       if (window.__dioramaNext) Object.assign(window.__dioramaNext, { surfels: st.info.surfels })
@@ -284,6 +298,38 @@ export function DioramaNext() {
   }, [])
   const reset = () => { const o = diorama.views[0].orbit; stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation }); setZoom(1) }
 
+  // Share: the address (scene, style and its settings, time, weather, palette) with the pixel size, the detail and the view as it stands
+  const share = () => {
+    const url = new URL(location.href), st = stage.current
+    url.searchParams.delete('offscreen')
+    url.searchParams.set('px', String(size)); url.searchParams.set('detail', detail)
+    if (st) { const v = st.view, r = (x: number) => String(Math.round(x * 1000) / 1000); url.searchParams.set('view', [v.azimuth, v.elevation, v.zoom, ...v.target].map(r).join(',')) }
+    setSharing(url.href)
+  }
+  // Export: the scene is held while its frames are drawn one by one, then handed back as it was
+  const exportSide = style.look?.screen ? 0 : choice.side
+  const saveFrame = async () => {
+    const st = stage.current
+    if (!st || !canvas.current) return
+    try { download(await frameOf(st, canvas.current, st.time, exportSide || 1), exportName(which, styleId, 'frame', 'png'), 'image/png'); setExportNote('Saved this frame.') } catch (e) { setExportNote(`Not saved: ${(e as Error).message}.`) }
+  }
+  const saveLoop = async () => {
+    const st = stage.current
+    if (!st || !canvas.current || exporting) return
+    const was = playing, at = st.time
+    stopExport.current = false
+    st.pause(); setExporting({ share: 0 }); setExportNote('')
+    try {
+      const bytes = await loopOf(st, canvas.current, diorama.loop, { ...choice, side: exportSide || 1 }, (share) => { setExporting({ share }); return !stopExport.current })
+      if (bytes) { download(bytes, exportName(which, styleId, 'loop', choice.kind), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the loop: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
+    } catch (e) {
+      setExportNote(`The loop could not be exported: ${(e as Error).message}.${choice.kind === 'mp4' ? ' An animated PNG may work where a video does not.' : ''}`)
+    }
+    setExporting(undefined)
+    st.frame(at)
+    if (was && !offscreen) st.play()
+  }
+
   const lit = style.light !== null
   const base = { ...DEFAULT_LIGHT, ...(style.light ?? {}) }
   const sunFrom = turned((timeNow && timeOf(timeNow).sunWay) || diorama.sun || [-0.45, 0.75, 0.5])
@@ -297,7 +343,7 @@ export function DioramaNext() {
         <h1 ref={h1} tabIndex={-1} className="font-display text-4xl outline-none sm:text-5xl">Diorama</h1>
         <p className="max-w-xl text-lg text-ink-muted">
           Small scenes made of blobs, drawn sharp on the new pixel renderer. This page is being moved onto it:
-          export and sharing are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
+          how it's made, transitions and saving a 3D model are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
         </p>
       </header>
       <Workbench
@@ -404,6 +450,42 @@ export function DioramaNext() {
             ) : <p className="text-sm text-ink-muted">This style works out no light.</p>,
           },
           {
+            id: 'export', label: 'Export', content: (
+              <div className={TAB_SECTIONS}>
+                <div className="grid gap-2">
+                  <p className="text-sm text-ink-muted">A link opens this scene with your style, settings, weather and view.</p>
+                  <div><Button small onClick={share} data-testid="diorama-next-share">Share</Button></div>
+                </div>
+                <div className="grid gap-2">
+                  <Field label="Saved as">
+                    <div className="flex flex-wrap gap-1.5">
+                      <Chip small active={choice.kind === 'mp4'} onClick={() => setChoice({ ...choice, kind: 'mp4' })}>Video (MP4)</Chip>
+                      <Chip small active={choice.kind === 'png'} onClick={() => setChoice({ ...choice, kind: 'png', side: Math.min(choice.side, 720) })}>Animated PNG</Chip>
+                    </div>
+                  </Field>
+                  <Field label="Frames a second">
+                    <div className="flex flex-wrap gap-1.5">{EXPORT_RATES.map((f) => <Chip key={f} small active={choice.fps === f} onClick={() => setChoice({ ...choice, fps: f })}>{f}</Chip>)}</div>
+                  </Field>
+                  {style.look?.screen
+                    ? <p className="text-xs text-ink-faint">This style is saved at the size it is drawn on this screen.</p>
+                    : <Field label="Longest side">
+                        <div className="flex flex-wrap gap-1.5">{[480, 720, 1080, 1920].filter((x) => choice.kind === 'mp4' || x <= 720).map((x) => <Chip key={x} small active={choice.side === x} onClick={() => setChoice({ ...choice, side: x })}>{x}</Chip>)}</div>
+                      </Field>}
+                  <p className="text-xs text-ink-faint">Every art pixel is saved as a whole square of pixels, the biggest that fits the side picked, so nothing is smoothed.</p>
+                </div>
+                <div className="grid gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    <Button small onClick={saveFrame} disabled={!!exporting || !shownId} data-testid="diorama-next-save-frame">Save this frame</Button>
+                    {exporting
+                      ? <Button small onClick={() => { stopExport.current = true }}>Stop</Button>
+                      : <Button small primary onClick={saveLoop} disabled={!shownId} data-testid="diorama-next-save-loop">Export the loop</Button>}
+                  </div>
+                  <p className="text-xs text-ink-faint" role="status" data-testid="diorama-next-export-note">{exporting ? `Drawing the loop: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
+                </div>
+              </div>
+            ),
+          },
+          {
             id: 'view', label: 'View', content: (
               <div className={TAB_SECTIONS}>
                 <Field label="Detail">
@@ -431,6 +513,7 @@ export function DioramaNext() {
           },
         ]}
       />
+      <ShareDialog link={sharing} title={`${diorama.label} on Blobscape`} onClose={() => setSharing(undefined)} />
       <ScenePicker open={picking} onClose={() => setPicking(false)} scenes={DIORAMAS.map((d) => ({ id: d.id, label: d.label, about: d.about, loop: true }))} current={which} onPick={(id) => { show(id); setPicking(false) }} />
     </div>
   )
