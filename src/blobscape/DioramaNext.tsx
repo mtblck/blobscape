@@ -12,11 +12,10 @@ import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './d
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { PALETTES } from './diorama/scene.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
-import { OPENED, type PixelModelDone } from './diorama/pixelCut.worker.ts'
+import { OPENED, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
 import { TransitionOverlay } from './diorama/transitionOverlay.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
 import type { SceneDoc } from '../splat-engine/sceneDoc.ts'
-import type { PixelCutDone, PixelCutJob } from './diorama/pixelCut.worker.ts'
 import { TimeControls, WeatherControls } from './styles/SceneControls.tsx'
 import { timeOf, type TimeId } from './timeOfDay.ts'
 import { TIMES } from '../splat-engine/timeOfDay.ts'
@@ -402,8 +401,9 @@ export function DioramaNext() {
       download(m.glb, `${which}-${model.shape}.glb`, 'model/gltf-binary')
       done(`Saved ${m.triangles.toLocaleString('en-US')} triangles on ${m.bones} bones with its ${diorama.loop} second loop: ${(m.glb.length / 1e6).toFixed(1)} MB.`)
     }
-    // a model is made from the old Finest cut whatever the detail on show: finer than that is more triangles than a file wants
-    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, spacing: FINEST, time: timeNow, lamps: lampsOn, model: { shape: model.shape, cell: FINEST * 2 } }
+    // a model is made from a cut a little coarser than the old Finest whatever the detail on show, in cubes two cells
+    // across: at Finest itself the bee came to 300,000 triangles and 26 MB, more than a file wants
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, spacing: FINEST * 1.5, time: timeNow, lamps: lampsOn, model: { shape: model.shape, cell: FINEST * 3 } }
     worker.postMessage(job)
   }
 
