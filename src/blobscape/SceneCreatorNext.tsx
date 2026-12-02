@@ -15,6 +15,7 @@ import { daylight } from '../splat-engine/daylight.ts'
 import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { underSky } from '../splat-engine/playedScene.ts'
 import { OPEN } from '../splat-engine/setting.ts'
+import { SKY_EFFECTS, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { SkyEase, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
 import { WeatherControls } from './styles/SceneControls.tsx'
 import { described, type Diorama } from './diorama/scenes.ts'
@@ -150,6 +151,7 @@ export function SceneCreatorNext() {
   const recipe = project?.light?.recipe
   const weather = recipe?.weather, clouds = recipe?.clouds, wind = recipe?.wind, overhead = recipe?.overhead !== false
   const hour = project?.light?.live?.hour
+  const skyEffect = project?.light?.skyEffect
   const reach = shown.exposure ?? OPEN
   const sky = useMemo(() => (!reach.weather ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind])
   const weathered = !isClear(sky)
@@ -160,8 +162,8 @@ export function SceneCreatorNext() {
     begun.current = true
     stage.current?.invalidate()
   }, [sky, offscreen, calm])
-  const air = useRef({ weathered, overhead, hour })
-  air.current = { weathered, overhead, hour }
+  const air = useRef({ weathered, overhead, hour, skyEffect })
+  air.current = { weathered, overhead, hour, skyEffect }
 
   const edit = (next: SceneProject) => setHist((h) => (h ? did(h, next) : h))
 
@@ -228,7 +230,7 @@ export function SceneCreatorNext() {
     const bare = (d: Diorama): Diorama => ({ ...d, cutAway: undefined })
     const dressed = played && weathered ? underSky(played.whole, () => ease.current.at(offscreen ? Infinity : performance.now() / 1000), calm && !offscreen) : played?.whole
     const pond0 = played?.whole.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
-    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, surface: molten, beams: null }) : undefined
+    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, skyEffect: (played.whole.exposure ?? OPEN).skyEffects ? air.current.skyEffect : undefined, surface: molten, beams: null }) : undefined
     const pixel: PixelPlayer = {
       loop: shown.loop,
       sky: [srgb((whole ?? shown).sky[0]), srgb((whole ?? shown).sky[1])],
@@ -326,7 +328,7 @@ export function SceneCreatorNext() {
   }, [project, spacing])
 
   // other weather, played over the cuts on show
-  useEffect(() => { if (on.current) assemble() }, [weathered, overhead, hour]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (on.current) assemble() }, [weathered, overhead, hour, skyEffect]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the sun: the land's own, the project's, or the sky's at the hour picked (the moon once the sun is down)
   useEffect(() => {
@@ -707,6 +709,14 @@ export function SceneCreatorNext() {
                     {HOURS.map((h) => <Chip key={h.hour} small active={hour === h.hour} disabled={!project || !reach.time} onClick={() => project && edit(lit(project, { live: { hour: h.hour } }))}>{h.label}</Chip>)}
                   </div>
                   <p className="mt-1 text-xs text-ink-faint">{!reach.time ? reach.why : hour === undefined ? 'Lit as the land was written, with every lamp and fire on.' : `${clock(hour)}: the sun or the moon is where the sky has it then, and lamps and fires wait for the dark.`}</p>
+                </div>
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Sky effect</h2>
+                  <div className="flex flex-wrap gap-1.5" data-testid="creator-next-sky">
+                    <Chip small active={!skyEffect} disabled={!project} onClick={() => project && edit(lit(project, { skyEffect: undefined }))}>None</Chip>
+                    {SKY_EFFECTS.map((e) => <Chip key={e.id} small active={skyEffect === e.id} disabled={!project || !reach.skyEffects} onClick={() => project && edit(lit(project, { skyEffect: e.id as SkyEffectId }))}>{e.label}</Chip>)}
+                  </div>
+                  <p className="mt-1 text-xs text-ink-faint">{reach.skyEffects ? 'Out at night, under a clear enough sky.' : reach.why}</p>
                 </div>
                 {hour === undefined && cp && project && (() => {
                   const sun = sunDraft ?? sunNow(cp, project.light)
