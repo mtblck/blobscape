@@ -589,7 +589,8 @@ float cloud(vec3 q) {
   vec3 p = q * (1.7 / uThick) + 0.3 * vec3(sin(uShare * 6.2831853), 0., cos(uShare * 6.2831853));
   float n = 0.62 * noise(p) + 0.3 * noise(p * 2.3 + 7.) + 0.08 * noise(p * 5.1 + 13.);
   // more cloud the deeper inside the heap, thinning to nothing at its top and sides; its underside is soft too
-  float inside = tall - y + (n - 0.5) * 1.1 * (0.3 + y);
+  // (a low heap is eaten into less, or the noise would take all of it)
+  float inside = tall - y + (n - 0.5) * 1.1 * (0.3 + y) * min(1., cell.g * 1.7);
   return clamp(inside * 2.8, 0., 1.) * smoothstep(-0.04, 0.1, y) * smoothstep(0., 0.3, over);
 }
 void main() {

@@ -23,12 +23,15 @@ export interface CloudPuff {
   z: number
   /** How tall it heaps, a share of the slab (one of `CLOUD_TALL`). */
   tall: number
-  /** Each lobe: its place from the cloud's middle, its radius, how much cloud it holds, and where in the loop its drift starts. */
-  lobes: { dx: number; dz: number; r: number; much: number; phase: number }[]
+  /** Each lobe: its place from the cloud's middle, its radius, how much cloud it holds, how tall it heaps beside the cloud's own height, and where in the loop its drift starts. */
+  lobes: { dx: number; dz: number; r: number; much: number; tall: number; phase: number }[]
 }
 
 /** A sky's clouds, in the order they come in. */
 export interface CloudPlan { puffs: CloudPuff[] }
+
+/** A cloud's tail: how far out each of its lobes stands (a share of the tail's length), its radius (a share of the cloud's size), how much cloud it holds and how tall it heaps beside the cloud's own height. */
+const TAIL = [{ out: 0.4, r: 0.8, much: 1, tall: 0.85 }, { out: 0.72, r: 0.68, much: 0.95, tall: 0.7 }, { out: 1, r: 0.55, much: 0.85, tall: 0.55 }]
 
 const hash = (a: number, b: number, c: number) => {
   let h = (Math.imul(a | 0, 0x9e3779b1) ^ Math.imul(b | 0, 0x85ebca6b) ^ Math.imul(c | 0, 0xc2b2ae35)) >>> 0
@@ -57,8 +60,16 @@ export function planClouds(seed = 1): CloudPlan {
     const lobes = Array.from({ length: count }, (_, j) => {
       // one in the middle, the rest round it, wider than deep so a cloud is longer than it is thick
       const a = hash(seed, i * 16 + j, 5) * Math.PI * 2, out = j ? size * (0.55 + 0.5 * hash(seed, i * 16 + j, 6)) : 0
-      return { dx: Math.cos(a) * out * 1.25, dz: Math.sin(a) * out * 0.8, r: size * (j ? 0.5 + 0.35 * hash(seed, i * 16 + j, 7) : 0.85), much: j ? 0.55 + 0.35 * hash(seed, i * 16 + j, 8) : 1, phase: hash(seed, i * 16 + j, 9) }
+      return { dx: Math.cos(a) * out * 1.25, dz: Math.sin(a) * out * 0.8, r: size * (j ? 0.5 + 0.35 * hash(seed, i * 16 + j, 7) : 0.85), much: j ? 0.55 + 0.35 * hash(seed, i * 16 + j, 8) : 1, tall: 1, phase: hash(seed, i * 16 + j, 9) }
     })
+    // one side is drawn out into a tail (Matt, 2026-12-02: each cloud was boxy and the same all round): a few more
+    // lobes one after another along a way of its own, each smaller, thinner and lower than the last
+    // (drawn out toward the middle of the sky, more or less: out past the sky's edge it would not be seen)
+    const way = Math.atan2(0.5 - best[1], 0.5 - best[0]) + (hash(seed, i, 11) - 0.5) * 2.6, far = 2.4 + 1.4 * hash(seed, i, 12), bend = (hash(seed, i, 13) - 0.5) * 0.9
+    for (let k = 0; k < TAIL.length; k++) {
+      const a = way + bend * (k / TAIL.length), out = size * far * TAIL[k].out
+      lobes.push({ dx: Math.cos(a) * out, dz: Math.sin(a) * out, r: size * TAIL[k].r, much: TAIL[k].much, tall: TAIL[k].tall, phase: hash(seed, i * 16 + 8 + k, 9) })
+    }
     puffs.push({ x: best[0], z: best[1], tall: CLOUD_TALL[hash(seed, i, 10) < 0.5 ? 0 : 1], lobes })
   }
   return { puffs }
@@ -89,7 +100,7 @@ export function cloudsAt(plan: CloudPlan, cover: number, share: number, into: Ui
       const reach = Math.ceil(r * 2.4 * N), cx = Math.floor(x * N), cz = Math.floor(z * N)
       for (let gz = Math.max(0, cz - reach); gz <= Math.min(N - 1, cz + reach); gz++) for (let gx = Math.max(0, cx - reach); gx <= Math.min(N - 1, cx + reach); gx++) {
         const d2 = (((gx + 0.5) / N - x) ** 2 + ((gz + 0.5) / N - z) ** 2) / (r * r)
-        if (d2 < 5.8) { const much = l.much * there * Math.exp(-d2), at = (gz * N + gx) * 2; sum[at] += much; sum[at + 1] += much * puff.tall }
+        if (d2 < 5.8) { const much = l.much * there * Math.exp(-d2), at = (gz * N + gx) * 2; sum[at] += much; sum[at + 1] += much * puff.tall * l.tall }
       }
     }
   })

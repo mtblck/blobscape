@@ -56,5 +56,15 @@ test('some clouds heap half as tall as the slab and the others two thirds, and a
   const talls = new Set(plan.puffs.map((p) => p.tall))
   assert.deepEqual([...talls].sort(), [...CLOUD_TALL])
   const f = cloudsAt(plan, 1, 0)
-  for (let i = 0; i < f.length; i += 2) if (f[i] > 0 && !(f[i + 1] >= 126 && f[i + 1] <= 171)) assert.fail(`cell ${i / 2} is ${f[i + 1]} tall`)
+  for (let i = 0; i < f.length; i += 2) if (f[i] > 0 && !(f[i + 1] >= 68 && f[i + 1] <= 171)) assert.fail(`cell ${i / 2} is ${f[i + 1]} tall`)
+})
+
+test('a cloud is drawn out on one side, and lower there', () => {
+  for (const p of plan.puffs) {
+    const tail = p.lobes.filter((l) => l.tall < 1), body = p.lobes.filter((l) => l.tall === 1)
+    assert.equal(tail.length, 3)
+    const reach = (ls: typeof p.lobes) => Math.max(...ls.map((l) => Math.hypot(l.dx, l.dz) + l.r))
+    assert.ok(reach(tail) > reach(body) * 1.25, `${reach(tail)} beside ${reach(body)}`)
+    for (let k = 1; k < 3; k++) assert.ok(tail[k].tall < tail[k - 1].tall && tail[k].r < tail[k - 1].r)
+  }
 })
