@@ -938,7 +938,7 @@ void main() {
     ivec2 q = clamp(cell + ivec2(i < 3 ? -1 : i < 5 ? 0 : 1, i == 0 || i == 3 || i == 5 ? -1 : i == 2 || i == 4 || i == 7 ? 1 : 0), ivec2(0), top);
     if (another(cell, q, 0., 1e6)) { differ++; other_ = q; }
   }
-  if (differ >= 6) cell = other_;
+  if (differ >= 5) cell = other_;
   float z = zOf(cell);
   vec3 glass, h;
   // device pixels to the nearest lead between panes, the way from that lead toward this pixel, and how much glows here
