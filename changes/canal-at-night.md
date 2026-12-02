@@ -1,1 +1,0 @@
-Diorama has a new scene, Canal at night: lamplight thrown off the moving water runs in bright lines over weathered stone quays and under a footbridge, ivy and flowers tremble leaf by leaf, and smoke curls from a chimney. Any scene with water can now throw its lamps' light back off it, and any scene can make leaves rustle and chimneys smoke.

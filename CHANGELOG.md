@@ -7,6 +7,77 @@ makes the tag and the GitHub release (see docs/releasing.md).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-02
+
+- Diorama has a new scene, Canal at night: lamplight thrown off the moving water runs in bright lines over weathered stone quays and under a footbridge, ivy and flowers tremble leaf by leaf, and smoke curls from a chimney. Any scene with water can now throw its lamps' light back off it, and any scene can make leaves rustle and chimneys smoke.
+- Diorama and Scene Creator now draw with a new pixel renderer: scenes are sharp, hard-edged pixel art, painted and lit one pixel at a time, with lamps that cast shadows, sunbeams through windows and real see-through glass.
+- Weather on the new renderer is simulated: soft clouds that drift, shade the ground and flash with lightning inside, rain that stops at a roof and splashes, snow that drifts on the wind, water with swells, foam and spray, and a moving aurora and meteor shower.
+- Over thirty styles, each with its own settings: pixel art, cel shading, paper cutout, oil and gouache, engraving, woodcut, stipple, Blocks, halftone, text, watercolor, neon, knitting, risograph, linocut, pencil, cross-stitch, chalkboard and more, with stop motion, a camera path to export a flight, controls as dropdown lists and still pictures on the scene cards.
+- The old Diorama and Scene Creator are still there for now: add `?engine=old` to their addresses.
+- Scenes can say where they are (open, enclosed, underwater, space), and weather, wind, time of day and sky effects are grayed out with a reason where a scene has no use for them.
+- The owl's feathers are speckled instead of honeycombed, its hat has stars, spray off rocks and jetty posts rises higher, the cornucopia's mouth has a clean lip, and the garden crocodile's lily pads sit just above the water.
+- A page left open across a site update now says so and offers a reload when a part of it can no longer load, in place of saying the browser could not start WebGPU or WebGL 2.
+- Diorama has sky effects behind any scene: an aurora and a meteor shower, out at night under a clear sky (Scene tab, Sky effect). The lantern grove's aurora is now this shared aurora.
+- Diorama: a new scene, The maker's world: a round world floating among the stars, seen from above as its maker sees it, half meadow, lake and village and half bare clay ruled with chalk, where a giant brush paints grass and flowers as it sways, a deer of light gathers out of motes, rocks rise out of the void to the ragged edge, the river pours off the edge into a cloud of spray, and a brass orrery carries a little sun and moon round it all. Ten new pieces join Scene Creator's library.
+- Engine: a scene's light can ride a bone (`LightDoc.bone`), moving and turning with it as the scene plays.
+- Veggie Slayer: a slow, mellow music loop made in the browser plays once you press Play, with a Music switch and volume in Settings and a button by the score to turn it off.
+- Recording: videos now keep a view's layered and radial backgrounds (Veggie Slayer's sky, sun and dots), Veggie Slayer's hearts, score and popping words, and the game's music and sounds.
+- Fishing for the moon: the boy has both eyes now; his right one was missing.
+- Blocks no longer show a gap round every block where a scene is cut on a coarser grid than its detail level, or a creature is set down bigger in Scene Creator.
+- Diorama has a cozy cabin living room seen as a dollhouse, its near walls taken away as the view turns: two bookshelves crowded with books, a stone fireplace with a fire going and candles on its mantel, a rocking chair, a dog asleep on the rug, a red sofa and a coffee table set for tea, a blue bird in a cage on a stand, framed pictures and an oil lamp that lights at dusk. The weather falls outside its big curtained window, and by day sunbeams with dust drifting in them come through it and land as one patch of light in the window's shape, long and low in the morning and short and steep across the sleeping dog in the afternoon, fading as cloud comes over. Its pieces are in Scene Creator's library.
+- Engine: a scene description can mark walls `cutaway`, taken away whenever the view stands outside them (`CompiledScene.cutAway`), with their outer faces never cut (`VoxelPart.away`); a part can leave out its underside (`noUnderside`); a description can keep the weather outside a window (`outdoors`), let in sunbeams through its windows worked out live for the sun of the moment (`air.windows`, `TimeOfDay.sunWay`, drawn with drifting dust by `SceneBeams`, the floor's pool one patch, `openingPool`, too faint a blob for pixel art's lines, `POOL_MOST`), paint floors with staggered floorboards (`boards`), and keep a fire under a roof out of the weather (`FireDoc.sheltered`).
+- Paper cutout: new starting settings, with three colors in each part, a shorter shadow cast from straight above, wider cut edges, less ragged edges and full paper grain.
+- Pixel art: lines inside the scene (between parts and across color jumps) now start off, for a cleaner picture. The Finish tab's Lines inside the scene switch brings them back.
+- Pixel art: the Full color palette rounds each color to fine even steps, so it keeps a scene's texture and shading while the cleanup and steady pixels still work.
+- Pixel art: scenes keep more of their texture (bricks, wool, furrows, stones). The cleanup pass leaves colors that repeat, and each scene's own palette gains a lighter and a darker step of every color.
+- Lava Lamp: a lava lamp whose wax is simulated, budding off its pool, rising to the top, pressing together and running together, then cooling and sinking back, in eight wax colors on five bases (a pulp sci-fi rocket, atomic mint, a light bulb, a volcano and a coffee cup), drawn in any of the site's styles.
+- Diorama: a new scene, Harvest cornucopia: a giant woven horn heaped with produce and spilling pumpkins, squash, gourds, apples, pears and grapes onto an autumn green among corn shocks, cornstalks and apple trees, with a lantern on a shepherd's hook that lights at night, visited in turn by a squirrel, a cardinal and a fox. Its eleven new pieces join the Scene Creator library.
+- Veggie Slayer: a mini game of grumpy vegetables built from blocks. Tap them, or swipe through several at once for a combo, to burst them into a shower of cubes before they fall back down. Rare veggies are worth more, a pumpkin takes three hits, a golden Brussels sprout is worth 25, and hitting a treat costs one of your five hearts. The end shows how many of each you burst, and your best score stays on your device.
+- Diorama: a Share button at the top of the Export tab opens a link to the scene with every setting you changed (style, time, weather, finish, view), to copy or post to Facebook, X or Reddit.
+- Claymation is hidden from the style pickers while it is reworked; links with `?style=clay` and saved scenes still open in it.
+- Engine: `HIDDEN_STYLES`, `PICKED_STYLES` and `offered` say which styles a picker offers.
+- Biome Islands drawn as blobs keeps far ground's colors and shapes with a fraction of the blobs, by drawing it with merged blobs instead of thinning it out.
+- Blocks snap to the grid a scene was cut on wherever it is drawn: a cut now records its grid (`Built.grid`) and `gridOf` takes it before guessing from the subject's size, which left rows of gaps between the cubes in Style Morph.
+- Biome Islands in Blocks draws ground far from the camera with bigger cubes, so the far side of an island, and the other islands, cost a fraction of what they did.
+- Claymation's thumbprints are now pressed into the clay: each dent is shaded by the light, with a lip pushed up round it, instead of a few light circles.
+- Time-lapse, a new experiment (unlisted for now): one scene through a day in each of the four seasons in about thirty seconds, lit live by each season's sun and moon, with the shared weather, winter snow that piles up and melts, and lamps that come on at dusk.
+- New experiment, Destructible Diorama (unlisted for now): tap anything in a Diorama scene and it falls apart into its own blobs, which land on the ground, lie there a moment, then fly back and build it again.
+- Style Morph, a new experiment (unlisted for now): one scene going from style to style, each change wiped across the picture by one of Diorama's scene transitions.
+- Snow Globe: a Diorama scene sealed under a glass dome of water and snow. Tap it, press Shake or shake your phone, and the snow swirls up and drifts back down onto the scene's own roofs, hats and ground.
+- Diorama and Scene Creator have six new styles: Claymation (matte clay with thumbprints, moving in held frames like stop motion), Blueprint (white drafting lines on blue paper over a grid, with dimension lines), Thermal camera (fires and lamps run hot, the sky cold, in a heat camera's colors), Paper cutout (layers of cut paper each casting a soft shadow), Mosaic (small tiles set in grout) and CRT / VHS (scanlines, smeared color, wandering rows and a tracking band). Each has its own settings and takes the shared palette.
+- Engine: `Stage.setFilter` draws a stage in any of the six (`FilterPass`, with the arithmetic in `splat-core/filters.ts` as its CPU twin), and `SplatWorld.posedBox(true)` gives the box of the subject alone.
+- Biome Islands: on a phone, Blocks now go down to 1×. The ground round the elf is cut at 1× and follows her, while the rest of the island stays 2×, so it loads instead of hanging, and moving on no longer builds the whole island's cubes again. Drawn as blobs, far ground is drawn with fewer, bigger blobs.
+- Engine: `SplatWorld.farDetail` / `Stage.setFarDetail` thins out blobs that would come under about a pixel on screen and grows the rest to cover for them (`FarRule`, `farSize`), on both backends. Blocks can leave out a square of cubes (`BlockSource.hole`) and keep the cubes of blobs that never change (`keepCubes`, `keptBlocks`).
+- Scan Studio: Take out the light it was scanned in finds the light a scan was made in from its own light and shade and divides it out, so a lamp or the new Sun and moon preset (the shared sky at the hour you pick) lights the scan's paint instead of adding to its old light.
+- Scene Creator: a splat scan opened as the land has its scanned light taken out and takes the scene's own sun, moon and lamps.
+- The engine leaves blobs it can't see out of the sort and the draw, times its GPU work where the browser allows, and can draw blobs in their true shape close up and put see-through blobs in the right order where they cross.
+- Glass Jellyfish: a see-through moon jelly of nearly clear Gaussian splats drifting in space, with pulses of light that run from the top of its bell down its canals and along its tentacles, in one color or a rainbow.
+- Diorama and Scene Creator: a new Halftone print style screen prints the scene in a few see-through inks, each as dots on its own turned screen, with four sets of inks (four color, a bright poster, duotone and newsprint), the dot size, how far the plates sit off register, ink texture, paper and the palette to choose.
+- Engine: `Stage.setHalftone` prints a stage in halftone (`HalftonePass`, with its arithmetic in `splat-core/halftone.ts`).
+- Diorama and Scene Creator have a 3D glasses style: the scene is drawn from two eyes a little apart and laid over itself in red and cyan, so it stands in depth through red and cyan glasses, with settings for depth, how much comes out of the screen and how the colors are mixed.
+- Engine: `Stage.setAnaglyph` draws a stage for red and cyan 3D glasses (`AnaglyphPass`, with `mixEyes` and `eyesFor` as its CPU twin).
+- Diorama keeps its waiting mark up until the scene it has just cut is really drawn, instead of dropping it while a phone still had the buffers to fill and the cubes and shaders to build; switching scenes also copies the old picture less often and makes a scene's cubes once rather than twice.
+- Watercolor has a Paper border switch: turn it off and the wash behind the subject runs to the edge of the picture instead of leaving a border of bare paper.
+- Blobs style: phones now start it at Finest detail, as desktops do (Biome Islands keeps its own start).
+- The text style is split in two: Text (ASCII, braille, words, typewriter) and Box Art (box drawing and quarter blocks), on Diorama, Scene Creator and Text Mode.
+- Every drawn style but the knitted one can now paint a scene from any of pixel art's palettes (the Palette choice in its settings, or `?palette=`). Watercolor now paints strong bright colors, such as pure orange, rather than leaving them as bare paper.
+- Storm Octopus, Garden Crocodile and Heron Hut now stand in real water: the buoy, boat and lily pads ride its waves, fish rising make the rings in place of painted ones, and the weather's rain rings it. The Garden Crocodile's pond has fireflies at night.
+- The owl's cauldron now brews a real potion: a new shared potion recipe stirs it round, marbles its two colors into spirals, and swells bubbles into domes that pop, send rings across it and leave froth. Any scene or prop can have one in its own colors.
+- The owl's candles and the fire under its cauldron burn on the simulated fire recipe, and a scene can now hold up to ten fires.
+- Blocks style: blocks now start at 1× (the grid the scene was cut on) in place of 2×, on phones too, so a scene shows its full detail; Biome Islands starts phones at 2×.
+- Blocks: a scene's moon and sun are filled with small cubes. They were drawn as a grid of dots with the night sky showing between them, which read as a scratchy, streaked disc.
+- Diorama and Scene Creator: Blocks is now the first style in the Style tab and the one a scene opens in. Pixel art is the second chip, and a link with `?style=pixel` opens it.
+- Engine: `DEFAULT_STYLE` names the style a page starts in (blocks), and `styleAsked` falls back to it.
+- Diorama and Scene Creator: snow lying stays on what it lies on, riding a swaying tree, a turning sail, a rocking boat or the drifting sky islands, and slides off anything turned over.
+- Engine: `SceneWeather.follow` keeps snow lying on the scene's moving parts (`CompiledScene.lying`, `followSnow`).
+- Diorama: pixel art no longer shakes by a pixel while a scene rocks. It trembled wherever the art came out an odd number of pixels across.
+- Ugly Sweater (not listed yet): Christmas scenes knitted into an ugly Christmas sweater, a grid of yarn stitches fixed on the screen with bands of stars, zigzags, trees and reindeer round the picture. Knitting is also a style in Diorama and Scene Creator, and six Christmas scenes (a tree, an ornament, presents under the tree, a sleigh and reindeer, a big snowflake, a fireplace with stockings, a snowman, Santa) join Diorama.
+- Brush and Ink now offers just its painted looks: gouache, oil, ink and wash, hatching, stipple and watercolor. ASCII, cel shading and the other styles are still on Diorama.
+- Text Mode, a new experiment in the works: Gaussian splats drawn as text, in ASCII, braille, quarter blocks and three new sets: box drawing, your own words, and a typewriter.
+- Diorama: in pixel art, a scene that rocks no longer jumps a pixel to one side now and then.
+- Engine: pixel art is held on the art's grid at the point the view turns about (`snapAnchor`), not the world's origin, so turning or zooming never shifts the whole picture by a pixel.
+- Diorama: the lava dragon's front legs stand a little wider, so its inner claws rest on the rim of the lava pool and no longer cut into the lava.
+
 ## [0.6.0] - 2026-11-23
 
 - Engine: the style catalog (`CATALOG`, `STYLES`, each look's settings, defaults and `celLook`, `blockLook`, `neonLook`, `glassLook`, `washLook`, `glitchLook`), `SceneWeather` (rain, snow, clouds and lying snow for any scene) and the times of day (`TIMES`, `paletteAt`) are now in `@blobscape/engine`, with a Styles part in the docs and a "Styles as data" guide. The site reads them from the engine.
@@ -285,7 +356,8 @@ Our own renderer for animated splats, built on three.js with WebGPU and a WebGL 
 
 Some pixel-scene ideas come from Silicon Jungle's play kits (ideas, not code). The code is MIT licensed.
 
-[Unreleased]: https://github.com/mtblck/blobscape/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/mtblck/blobscape/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/mtblck/blobscape/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mtblck/blobscape/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/mtblck/blobscape/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mtblck/blobscape/compare/v0.3.0...v0.4.0
