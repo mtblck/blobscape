@@ -1,3 +1,4 @@
+import { withMaterials } from './materials.ts'
 import type { Vec3 } from '../splat-core/blobs.ts'
 import { placer, type Placer } from './place.ts'
 import { AUTUMN, LEAVES_EACH, joinPalettes, leafFall, litLand, refit, type Placed, type PropDoc, type PropRef, type SceneProject } from './project.ts'
@@ -21,7 +22,8 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
     return p
   }
   const land = get(project.land, 'land')
-  const ground = litLand(refit(land.doc, project.loop), project.light)
+  // materials are written out onto the parts first, so the land's and each prop's go with their own parts
+  const ground = litLand(refit(withMaterials(land.doc), project.loop), project.light)
   const bones: BoneDoc[] = [...(ground.bones ?? [])]
   const parts: PartDoc[] = [...ground.parts]
   const moves: MoveDoc[] = [...(ground.moves ?? [])]
@@ -38,7 +40,7 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
   const carried: SpeckDoc[] = []
   project.props.forEach((placed, i) => {
     const prop = get(placed.prop, `props[${i}]`)
-    const doc = refit(prop.doc, project.loop)
+    const doc = refit(withMaterials(prop.doc), project.loop)
     palettes.push(doc.palette)
     const prefix = `${slug(prop.name)}${i}/`
     // a speck's bone keeps its ~ first, which is how it is told apart

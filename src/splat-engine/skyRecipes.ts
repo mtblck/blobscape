@@ -250,6 +250,15 @@ export function lightningAt(t: number, loop: number): number {
   return 0.85 * (1 - (dt - 0.3) / (BOLT_SECONDS - 0.3)) ** 2
 }
 
+/**
+ * Where in the sky the bolt of the moment is, as a place across the clouds' grid (0 to 1 each way, kept in from its
+ * edges): each bolt its own, by the same hash as its moment, so a flash lights the clouds from one spot inside them.
+ */
+export function lightningWhere(t: number, loop: number): [number, number] {
+  const n = Math.max(1, Math.round(loop / BOLT_EVERY)), k = Math.floor((((t % loop) + loop) % loop) / (loop / n))
+  return [0.28 + 0.44 * hash(k + 1, n, 8), 0.28 + 0.44 * hash(k + 1, n, 9)]
+}
+
 /** How much a full flash adds to the light, a channel: bluish white. */
 export const FLASH_LIGHT: Vec3 = [0.85, 0.95, 1.2]
 /** The sky at the top of a flash (sRGB 0 to 255). */
@@ -274,6 +283,18 @@ export function skyUnder(c: readonly number[], s: SkyState, flash = 0): Rgb {
 }
 
 /**
+ * A color of the water seen from under it, under a sky: weather over the surface darkens it and dulls it a little, but
+ * it stays the water's own blue (grayed as a sky is, a sea bed under a storm stood in front of plain gray: Matt, 2026-12-02).
+ */
+export function seaUnder(c: readonly number[], s: SkyState, flash = 0): Rgb {
+  const l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2], f = flash * s.lightning * 0.2
+  return [0, 1, 2].map((k) => {
+    const v = mix(c[k], l, 0.25 * s.gray) * (1 - 0.6 * s.dark) * (1 - 0.3 * s.gray)
+    return Math.round(Math.min(255, Math.max(0, mix(v, FLASH_SKY[k], f))))
+  }) as Rgb
+}
+
+/**
  * The haze a sky lays on a scene seen from `distance`, in units past the view's target as a scene's own haze is
  * (`from` where it starts, `to` where it would be total), or none where the sky brings none. Thin for rain, a wall for fog.
  */
@@ -291,7 +312,8 @@ export const RAIN_MOST = 230, SNOW_MOST = 230
 export const CLOUDS = 16
 
 const RAIN_COLORS = ['#9fb4d0', '#c4d4e8'], SNOW_COLORS = ['#ffffff', '#e6eef8']
-const CLOUD_COLORS = ['#f4f6f8', '#d9dfe8', '#b3bccb']
+/** The clouds' own colors as written, lightest first: their tops, their sides and their undersides. */
+export const CLOUD_COLORS = ['#f4f6f8', '#d9dfe8', '#b3bccb']
 /** The colors weather brings: a palette that pixel art snaps to needs them. */
 export const WEATHER_COLORS = [...CLOUD_COLORS, ...RAIN_COLORS, ...SNOW_COLORS]
 
@@ -319,7 +341,7 @@ export function aboveView(camera: View): number {
 }
 
 /** The lowest the box rain and snow fall through reaches: scenes stand on about 0, and a small scene's air ends at -4. */
-const FALL_FLOOR = -3
+export const FALL_FLOOR = -3
 
 /** A square of ground [x, z] with its half side, which what falls is kept over (`SceneDoc.outdoors`: outside a room's window). */
 export interface FallSquare {

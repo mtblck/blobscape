@@ -52,6 +52,8 @@ export const LAVA_CAVE: PropDoc = {
   foot: [0, 0, 0],
   doc: {
     name: 'Lava cave',
+    // shut in: no weather, wind or time of day reaches a cave
+    setting: 'enclosed',
     loop: 16,
     light: { from: [-0.35, 0.8, 0.5], ambient: 0.34, shadow: 0.75 },
     palette: [

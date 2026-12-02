@@ -173,6 +173,10 @@ npm run verify -- --changed --why --list                                  # your
 - Anything that doesn't need a browser (data, math, file round trips, baking on
   the CPU) is a unit test next to its module instead: it runs in seconds and
   every time.
+- The pages on the new pixel renderer (`?engine=new`) are `diorama-next` and `scene-creator-next`
+  (`checks/next.mjs`). Their hooks (`window.__dioramaNext`, `window.__creatorNext`) draw a moment on demand with
+  `draw(t)`; read the picture straight after with `read()` (or `stage.read()`) in the same `evaluate`. Options there
+  are `<select>`s: pick with `selectOption` after opening the tab.
 - Click a control in a tab with `tabClick`: it opens the tab (the sandbox's
   mode) and any folded section (`details`, as in the sandbox's Scene) that
   holds it first. The sandbox's own layout (every mode on a desktop and a

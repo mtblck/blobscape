@@ -1,3 +1,4 @@
+import { exposureOf, type Exposure } from '../../splat-engine/setting.ts'
 import type { Orbit } from '../../splat-core/view.ts'
 import type { PixelLook, Rgb } from '../../splat-core/pixel.ts'
 import type { Built } from '../../splat-engine/body.ts'
@@ -73,11 +74,15 @@ export interface Diorama {
    * and stars) is out until a night is picked, while its lamps stay lit as written.
    */
   byDay?: boolean
+  /** The time of day it is set in when none is picked, for a scene that has no good look as written (the lighthouse, whose lamp hardly shows with everything lit): the new page then offers no "Scene's own". */
+  startsAt?: TimeId
   /**
    * True for a scene out in space (its land tagged `space`; the space whales, Matt 2026-11-22) or inside a room (tagged
    * `indoor`; the fireplace): it keeps its own sky or has none, so Diorama offers it no time of day and no weather.
    */
   space?: boolean
+  /** How the sky reaches it (splat-engine/setting.ts): what of time, weather, wind and sky effects a page offers, and what the scene player lets through. */
+  exposure?: Exposure
   /** True for a scene inside a room (its land tagged `indoor`), so the page can say why there is no weather. */
   indoor?: boolean
   /**
@@ -163,6 +168,8 @@ export interface Diorama {
    * a description alone.
    */
   timed?: (time: TimeId, lamps?: 'always') => Diorama
+  /** For a scene `timed` made: the description it is cut from, with its lamps lit or out and what is gone by that time left out (`doc` stays the scene's own). */
+  cutFrom?: SceneDoc
   /** For a scene `timed` made: the scene it is a time of day of. */
   of?: Diorama
   /** For a scene `timed` made: which time of day it is. */
@@ -191,7 +198,7 @@ const OWN_PALETTE = 'Made for it'
 
 /** The lighthouse, the first scene, keeps its own five views and does not rock. */
 const LIGHTHOUSE: Diorama = withOver(
-  () => described('lighthouse', LIGHTHOUSE_DOC, 'A lighthouse and a cottage on a rock in the sea at dusk, with a turning lamp, pines, a jetty, a small boat, gulls and clouds', { project: LIGHTHOUSE_PROJECT }),
+  () => described('lighthouse', LIGHTHOUSE_DOC, 'A lighthouse and a cottage on a rock in the sea at dusk, with a turning lamp, pines, a jetty, a small boat, gulls and clouds', { project: LIGHTHOUSE_PROJECT, startsAt: 'night' }),
   { views: [
     { id: 'shore', label: 'From the shore', orbit: { target: [0.05, 0.84, 0.05], distance: 3.7, azimuth: 28, elevation: 10 } },
     { id: 'above', label: 'From above', orbit: { target: [0, 0.6, 0], distance: 5.2, azimuth: 40, elevation: 38 } },
@@ -214,7 +221,7 @@ const night = (palette: Rgb[]): [Rgb, Rgb] => {
  * A described scene made ready for the page. `sun` is the way toward the sun its windows' beams are worked out for
  * (sunbeams.ts): the description's own light when left out, none for `null` (a time of day with no sun up).
  */
-export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect'> = {}, sun?: readonly number[] | null): Diorama {
+export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect' | 'startsAt'> = {}, sun?: readonly number[] | null): Diorama {
   // a scene written as a day keeps its lamps as written but has no moon or stars out ('always' never lights the night's)
   const c = compileScene(more.byDay ? litFor(doc, false, 'always') : doc)
   let pond: SceneWater | undefined
@@ -222,13 +229,16 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
   let rays: SceneBeams | undefined
   const times = new Map<string, Diorama>()
   const landTags = more.project ? (typeof more.project.land === 'string' ? madeTags(more.project.land) : more.project.land.doc.tags) : doc.tags
-  const indoor = !!landTags?.includes('indoor')
-  // a room with a window onto the outdoors keeps its time of day and weather: they are seen through the window
-  const space = (indoor && !doc.outdoors) || !!landTags?.includes('space')
+  // where it is, and so how the sky reaches it (setting.ts): the one table every page and the scene player ask
+  const reach = exposureOf(doc, landTags)
+  const indoor = reach.kind === 'enclosed' || reach.kind === 'sheltered'
+  // nothing of the sky to set: no time of day and no weather (a place shut in, or out in space)
+  const space = !reach.time && !reach.weather
   const self: Diorama = {
     ...more,
     space,
     indoor,
+    exposure: reach,
     outdoors: doc.outdoors,
     id,
     label: c.name,
@@ -284,14 +294,14 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
         // its clouds keep their own color by night only as the scene was written; set at night they take the night's light
         const clouds = doc.heavens?.clouds
         const heavens = doc.heavens && { ...doc.heavens, clouds: clouds && { ...clouds, glow: clouds.glow && !time.dark } }
-        d = { ...t, doc, heavens, bytes: self.bytes, ambient: time.light, palette: { label: OWN_PALETTE, colors: paletteAt(t.palette.colors, time) }, timed: self.timed, of: self, at: when }
+        d = { ...t, doc, cutFrom: at, heavens, bytes: self.bytes, ambient: time.light, palette: { label: OWN_PALETTE, colors: paletteAt(t.palette.colors, time) }, timed: self.timed, of: self, at: when }
         times.set(key, d)
       }
       return d
     },
   }
   // out in space or inside a room there is no morning or night to set it in
-  if (space) self.timed = undefined
+  if (!reach.time) self.timed = undefined
   return self
 }
 

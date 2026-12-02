@@ -1,4 +1,5 @@
 import type { Vec3 } from '../../splat-core/blobs.ts'
+import type { MaterialDoc } from '../../splat-engine/materials.ts'
 import type { PropDoc, SceneProject } from '../../splat-engine/project.ts'
 import type { PartDoc, SceneDoc } from '../../splat-engine/sceneDoc.ts'
 import type { MadeProp } from './garden.ts'
@@ -37,7 +38,7 @@ const ROOM = { from: [-1.6, 0, -1.6] as Vec3, to: [1.6, 2.3, 1.6] as Vec3 }
 const WINDOW = { at: [1.0, 1.25, -1.62] as Vec3, half: [0.36, 0.5] as [number, number] }
 
 /** A prop written on the origin, framed for its card. */
-function made(name: string, tall: number, parts: PartDoc[], more: Partial<Pick<SceneDoc, 'bones' | 'moves' | 'lights' | 'fires'>> = {}): PropDoc {
+function made(name: string, tall: number, parts: PartDoc[], more: Partial<Pick<SceneDoc, 'bones' | 'moves' | 'lights' | 'fires' | 'materials'>> = {}): PropDoc {
   return {
     name,
     foot: [0, 0, 0],
@@ -48,6 +49,16 @@ function made(name: string, tall: number, parts: PartDoc[], more: Partial<Pick<S
     },
   }
 }
+
+/**
+ * What the room and its furniture are made of (named materials, docs/scene-descriptions.md rule 18), shared by the props
+ * that use them. Each paint is as it was; `ramp` is the shade and full-light color the new pixel renderer leans it to: the
+ * woods shade toward red-brown and light toward orange-tan, the stones toward violet-gray and warm cream. The books, the
+ * rugs and the fire irons have none.
+ */
+const WOOD_RAMP: [string, string] = ['#4a1c28', '#f0b070']
+const STONE_RAMP: [string, string] = ['#34304c', '#e4d4b8']
+const mat = (paint: MaterialDoc['paint'], ramp: [string, string]): MaterialDoc => ({ paint, ramp })
 
 // ---- the room ----
 
@@ -65,6 +76,17 @@ const FOOTING = { kind: 'bricks' as const, size: [0.2, 0.1] as [number, number],
 /** The logs capping the walls and the corner posts. */
 const CAP = { kind: 'faces' as const, top: '#b07a45', side: '#8e5a32', under: '#45281a' }
 const POST = { kind: 'bands' as const, axis: 'y' as const, size: 0.4, colors: ['#8e5a32', '#7a4a1c'] }
+const M_floor = mat({ kind: 'faces', top: PLANKS, side: FOOTING, under: '#2b2a2e' }, ['#463232', '#ffd090'])
+const M_logs = mat(LOGS, WOOD_RAMP)
+const M_logCap = mat(CAP, WOOD_RAMP)
+const M_post = mat(POST, WOOD_RAMP)
+const M_walnut = mat('#45281a', WOOD_RAMP)
+const M_darkOak = mat('#6b4024', WOOD_RAMP)
+const M_oak = mat('#8e5a32', WOOD_RAMP)
+const M_honey = mat('#b07a45', WOOD_RAMP)
+const M_pine = mat('#d2a368', WOOD_RAMP)
+const M_yardStone = mat('#7a726a', STONE_RAMP)
+const M_brass = mat('#b8902c', ['#5a2e1a', '#ffe090'])
 /** Where the door stands along the front wall. */
 const DOOR = 0.9
 /** Paintings: their colors top to bottom. */
@@ -120,32 +142,33 @@ export const CABIN_ROOM: PropDoc = {
       WALL('right wall', [1.66, 0, 0]),
       WALL('front wall', [0, 0, 1.66]),
     ],
+    materials: { floor: M_floor, logs: M_logs, logCap: M_logCap, post: M_post, walnut: M_walnut, honey: M_honey, pine: M_pine, yardStone: M_yardStone },
     parts: [
       // the floor on a stone footing, the footing's coursed sides showing under the walls; its top a hair under the
       // floor's height, which lies on the grid at every detail and would be cut two cells deep
-      { shape: { kind: 'box', at: [0, -0.172, 0], half: [1.78, 0.17, 1.78] }, paint: { kind: 'faces', top: PLANKS, side: FOOTING, under: '#2b2a2e' }, noUnderside: true },
+      { shape: { kind: 'box', at: [0, -0.172, 0], half: [1.78, 0.17, 1.78] }, material: 'floor', noUnderside: true },
       // log walls; the back one has the window cut through it, and the side walls stand between the back and front
-      { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 1.04, -1.66], half: [1.72, 1.16, 0.06] }, hole: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.66], half: [WINDOW.half[0], WINDOW.half[1], 0.12] } }, paint: LOGS, bone: 'back wall', laid: true },
-      { shape: { kind: 'box', at: [-1.66, 1.04, 0], half: [0.06, 1.16, 1.6] }, paint: LOGS, bone: 'left wall', laid: true },
-      { shape: { kind: 'box', at: [1.66, 1.04, 0], half: [0.06, 1.16, 1.6] }, paint: LOGS, bone: 'right wall', laid: true },
-      { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 1.04, 1.66], half: [1.72, 1.16, 0.06] }, hole: { kind: 'box', at: [DOOR, 0.98, 1.66], half: [0.36, 0.98, 0.12] } }, paint: LOGS, bone: 'front wall', laid: true },
+      { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 1.04, -1.66], half: [1.72, 1.16, 0.06] }, hole: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.66], half: [WINDOW.half[0], WINDOW.half[1], 0.12] } }, material: 'logs', bone: 'back wall', laid: true },
+      { shape: { kind: 'box', at: [-1.66, 1.04, 0], half: [0.06, 1.16, 1.6] }, material: 'logs', bone: 'left wall', laid: true },
+      { shape: { kind: 'box', at: [1.66, 1.04, 0], half: [0.06, 1.16, 1.6] }, material: 'logs', bone: 'right wall', laid: true },
+      { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 1.04, 1.66], half: [1.72, 1.16, 0.06] }, hole: { kind: 'box', at: [DOOR, 0.98, 1.66], half: [0.36, 0.98, 0.12] } }, material: 'logs', bone: 'front wall', laid: true },
       // a round log capping each wall, and a post at each corner (the back corners with the back wall, the front with the front)
-      { shape: { kind: 'cone', from: [-1.78, 2.25, -1.66], to: [1.78, 2.25, -1.66], r: 0.08 }, paint: CAP, bone: 'back wall' },
-      { shape: { kind: 'cone', from: [-1.78, 2.25, 1.66], to: [1.78, 2.25, 1.66], r: 0.08 }, paint: CAP, bone: 'front wall' },
-      { shape: { kind: 'cone', from: [-1.66, 2.25, -1.6], to: [-1.66, 2.25, 1.6], r: 0.08 }, paint: CAP, bone: 'left wall' },
-      { shape: { kind: 'cone', from: [1.66, 2.25, -1.6], to: [1.66, 2.25, 1.6], r: 0.08 }, paint: CAP, bone: 'right wall' },
-      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'cylinder', at: [s * 1.7, -0.01, -1.7], height: 2.34, r: 0.085 }, paint: POST, bone: 'back wall' })),
-      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'cylinder', at: [s * 1.7, -0.01, 1.7], height: 2.34, r: 0.085 }, paint: POST, bone: 'front wall' })),
+      { shape: { kind: 'cone', from: [-1.78, 2.25, -1.66], to: [1.78, 2.25, -1.66], r: 0.08 }, material: 'logCap', bone: 'back wall' },
+      { shape: { kind: 'cone', from: [-1.78, 2.25, 1.66], to: [1.78, 2.25, 1.66], r: 0.08 }, material: 'logCap', bone: 'front wall' },
+      { shape: { kind: 'cone', from: [-1.66, 2.25, -1.6], to: [-1.66, 2.25, 1.6], r: 0.08 }, material: 'logCap', bone: 'left wall' },
+      { shape: { kind: 'cone', from: [1.66, 2.25, -1.6], to: [1.66, 2.25, 1.6], r: 0.08 }, material: 'logCap', bone: 'right wall' },
+      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'cylinder', at: [s * 1.7, -0.01, -1.7], height: 2.34, r: 0.085 }, material: 'post', bone: 'back wall' })),
+      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'cylinder', at: [s * 1.7, -0.01, 1.7], height: 2.34, r: 0.085 }, material: 'post', bone: 'front wall' })),
       // a dark baseboard along the foot of each wall, inside
-      { shape: { kind: 'box', at: [0, 0.06, -1.585], half: [1.6, 0.06, 0.015] }, paint: '#45281a', bone: 'back wall' },
-      { shape: { kind: 'box', at: [-1.585, 0.06, 0], half: [0.015, 0.06, 1.6] }, paint: '#45281a', bone: 'left wall' },
-      { shape: { kind: 'box', at: [1.585, 0.06, 0], half: [0.015, 0.06, 1.6] }, paint: '#45281a', bone: 'right wall' },
+      { shape: { kind: 'box', at: [0, 0.06, -1.585], half: [1.6, 0.06, 0.015] }, material: 'walnut', bone: 'back wall' },
+      { shape: { kind: 'box', at: [-1.585, 0.06, 0], half: [0.015, 0.06, 1.6] }, material: 'walnut', bone: 'left wall' },
+      { shape: { kind: 'box', at: [1.585, 0.06, 0], half: [0.015, 0.06, 1.6] }, material: 'walnut', bone: 'right wall' },
       // the window: its sill, its frame and the cross of its bars
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] - WINDOW.half[1] - 0.03, -1.6], half: [WINDOW.half[0] + 0.08, 0.035, 0.09] }, paint: '#d2a368', bone: 'back wall' },
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + WINDOW.half[1] + 0.03, -1.585], half: [WINDOW.half[0] + 0.06, 0.035, 0.03] }, paint: '#b07a45', bone: 'back wall' },
-      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [WINDOW.at[0] + s * (WINDOW.half[0] + 0.03), WINDOW.at[1], -1.585], half: [0.035, WINDOW.half[1] + 0.06, 0.03] }, paint: '#b07a45', bone: 'back wall' })),
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.655], half: [0.018, WINDOW.half[1], 0.018] }, paint: '#d2a368', bone: 'back wall' },
-      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + 0.06, -1.655], half: [WINDOW.half[0], 0.018, 0.018] }, paint: '#d2a368', bone: 'back wall' },
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] - WINDOW.half[1] - 0.03, -1.6], half: [WINDOW.half[0] + 0.08, 0.035, 0.09] }, material: 'pine', bone: 'back wall' },
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + WINDOW.half[1] + 0.03, -1.585], half: [WINDOW.half[0] + 0.06, 0.035, 0.03] }, material: 'honey', bone: 'back wall' },
+      ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [WINDOW.at[0] + s * (WINDOW.half[0] + 0.03), WINDOW.at[1], -1.585], half: [0.035, WINDOW.half[1] + 0.06, 0.03] }, material: 'honey', bone: 'back wall' })),
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1], -1.655], half: [0.018, WINDOW.half[1], 0.018] }, material: 'pine', bone: 'back wall' },
+      { shape: { kind: 'box', at: [WINDOW.at[0], WINDOW.at[1] + 0.06, -1.655], half: [WINDOW.half[0], 0.018, 0.018] }, material: 'pine', bone: 'back wall' },
       // a curtain rod over the window and a green curtain gathered at each side, and a little potted plant on the sill
       { shape: { kind: 'cone', from: [WINDOW.at[0] - 0.56, 1.86, -1.55], to: [WINDOW.at[0] + 0.56, 1.86, -1.55], r: 0.015 }, paint: '#2b2a2e', noShadow: true, bone: 'back wall' },
       ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [WINDOW.at[0] + s * 0.47, 1.22, -1.54], half: [0.075, 0.62, 0.035], round: 0.03 }, paint: { kind: 'bands', axis: 'x', size: 0.03, colors: ['#3e6a3c', '#24402a', '#3e6a3c', '#6e9a52'] }, bone: 'back wall' })),
@@ -160,7 +183,7 @@ export const CABIN_ROOM: PropDoc = {
       { shape: { kind: 'sphere', at: [DOOR - 0.26, 0.98, 1.6], r: 0.03 }, paint: '#b8902c', noShadow: true, bone: 'front wall' },
       // the yard behind the cabin, with a few stones
       { shape: { kind: 'box', at: [0.2, -0.08, -2.62], half: [1.5, 0.1, 0.78] }, paint: { kind: 'clumps', size: 0.22, base: '#3e6a3c', colors: ['#24402a', '#6e9a52'] }, noUnderside: true },
-      ...[[0.3, -2.0, 0.08], [1.5, -2.0, 0.06], [-1.0, -2.3, 0.1], [-0.4, -3.1, 0.09]].map(([x, z, r]): PartDoc => ({ shape: { kind: 'ball', at: [x, 0.02, z], r: [r * 1.3, r * 0.7, r] }, paint: '#7a726a' })),
+      ...[[0.3, -2.0, 0.08], [1.5, -2.0, 0.06], [-1.0, -2.3, 0.1], [-0.4, -3.1, 0.09]].map(([x, z, r]): PartDoc => ({ shape: { kind: 'ball', at: [x, 0.02, z], r: [r * 1.3, r * 0.7, r] }, material: 'yardStone' })),
     ],
   },
 }
@@ -168,12 +191,13 @@ export const CABIN_ROOM: PropDoc = {
 // ---- the fireplace ----
 
 const STONES = { kind: 'bricks' as const, size: [0.17, 0.11] as [number, number], colors: ['#7a726a', '#a89e92', '#55545c', '#a89e92'], line: '#2b2a2e' }
+const M_fireplaceStone = mat(STONES, STONE_RAMP)
 /** A stone fireplace to the ceiling with a wooden mantel, a log fire that is always going, and a clock on the mantel. */
 export const STONE_FIREPLACE = made('Stone fireplace', 2.3, [
   // the chimney breast with the fire's opening, its sooty back, and the breast going on up to the ceiling
-  { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 0.66, 0], half: [0.72, 0.66, 0.28] }, hole: { kind: 'box', at: [0, 0.38, 0.14], half: [0.34, 0.36, 0.26] } }, paint: STONES },
+  { shape: { kind: 'cut', shape: { kind: 'box', at: [0, 0.66, 0], half: [0.72, 0.66, 0.28] }, hole: { kind: 'box', at: [0, 0.38, 0.14], half: [0.34, 0.36, 0.26] } }, material: 'fireplaceStone' },
   { shape: { kind: 'box', at: [0, 0.38, -0.13], half: [0.34, 0.36, 0.02] }, paint: '#140e0c', noShadow: true },
-  { shape: { kind: 'box', at: [0, 1.82, -0.06], half: [0.5, 0.5, 0.22] }, paint: STONES },
+  { shape: { kind: 'box', at: [0, 1.82, -0.06], half: [0.5, 0.5, 0.22] }, material: 'fireplaceStone' },
   // the hearth stone and the mantel
   { shape: { kind: 'box', at: [0, 0.03, 0.42], half: [0.84, 0.03, 0.16] }, paint: { kind: 'speckle', size: 0.05, colors: ['#7a726a', '#55545c'] } },
   { shape: { kind: 'box', at: [0, 1.36, 0.06], half: [0.82, 0.05, 0.3], round: 0.012 }, paint: { kind: 'faces', top: '#8e5a32', side: '#6b4024', under: '#45281a' } },
@@ -182,10 +206,11 @@ export const STONE_FIREPLACE = made('Stone fireplace', 2.3, [
   { shape: { kind: 'cone', from: [-0.26, 0.11, 0.0], to: [0.26, 0.11, 0.08], r: 0.055, rTo: 0.05 }, paint: { kind: 'bands', axis: 'x', size: 0.05, colors: ['#6b4024', '#2a1a14'] } },
   { shape: { kind: 'cone', from: [-0.2, 0.18, 0.16], to: [0.24, 0.17, 0.02], r: 0.048, rTo: 0.042 }, paint: { kind: 'bands', axis: 'x', size: 0.05, colors: ['#2a1a14', '#6b4024'] } },
   // a clock and a jar on the mantel
-  { shape: { kind: 'box', at: [-0.42, 1.52, 0.24], half: [0.1, 0.11, 0.05], round: 0.02 }, paint: '#6b4024' },
+  { shape: { kind: 'box', at: [-0.42, 1.52, 0.24], half: [0.1, 0.11, 0.05], round: 0.02 }, material: 'darkOak' },
   { shape: { kind: 'ball', at: [-0.42, 1.53, 0.29], r: [0.065, 0.065, 0.012] }, paint: '#f2e6cc', noShadow: true, laid: true },
-  { shape: { kind: 'cylinder', at: [0.44, 1.41, 0.24], height: 0.14, r: 0.045, rTop: 0.035 }, paint: '#3e6a3c' },
+  { shape: { kind: 'cylinder', at: [0.44, 1.41, 0.24], height: 0.14, r: 0.045, rTop: 0.035 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#3e6a3c' },
 ], {
+  materials: { fireplaceStone: M_fireplaceStone, darkOak: M_darkOak },
   // the fire is going whatever the hour: a fireplace is for a room, which is lit by it day and night
   fires: [{ at: [0, 0.16, 0.08], r: 0.15, height: 0.48, sparks: 1.2, lit: 'always', seed: 3, sheltered: true }],
   lights: [{ at: [0, 0.42, 0.5], color: '#f59a2a', strength: 2.8, range: 2.6, lit: 'always', flicker: { by: 0.25, times: 11 }, fire: 0 }],
@@ -200,21 +225,22 @@ const ROCK_DEG = 4
 const runner = (x: number): Vec3[] => [-0.42, -0.28, -0.14, 0, 0.14, 0.28, 0.42].map((a) => [x, round(ROCK_R - ROCK_R * Math.cos(a)), round(ROCK_R * Math.sin(a))])
 /** A wooden rocking chair with a spindle back and a red cushion, rocking gently on its curved runners. */
 export const ROCKING_CHAIR = made('Rocking chair', 1.1, [
-  ...[-0.22, 0.22].map((x): PartDoc => ({ shape: { kind: 'sweep', path: runner(x), r: 0.025 }, paint: '#6b4024', bone: 'chair' })),
+  ...[-0.22, 0.22].map((x): PartDoc => ({ shape: { kind: 'sweep', path: runner(x), r: 0.025 }, material: 'darkOak', bone: 'chair' })),
   // legs from the runners up to the seat
-  ...[[-0.21, 0.17], [0.21, 0.17], [-0.21, -0.17], [0.21, -0.17]].map(([x, z]): PartDoc => ({ shape: { kind: 'cone', from: [x, 0.03, z], to: [x, 0.43, z], r: 0.022 }, paint: '#8e5a32', bone: 'chair' })),
-  { shape: { kind: 'box', at: [0, 0.44, 0], half: [0.25, 0.025, 0.22], round: 0.01 }, paint: '#8e5a32', bone: 'chair' },
+  ...[[-0.21, 0.17], [0.21, 0.17], [-0.21, -0.17], [0.21, -0.17]].map(([x, z]): PartDoc => ({ shape: { kind: 'cone', from: [x, 0.03, z], to: [x, 0.43, z], r: 0.022 }, material: 'oak', bone: 'chair' })),
+  { shape: { kind: 'box', at: [0, 0.44, 0], half: [0.25, 0.025, 0.22], round: 0.01 }, material: 'oak', bone: 'chair' },
   { shape: { kind: 'ball', at: [0, 0.49, 0.01], r: [0.21, 0.035, 0.19] }, paint: { kind: 'bands', axis: 'x', size: 0.06, colors: ['#a8322a', '#6e1c1c', '#a8322a', '#f2e6cc'] }, bone: 'chair' },
   // the back: two posts leaning back, a top rail and spindles between
-  ...[-0.23, 0.23].map((x): PartDoc => ({ shape: { kind: 'cone', from: [x, 0.42, -0.2], to: [x * 1.05, 1.08, -0.34], r: 0.025, rTo: 0.02 }, paint: '#6b4024', bone: 'chair' })),
-  { shape: { kind: 'sweep', path: [[-0.25, 1.04, -0.33], [0, 1.08, -0.35], [0.25, 1.04, -0.33]], r: 0.035 }, paint: '#6b4024', bone: 'chair' },
-  ...[-0.12, -0.04, 0.04, 0.12].map((x): PartDoc => ({ shape: { kind: 'cone', from: [x, 0.46, -0.2], to: [x, 1.02, -0.33], r: 0.012 }, paint: '#8e5a32', bone: 'chair' })),
+  ...[-0.23, 0.23].map((x): PartDoc => ({ shape: { kind: 'cone', from: [x, 0.42, -0.2], to: [x * 1.05, 1.08, -0.34], r: 0.025, rTo: 0.02 }, material: 'darkOak', bone: 'chair' })),
+  { shape: { kind: 'sweep', path: [[-0.25, 1.04, -0.33], [0, 1.08, -0.35], [0.25, 1.04, -0.33]], r: 0.035 }, material: 'darkOak', bone: 'chair' },
+  ...[-0.12, -0.04, 0.04, 0.12].map((x): PartDoc => ({ shape: { kind: 'cone', from: [x, 0.46, -0.2], to: [x, 1.02, -0.33], r: 0.012 }, material: 'oak', bone: 'chair' })),
   // arms on posts
   ...[-0.26, 0.26].flatMap((x): PartDoc[] => [
-    { shape: { kind: 'sweep', path: [[x, 0.68, -0.26], [x * 1.04, 0.7, 0], [x * 1.04, 0.67, 0.2]], r: 0.026 }, paint: '#8e5a32', bone: 'chair' },
-    { shape: { kind: 'cone', from: [x * 0.92, 0.44, 0.16], to: [x * 1.03, 0.67, 0.18], r: 0.018 }, paint: '#6b4024', bone: 'chair' },
+    { shape: { kind: 'sweep', path: [[x, 0.68, -0.26], [x * 1.04, 0.7, 0], [x * 1.04, 0.67, 0.2]], r: 0.026 }, material: 'oak', bone: 'chair' },
+    { shape: { kind: 'cone', from: [x * 0.92, 0.44, 0.16], to: [x * 1.03, 0.67, 0.18], r: 0.018 }, material: 'darkOak', bone: 'chair' },
   ]),
 ], {
+  materials: { darkOak: M_darkOak, oak: M_oak },
   bones: [{ name: 'chair', at: [0, ROCK_R, 0] }],
   // a slow rock, as if someone just got up from it
   // it rolls on its runners rather than turning about a point: as it tips by an angle its middle moves along by the
@@ -228,13 +254,14 @@ export const ROCKING_CHAIR = made('Rocking chair', 1.1, [
 // ---- the sleeping dog ----
 
 const COAT = { kind: 'faces' as const, top: '#f2e6cc', side: '#d6ccbe', under: '#a89e92' }
+const M_coat = mat(COAT, ['#6a5878', '#fff0d4'])
 const PATCH = '#6b4024'
 /** A cream and brown dog lying asleep, its head on its front paws: it breathes, and now and then an ear twitches and its tail thumps. */
 export const SLEEPING_DOG = made('Sleeping dog', 0.3, [
   // body, chest and haunch lying along x, head toward +x
-  { shape: { kind: 'ball', at: [0, 0.13, 0], r: [0.3, 0.13, 0.15] }, paint: COAT, bone: 'body' },
-  { shape: { kind: 'ball', at: [0.2, 0.14, 0], r: [0.15, 0.13, 0.14] }, paint: COAT, bone: 'body' },
-  { shape: { kind: 'ball', at: [-0.2, 0.12, 0.02], r: [0.15, 0.12, 0.15] }, paint: COAT, bone: 'body' },
+  { shape: { kind: 'ball', at: [0, 0.13, 0], r: [0.3, 0.13, 0.15] }, material: 'coat', bone: 'body' },
+  { shape: { kind: 'ball', at: [0.2, 0.14, 0], r: [0.15, 0.13, 0.14] }, material: 'coat', bone: 'body' },
+  { shape: { kind: 'ball', at: [-0.2, 0.12, 0.02], r: [0.15, 0.12, 0.15] }, material: 'coat', bone: 'body' },
   // brown patches over the back and the haunch
   { shape: { kind: 'ball', at: [0.02, 0.215, 0.01], r: [0.16, 0.05, 0.11] }, paint: PATCH, bone: 'body', noShadow: true },
   { shape: { kind: 'ball', at: [-0.24, 0.17, 0.08], r: [0.09, 0.07, 0.08] }, paint: PATCH, bone: 'body', noShadow: true },
@@ -256,6 +283,7 @@ export const SLEEPING_DOG = made('Sleeping dog', 0.3, [
   // the feathered tail curled round
   { shape: { kind: 'sweep', path: [[-0.3, 0.12, 0.02], [-0.42, 0.09, 0.05], [-0.53, 0.055, 0.12], [-0.54, 0.035, 0.22], [-0.46, 0.03, 0.29]], r: 0.042, rTo: 0.022 }, paint: '#d6ccbe', bone: 'tail', noShadow: true },
 ], {
+  materials: { coat: M_coat },
   bones: [
     { name: 'body', at: [0, 0.01, 0] },
     { name: 'head', at: [0.32, 0.06, 0.02], parent: 'body' },
@@ -289,21 +317,21 @@ export const BIRDCAGE = made('Birdcage on a stand', 1.5, [
   { shape: { kind: 'cylinder', at: [0, 0.03, 0], height: 1.38, r: 0.018 }, paint: '#2b2a2e' },
   { shape: { kind: 'sweep', path: [[0, 1.4, 0], [0.07, 1.47, 0], [0.2, 1.47, 0], [CAGE[0], 1.43, 0]], r: 0.014 }, paint: '#2b2a2e', noShadow: true },
   // the cage: a tray, rings and bars, a dome of bent bars, and its hook
-  { shape: { kind: 'cylinder', at: [CAGE[0], CAGE[1] - 0.04, 0], height: 0.04, r: CAGE_R + 0.02 }, paint: '#b8902c', bone: 'cage' },
-  ...[CAGE[1] + 0.005, CAGE[1] + 0.27].map((y): PartDoc => ({ shape: { kind: 'ring', at: [CAGE[0], y, 0], r: CAGE_R, tube: 0.008 }, paint: '#b8902c', bone: 'cage', noShadow: true })),
+  { shape: { kind: 'cylinder', at: [CAGE[0], CAGE[1] - 0.04, 0], height: 0.04, r: CAGE_R + 0.02 }, material: 'brass', bone: 'cage' },
+  ...[CAGE[1] + 0.005, CAGE[1] + 0.27].map((y): PartDoc => ({ shape: { kind: 'ring', at: [CAGE[0], y, 0], r: CAGE_R, tube: 0.008 }, material: 'brass', bone: 'cage', noShadow: true })),
   ...Array.from({ length: BARS }, (_, k): PartDoc => {
     const a = (k / BARS) * Math.PI * 2, x = +(CAGE[0] + CAGE_R * Math.cos(a)).toFixed(4), z = +(CAGE_R * Math.sin(a)).toFixed(4)
-    return { shape: { kind: 'cylinder', at: [x, CAGE[1], z], height: 0.27, r: 0.006 }, paint: '#b8902c', bone: 'cage', noShadow: true }
+    return { shape: { kind: 'cylinder', at: [x, CAGE[1], z], height: 0.27, r: 0.006 }, material: 'brass', bone: 'cage', noShadow: true }
   }),
   ...Array.from({ length: 2 }, (_, k): PartDoc => {
     const a = (k / 2) * Math.PI + Math.PI / 4, c = Math.cos(a), s = Math.sin(a)
     const at = (r: number, y: number): Vec3 => [+(CAGE[0] + r * c).toFixed(4), y, +(r * s).toFixed(4)]
     const back = (r: number, y: number): Vec3 => [+(CAGE[0] - r * c).toFixed(4), y, +(-r * s).toFixed(4)]
-    return { shape: { kind: 'sweep', path: [at(CAGE_R, CAGE[1] + 0.27), at(CAGE_R * 0.72, CAGE[1] + 0.37), [CAGE[0], CAGE[1] + 0.41, 0], back(CAGE_R * 0.72, CAGE[1] + 0.37), back(CAGE_R, CAGE[1] + 0.27)], r: 0.006 }, paint: '#b8902c', bone: 'cage', noShadow: true }
+    return { shape: { kind: 'sweep', path: [at(CAGE_R, CAGE[1] + 0.27), at(CAGE_R * 0.72, CAGE[1] + 0.37), [CAGE[0], CAGE[1] + 0.41, 0], back(CAGE_R * 0.72, CAGE[1] + 0.37), back(CAGE_R, CAGE[1] + 0.27)], r: 0.006 }, material: 'brass', bone: 'cage', noShadow: true }
   }),
-  { shape: { kind: 'sweep', path: [[CAGE[0], CAGE[1] + 0.36, 0], [CAGE[0], 1.48, 0]], r: 0.012 }, paint: '#b8902c', bone: 'cage', noShadow: true },
+  { shape: { kind: 'sweep', path: [[CAGE[0], CAGE[1] + 0.36, 0], [CAGE[0], 1.48, 0]], r: 0.012 }, material: 'brass', bone: 'cage', noShadow: true },
   // the perch across the cage
-  { shape: { kind: 'cone', from: [CAGE[0] - CAGE_R + 0.02, CAGE[1] + 0.08, 0], to: [CAGE[0] + CAGE_R - 0.02, CAGE[1] + 0.08, 0], r: 0.008 }, paint: '#8e5a32', bone: 'cage', noShadow: true },
+  { shape: { kind: 'cone', from: [CAGE[0] - CAGE_R + 0.02, CAGE[1] + 0.08, 0], to: [CAGE[0] + CAGE_R - 0.02, CAGE[1] + 0.08, 0], r: 0.008 }, material: 'oak', bone: 'cage', noShadow: true },
   // the bird: a blue body with a pale breast, wings and tail, and a head that turns; drawn a size up so it reads through the bars
   { shape: { kind: 'ball', at: B([0, 0.125, 0]), r: [0.058, 0.054, 0.045] }, paint: { kind: 'faces', top: '#2f6cc0', side: '#2f6cc0', under: '#6aa8e8', up: 0.2 }, bone: 'bird' },
   ...[0.039, -0.039].map((z): PartDoc => ({ shape: { kind: 'ball', at: B([-0.008, 0.13, z]), r: [0.047, 0.034, 0.013] }, paint: '#1e3a6a', bone: 'bird', noShadow: true })),
@@ -312,6 +340,7 @@ export const BIRDCAGE = made('Birdcage on a stand', 1.5, [
   { shape: { kind: 'cone', from: B([0.05, 0.168, 0]), to: B([0.085, 0.162, 0]), r: 0.018, rTo: 0.005 }, paint: '#e8b866', bone: 'head', noShadow: true },
   ...[0.022, -0.022].map((z): PartDoc => ({ shape: { kind: 'sphere', at: B([0.042, 0.178, z * 1.3]), r: 0.008 }, paint: '#140e0c', bone: 'head', noShadow: true })),
 ], {
+  materials: { brass: M_brass, oak: M_oak },
   bones: [
     { name: 'cage', at: [CAGE[0], 1.43, 0] },
     { name: 'bird', at: B([0, 0.075, 0]), parent: 'cage' },
@@ -333,18 +362,19 @@ export const BIRDCAGE = made('Birdcage on a stand', 1.5, [
 /** A small round table with an oil lamp that is lit when it gets dark, and a book left on it. */
 export const LAMP_TABLE = made('Lamp table', 0.85, [
   { shape: { kind: 'cylinder', at: [0, 0.55, 0], height: 0.03, r: 0.21 }, paint: { kind: 'faces', top: '#b07a45', side: '#6b4024' } },
-  { shape: { kind: 'cylinder', at: [0, 0.04, 0], height: 0.52, r: 0.028 }, paint: '#6b4024' },
+  { shape: { kind: 'cylinder', at: [0, 0.04, 0], height: 0.52, r: 0.028 }, material: 'darkOak' },
   ...[0, 120, 240].map((d): PartDoc => {
     const a = (d * Math.PI) / 180
-    return { shape: { kind: 'cone', from: [0, 0.08, 0], to: [+(0.17 * Math.cos(a)).toFixed(4), 0.015, +(0.17 * Math.sin(a)).toFixed(4)], r: 0.022, rTo: 0.015 }, paint: '#6b4024' }
+    return { shape: { kind: 'cone', from: [0, 0.08, 0], to: [+(0.17 * Math.cos(a)).toFixed(4), 0.015, +(0.17 * Math.sin(a)).toFixed(4)], r: 0.022, rTo: 0.015 }, material: 'darkOak' }
   }),
   // the oil lamp: a brass foot and font, its glass chimney glowing once lit
-  { shape: { kind: 'cylinder', at: [0.04, 0.58, 0.02], height: 0.03, r: 0.06 }, paint: '#b8902c' },
-  { shape: { kind: 'ball', at: [0.04, 0.65, 0.02], r: [0.055, 0.045, 0.055] }, paint: '#b8902c' },
-  { shape: { kind: 'cylinder', at: [0.04, 0.69, 0.02], height: 0.15, r: 0.032, rTop: 0.026 }, paint: '#ffe68a', glow: true, lit: 'dark', unlit: '#d6ccbe', noShadow: true },
+  { shape: { kind: 'cylinder', at: [0.04, 0.58, 0.02], height: 0.03, r: 0.06 }, material: 'brass' },
+  { shape: { kind: 'ball', at: [0.04, 0.65, 0.02], r: [0.055, 0.045, 0.055] }, material: 'brass' },
+  { shape: { kind: 'cylinder', at: [0.04, 0.69, 0.02], height: 0.15, r: 0.032, rTop: 0.026 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#ffe68a', glow: true, lit: 'dark', unlit: '#d6ccbe', noShadow: true },
   // a red book lying on the table
   { shape: { kind: 'box', at: [-0.09, 0.59, -0.05], half: [0.07, 0.015, 0.095] }, paint: { kind: 'split', axis: 'y', at: 0.588, below: '#f2e6cc', above: '#a8322a' } },
 ], {
+  materials: { darkOak: M_darkOak, brass: M_brass },
   lights: [{ at: [0.04, 0.78, 0.02], color: '#ffd27a', strength: 1.3, range: 1.6, lit: 'dark', flicker: { by: 0.06, times: 7 } }],
 })
 
@@ -362,6 +392,7 @@ function seeded(seed: number) {
 }
 const BOOK_COLORS = ['#a8322a', '#2f6cc0', '#3e6a3c', '#b8902c', '#6e1c1c', '#1e3a6a', '#d8563a', '#7a4a1c', '#f2e6cc', '#24402a']
 const BOARD = { kind: 'faces' as const, top: '#b07a45', side: '#8e5a32', under: '#6b4024' }
+const M_board = mat(BOARD, WOOD_RAMP)
 type Box = Extract<import('../../splat-engine/sceneDoc.ts').ShapeDoc, { kind: 'box' }>
 
 /**
@@ -397,25 +428,29 @@ function shelfBooks(rand: () => number, y: number, x0: number, x1: number, back:
 }
 
 /** How wide, tall and deep a cabin bookshelf is, and its shelves' heights. */
-const SHELF_W = 0.9, SHELF_H = 1.9, SHELF_D = 0.32, SHELF_BOARDS = [0.12, 0.56, 1.0, 1.44]
+const SHELF_W = 0.9, SHELF_D = 0.32, ALL_BOARDS = [0.12, 0.56, 1.0, 1.44]
 
-/** A tall pine bookshelf crowded with books of every color, some lying in stacks, with jars, a plant and a candle among them. */
-function cabinBookshelf(name: string, seed: number): PropDoc {
+/**
+ * A pine bookshelf crowded with books of every color, some lying in stacks, with jars, a plant and a candle among them:
+ * tall, with four shelves, or shorter with the lowest `shelves` of them (the things kept for a shelf it lacks are left out).
+ */
+function cabinBookshelf(name: string, seed: number, shelves = 4): PropDoc {
   const rand = seeded(seed), hw = SHELF_W / 2, back = -SHELF_D / 2
+  const SHELF_BOARDS = ALL_BOARDS.slice(0, shelves), SHELF_H = SHELF_BOARDS[shelves - 1] + 0.46
   const parts: PartDoc[] = [
     // the frame: sides, a crown on top, a plinth and a darker back
-    ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [s * (hw - 0.025), SHELF_H / 2, 0], half: [0.025, SHELF_H / 2, SHELF_D / 2] }, paint: BOARD })),
-    { shape: { kind: 'box', at: [0, SHELF_H + 0.025, 0.01], half: [hw + 0.04, 0.03, SHELF_D / 2 + 0.03], round: 0.01 }, paint: BOARD },
+    ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [s * (hw - 0.025), SHELF_H / 2, 0], half: [0.025, SHELF_H / 2, SHELF_D / 2] }, material: 'board' })),
+    { shape: { kind: 'box', at: [0, SHELF_H + 0.025, 0.01], half: [hw + 0.04, 0.03, SHELF_D / 2 + 0.03], round: 0.01 }, material: 'board' },
     { shape: { kind: 'box', at: [0, 0.05, 0.005], half: [hw, 0.05, SHELF_D / 2] }, paint: { kind: 'faces', top: '#8e5a32', side: '#45281a' } },
-    { shape: { kind: 'box', at: [0, SHELF_H / 2, back + 0.01], half: [hw - 0.04, SHELF_H / 2, 0.01] }, paint: '#45281a' },
-    ...SHELF_BOARDS.slice(1).map((y): PartDoc => ({ shape: { kind: 'box', at: [0, y - 0.015, 0], half: [hw - 0.04, 0.015, SHELF_D / 2 - 0.01] }, paint: BOARD })),
+    { shape: { kind: 'box', at: [0, SHELF_H / 2, back + 0.01], half: [hw - 0.04, SHELF_H / 2, 0.01] }, material: 'walnut' },
+    ...SHELF_BOARDS.slice(1).map((y): PartDoc => ({ shape: { kind: 'box', at: [0, y - 0.015, 0], half: [hw - 0.04, 0.015, SHELF_D / 2 - 0.01] }, material: 'board' })),
   ]
   // what stands among the books, a slot on some shelves
-  const tops = [...SHELF_BOARDS, SHELF_H - 0.0]
-  const things: { shelf: number; at: number; parts: (x: number, y: number) => PartDoc[]; w: number }[] = [
+  const tops = [...ALL_BOARDS, SHELF_H - 0.0]
+  const all: { shelf: number; at: number; parts: (x: number, y: number) => PartDoc[]; w: number }[] = [
     // a glass jar with a cork
     { shelf: 1, at: 0.12 + rand() * 0.2, w: 0.1, parts: (x, y) => [
-      { shape: { kind: 'cylinder', at: [x, y, -0.02], height: 0.15, r: 0.042 }, paint: '#9cc4e4', noShadow: true },
+      { shape: { kind: 'cylinder', at: [x, y, -0.02], height: 0.15, r: 0.042 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#9cc4e4', noShadow: true },
       { shape: { kind: 'cylinder', at: [x, y + 0.15, -0.02], height: 0.03, r: 0.03 }, paint: '#b07a45', noShadow: true },
     ] },
     // a little potted plant, its leaves hanging over the board
@@ -428,35 +463,41 @@ function cabinBookshelf(name: string, seed: number): PropDoc {
       { shape: { kind: 'cylinder', at: [x, y, 0], height: 0.02, r: 0.04 }, paint: '#b8902c', noShadow: true },
       { shape: { kind: 'cylinder', at: [x, y + 0.02, 0], height: 0.14, r: 0.018 }, paint: '#f2e6cc', noShadow: true },
     ] },
+    // (the trailing plant's stems go out over the crown's front edge, at z 0.2, before they hang: they ran down through it)
     // on top: a lidded basket (solid: its walls would be thinner than a coarse room's grid) and a trailing plant
     { shelf: 4, at: -0.3, w: 0.26, parts: (x, y) => [
       { shape: { kind: 'box', at: [x, y + 0.07, -0.01], half: [0.12, 0.07, 0.1], round: 0.02 }, paint: { kind: 'bands', axis: 'y', size: 0.025, colors: ['#d2a368', '#b07a45'] } },
     ] },
     { shelf: 4, at: 0.2, w: 0.16, parts: (x, y) => [
       { shape: { kind: 'cylinder', at: [x, y, 0], height: 0.1, r: 0.05, rTop: 0.06 }, paint: '#d6ccbe' },
-      { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [x, y + 0.13, 0], r: [0.08, 0.05, 0.08] }, { kind: 'sweep', path: [[x + 0.05, y + 0.12, 0.05], [x + 0.08, y + 0.05, 0.14], [x + 0.1, y - 0.2, 0.17], [x + 0.09, y - 0.38, 0.17]], r: 0.016 }, { kind: 'sweep', path: [[x - 0.05, y + 0.12, 0.05], [x - 0.09, y + 0.02, 0.15], [x - 0.1, y - 0.15, 0.17]], r: 0.016 }] }, paint: { kind: 'speckle', size: 0.03, colors: ['#3e6a3c', '#6e9a52', '#24402a'] }, noShadow: true },
+      { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [x, y + 0.13, 0], r: [0.08, 0.05, 0.08] }, { kind: 'sweep', path: [[x + 0.05, y + 0.12, 0.05], [x + 0.07, y + 0.1, 0.15], [x + 0.09, y + 0.04, 0.235], [x + 0.1, y - 0.2, 0.235], [x + 0.09, y - 0.38, 0.22]], r: 0.016 }, { kind: 'sweep', path: [[x - 0.05, y + 0.12, 0.05], [x - 0.08, y + 0.1, 0.15], [x - 0.09, y + 0.04, 0.235], [x - 0.1, y - 0.15, 0.235]], r: 0.016 }] }, paint: { kind: 'speckle', size: 0.03, colors: ['#3e6a3c', '#6e9a52', '#24402a'] }, noShadow: true },
     ] },
   ]
+  const things = all.filter((t) => t.shelf === 4 || t.shelf < shelves)
   for (const t of things) parts.push(...t.parts(t.at, tops[t.shelf]))
-  for (let k = 0; k < 4; k++) {
-    const y = SHELF_BOARDS[k], room = (k < 3 ? SHELF_BOARDS[k + 1] - 0.03 : SHELF_H - 0.0) - y
+  for (let k = 0; k < shelves; k++) {
+    const y = SHELF_BOARDS[k], room = (k < shelves - 1 ? SHELF_BOARDS[k + 1] - 0.03 : SHELF_H - 0.0) - y
     const gaps = things.filter((t) => t.shelf === k).map((t): [number, number] => [t.at - t.w / 2, t.at + t.w / 2])
     parts.push(...shelfBooks(rand, y, -hw + 0.055, hw - 0.055, back + 0.025, Math.min(room - 0.04, 0.36), gaps))
   }
-  return made(name, SHELF_H, parts)
+  return made(name, SHELF_H, parts, { materials: { board: M_board, walnut: M_walnut } })
 }
 export const CABIN_BOOKSHELF = cabinBookshelf('Cabin bookshelf', 7)
 export const CABIN_BOOKSHELF_2 = cabinBookshelf('Second cabin bookshelf', 19)
+/** The same bookshelf two shelves high, for under a window or beside a taller one. */
+export const CABIN_BOOKSHELF_LOW = cabinBookshelf('Low cabin bookshelf', 31, 2)
 
 // ---- the sofa ----
 
 const SOFA = { kind: 'faces' as const, top: '#a8322a', side: '#6e1c1c', under: '#45281a' }
+const M_sofaCloth = mat(SOFA, ['#4a1030', '#f07050'])
+
 /** A deep red sofa on short wooden legs, with plump cushions, two pillows and a green plaid throw over one arm. */
 export const CABIN_SOFA = made('Red sofa', 0.85, [
   // the base, the back and the arms
-  { shape: { kind: 'box', at: [0, 0.27, 0], half: [0.6, 0.14, 0.34], round: 0.04 }, paint: SOFA },
-  { shape: { kind: 'box', at: [0, 0.6, -0.27], half: [0.6, 0.25, 0.09], round: 0.06 }, paint: SOFA },
-  ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [s * 0.62, 0.43, 0.01], half: [0.08, 0.17, 0.34], round: 0.06 }, paint: SOFA })),
+  { shape: { kind: 'box', at: [0, 0.27, 0], half: [0.6, 0.14, 0.34], round: 0.04 }, material: 'sofaCloth' },
+  { shape: { kind: 'box', at: [0, 0.6, -0.27], half: [0.6, 0.25, 0.09], round: 0.06 }, material: 'sofaCloth' },
+  ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [s * 0.62, 0.43, 0.01], half: [0.08, 0.17, 0.34], round: 0.06 }, material: 'sofaCloth' })),
   // seat cushions, a little apart
   ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [s * 0.27, 0.46, 0.04], half: [0.265, 0.06, 0.28], round: 0.04 }, paint: { kind: 'faces', top: '#d8563a', side: '#a8322a' }, noShadow: true })),
   // two pillows against the back, one cream and one green
@@ -465,16 +506,16 @@ export const CABIN_SOFA = made('Red sofa', 0.85, [
   // a plaid throw over the right arm, hanging down its side
   { shape: { kind: 'join', shapes: [{ kind: 'box', at: [0.62, 0.61, 0.06], half: [0.1, 0.02, 0.22] }, { kind: 'box', at: [0.71, 0.42, 0.06], half: [0.02, 0.2, 0.22] }] }, paint: { kind: 'bands', axis: 'z', size: 0.045, colors: ['#3e6a3c', '#24402a', '#3e6a3c', '#a8322a'] }, noShadow: true },
   // short turned legs
-  ...[[-0.58, -0.3], [0.58, -0.3], [-0.58, 0.3], [0.58, 0.3]].map(([x, z]): PartDoc => ({ shape: { kind: 'cylinder', at: [x, 0, z], height: 0.13, r: 0.03, rTop: 0.022 }, paint: '#45281a' })),
-])
+  ...[[-0.58, -0.3], [0.58, -0.3], [-0.58, 0.3], [0.58, 0.3]].map(([x, z]): PartDoc => ({ shape: { kind: 'cylinder', at: [x, 0, z], height: 0.13, r: 0.03, rTop: 0.022 }, material: 'walnut' })),
+], { materials: { sofaCloth: M_sofaCloth, walnut: M_walnut } })
 
 // ---- the coffee table ----
 
 /** A low pine table with a teapot, two mugs and an open book on it, and more books on the shelf under it. */
 export const COFFEE_TABLE = made('Coffee table', 0.5, [
-  { shape: { kind: 'box', at: [0, 0.41, 0], half: [0.45, 0.025, 0.26], round: 0.01 }, paint: BOARD },
-  ...[[-0.4, -0.21], [0.4, -0.21], [-0.4, 0.21], [0.4, 0.21]].map(([x, z]): PartDoc => ({ shape: { kind: 'box', at: [x, 0.19, z], half: [0.03, 0.2, 0.03] }, paint: '#6b4024' })),
-  { shape: { kind: 'box', at: [0, 0.1, 0], half: [0.4, 0.015, 0.21] }, paint: BOARD },
+  { shape: { kind: 'box', at: [0, 0.41, 0], half: [0.45, 0.025, 0.26], round: 0.01 }, material: 'board' },
+  ...[[-0.4, -0.21], [0.4, -0.21], [-0.4, 0.21], [0.4, 0.21]].map(([x, z]): PartDoc => ({ shape: { kind: 'box', at: [x, 0.19, z], half: [0.03, 0.2, 0.03] }, material: 'darkOak' })),
+  { shape: { kind: 'box', at: [0, 0.1, 0], half: [0.4, 0.015, 0.21] }, material: 'board' },
   // books on the shelf under it
   { shape: { kind: 'box', at: [-0.15, 0.135, 0], half: [0.15, 0.02, 0.11] }, paint: { kind: 'faces', top: '#2f6cc0', side: '#f2e6cc' }, noShadow: true },
   { shape: { kind: 'box', at: [-0.13, 0.175, 0.01], half: [0.13, 0.02, 0.1] }, paint: { kind: 'faces', top: '#a8322a', side: '#f2e6cc' }, noShadow: true },
@@ -492,7 +533,7 @@ export const COFFEE_TABLE = made('Coffee table', 0.5, [
   ]),
   // an open book, face up
   ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [0.3 + s * 0.055, 0.443, 0.08], half: [0.053, 0.008, 0.075] }, paint: { kind: 'faces', top: '#f2e6cc', side: '#6e1c1c' }, noShadow: true })),
-])
+], { materials: { board: M_board, darkOak: M_darkOak } })
 
 // ---- by the hearth ----
 
@@ -505,9 +546,9 @@ export const LOG_BASKET = made('Log basket', 0.5, [
     { kind: 'cone', from: [-0.15, 0.36, 0.0], to: [0.17, 0.35, -0.01], r: 0.046 },
   ] }, paint: { kind: 'faces', top: '#b07a45', side: { kind: 'bands', axis: 'x', size: 0.05, colors: ['#6b4024', '#45281a'] } } },
   // the cut ends, pale
-  ...[[-0.21, 0.265, -0.06], [-0.19, 0.275, 0.07], [-0.16, 0.36, 0.0]].map((p): PartDoc => ({ shape: { kind: 'ball', at: p as Vec3, r: [0.012, 0.045, 0.045] }, paint: '#d2a368', noShadow: true })),
-  { shape: { kind: 'join', shapes: [0, 1, 2].map((k): import('../../splat-engine/sceneDoc.ts').ShapeDoc => ({ kind: 'cone', from: [-0.08 + k * 0.07, 0.1, -0.12], to: [-0.1 + k * 0.08, 0.52 + k * 0.03, -0.16], r: 0.014 })) }, paint: '#8e5a32', noShadow: true },
-])
+  ...[[-0.21, 0.265, -0.06], [-0.19, 0.275, 0.07], [-0.16, 0.36, 0.0]].map((p): PartDoc => ({ shape: { kind: 'ball', at: p as Vec3, r: [0.012, 0.045, 0.045] }, material: 'pine', noShadow: true })),
+  { shape: { kind: 'join', shapes: [0, 1, 2].map((k): import('../../splat-engine/sceneDoc.ts').ShapeDoc => ({ kind: 'cone', from: [-0.08 + k * 0.07, 0.1, -0.12], to: [-0.1 + k * 0.08, 0.52 + k * 0.03, -0.16], r: 0.014 })) }, material: 'oak', noShadow: true },
+], { materials: { pine: M_pine, oak: M_oak } })
 
 /** A stand of iron fire tools: poker, shovel and brush on a hook. */
 export const FIRE_TOOLS = made('Fire tools', 0.75, [
@@ -557,6 +598,7 @@ export const LIVING_ROOM_MADE: MadeProp[] = [
   { id: 'braided-rug', tags: ['thing'], kind: 'prop', about: 'An oval braided rug in reds, greens and cream', prop: BRAIDED_RUG },
   { id: 'cabin-bookshelf', tags: ['thing'], kind: 'prop', about: 'A tall pine bookshelf crowded with books of every color, some in stacks, with a jar, a plant, a candle and a basket among them', prop: CABIN_BOOKSHELF },
   { id: 'cabin-bookshelf-2', tags: ['thing'], kind: 'prop', about: 'A second pine bookshelf, its books and things in another order', prop: CABIN_BOOKSHELF_2 },
+  { id: 'cabin-bookshelf-low', tags: ['thing'], kind: 'prop', about: 'A low pine bookshelf two shelves high, crowded with books, with a candle among them and a basket and a trailing plant on top', prop: CABIN_BOOKSHELF_LOW },
   { id: 'red-sofa', tags: ['thing'], kind: 'prop', about: 'A deep red sofa with plump cushions, two pillows and a green plaid throw over one arm', prop: CABIN_SOFA },
   { id: 'coffee-table', tags: ['thing'], kind: 'prop', about: 'A low pine table set with a blue teapot, two mugs and an open book, with more books underneath', prop: COFFEE_TABLE },
   { id: 'log-basket', tags: ['thing'], kind: 'prop', about: 'A woven basket heaped with split logs and kindling', prop: LOG_BASKET },

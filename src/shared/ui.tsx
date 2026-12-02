@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 
 /** Shared controls for every experiment, so hover, cursor and focus states match across pages. */
 
@@ -63,28 +63,33 @@ export function Panel({ note, children }: { note: string; children: ReactNode })
   )
 }
 
+/** The name of the `Field` a control sits in, so a lone control inside it (a `Select`) is named for a screen reader without saying so itself. */
+const FieldName = createContext<string | undefined>(undefined)
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   const id = useId()
   return (
+    <FieldName.Provider value={label}>
     <div role="group" aria-labelledby={id} className="field-row grid gap-1.5 text-sm sm:grid-cols-[8.5rem_1fr] sm:items-center">
       <span id={id} className="text-ink-muted">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
+    </FieldName.Provider>
   )
 }
 
-export function Slider({ label, value, min, max, step, onChange, format, hint }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; format: (v: number) => string; hint?: string }) {
+export function Slider({ label, value, min, max, step, onChange, format, hint, disabled }: { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void; format: (v: number) => string; hint?: string; /** Shown but not to be moved, grayed: the hint says why. */ disabled?: boolean }) {
   const id = useId()
   return (
     <div className="text-sm">
       <label className="slider-row grid gap-x-3 gap-y-1 sm:grid-cols-[8.5rem_1fr_4.5rem] sm:items-center">
         <span className="text-ink-muted">{label}</span>
         <input
-          type="range" min={min} max={max} step={step} value={value}
+          type="range" min={min} max={max} step={step} value={value} disabled={disabled}
           onChange={(e) => onChange(Number(e.target.value))}
           aria-valuetext={format(value)}
           aria-describedby={hint ? id : undefined}
-          className="w-full accent-[var(--c-accent)]"
+          className="w-full accent-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-45"
         />
         <span aria-hidden className="slider-value tabular-nums text-ink-faint sm:text-right">{format(value)}</span>
       </label>
@@ -102,14 +107,42 @@ export function Toggle({ label, checked, onChange, disabled = false }: { label: 
   )
 }
 
-export function Chip({ active, onClick, children, small }: { active?: boolean; onClick: () => void; children: ReactNode; small?: boolean }) {
+/** One thing a `Select` offers; `disabled` shows it grayed, not to be picked. */
+export interface SelectOption { id: string; label: string; disabled?: boolean }
+/** A named section of a `Select`'s list. */
+export interface SelectGroup { label: string; options: SelectOption[] }
+
+/**
+ * One choice from a list as a dropdown, the browser's own (so a phone shows its wheel or sheet and a keyboard types to
+ * find): what the options panels use where a row of chips would run to several lines. An entry with `options` is a
+ * section under its own heading. `label` names it for a screen reader where no `Field` does.
+ */
+export function Select({ value, onChange, options, label, disabled, testId }: { value: string; onChange: (id: string) => void; options: (SelectOption | SelectGroup)[]; label?: string; disabled?: boolean; testId?: string }) {
+  const named = useContext(FieldName)
+  const one = (o: SelectOption) => <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}</option>
+  return (
+    <select
+      aria-label={label ?? named}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      data-testid={testId}
+      className="w-full cursor-pointer rounded border border-rule bg-paper px-2 py-1.5 text-sm text-ink hover:border-ink-faint disabled:cursor-not-allowed disabled:opacity-45"
+    >
+      {options.map((o) => ('options' in o ? <optgroup key={o.label} label={o.label}>{o.options.map(one)}</optgroup> : one(o)))}
+    </select>
+  )
+}
+
+export function Chip({ active, onClick, children, small, disabled }: { active?: boolean; onClick: () => void; children: ReactNode; small?: boolean; /** Shown but not to be picked: what a scene or a device has no use for stays in its place, grayed, so a visitor sees it exists. */ disabled?: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={active}
+      disabled={disabled}
       onClick={onClick}
       // Filled at rest so it reads as a button; hovering lifts it and darkens the outline
-      className={`rounded-full border shadow-[0_1px_0_rgb(0_0_0/0.12)] transition-[transform,box-shadow,background-color,border-color,color] hover:-translate-y-px hover:shadow-[0_3px_6px_-2px_rgb(0_0_0/0.25)] active:translate-y-0 active:shadow-none ${small ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-sm'} ${active ? 'border-accent bg-accent/20 font-medium text-accent-ink hover:bg-accent/25' : 'border-ink-faint/30 bg-rule text-ink hover:border-ink-faint'}`}
+      className={`rounded-full border shadow-[0_1px_0_rgb(0_0_0/0.12)] transition-[transform,box-shadow,background-color,border-color,color] enabled:hover:-translate-y-px enabled:hover:shadow-[0_3px_6px_-2px_rgb(0_0_0/0.25)] active:translate-y-0 active:shadow-none disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none ${small ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-sm'} ${active ? 'border-accent bg-accent/20 font-medium text-accent-ink hover:bg-accent/25' : 'border-ink-faint/30 bg-rule text-ink hover:border-ink-faint'}`}
     >
       {children}
     </button>

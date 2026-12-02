@@ -1,4 +1,5 @@
 import { readProject, type SceneProject } from '../../splat-engine/project.ts'
+import { PIXEL_STYLES, pixelStyle, pixelStyleSettings, type PixelSetting, type PixelSettingValue, type PixelStyleValues } from '../../splat-engine/pixel/index.ts'
 import { LIBRARY } from './library.ts'
 import { isModel, modelId } from './models.ts'
 import { slug } from './shown.ts'
@@ -19,6 +20,59 @@ export interface SavedScene {
   project: SceneProject
   /** A small JPEG of the view, as a data address. */
   picture?: string
+  /** How the new Scene Creator draws it (`?engine=new`); read back through `keptLook`, since an old scene has none. */
+  look?: KeptLook
+}
+
+/** How a scene is drawn on the new pixel renderer: the style, what was changed in each style, the pixel size, palette and motion. */
+export interface KeptLook {
+  style: string
+  /** By style id, then by each setting's `at`. */
+  values: Record<string, PixelStyleValues>
+  size: number
+  /** A palette's id, 'none' for full color. */
+  palette: string
+  strength: number
+  /** Stop motion's frames a second; 0 is smooth. */
+  motion: number
+}
+
+/** How a scene starts when nothing was kept. */
+export const KEPT_LOOK: KeptLook = { style: PIXEL_STYLES[0].id, values: {}, size: 2, palette: 'none', strength: 1, motion: 0 }
+
+/** A setting's value as kept, when it is the kind the setting takes; else undefined. */
+function settingValue(s: PixelSetting, v: unknown): PixelSettingValue | undefined {
+  switch (s.kind) {
+    case 'range': return typeof v === 'number' && Number.isFinite(v) ? Math.max(s.min, Math.min(s.max, v)) : undefined
+    case 'toggle': return typeof v === 'boolean' ? v : undefined
+    case 'choice': return typeof v === 'string' && s.options.some((o) => o.id === v) ? v : undefined
+    case 'text': return typeof v === 'string' ? v.slice(0, s.most) : undefined
+    case 'color': return Array.isArray(v) && v.length === 3 && v.every((c) => typeof c === 'number' && Number.isFinite(c)) ? (v.map((c: number) => Math.max(0, Math.min(1, c))) as unknown as [number, number, number]) : undefined
+  }
+}
+
+/**
+ * A kept look read back from the shelf: what is missing or odd starts as `KEPT_LOOK` (an old scene kept before looks
+ * were, a style no longer known, a setting a style no longer has). `sizes`, `motions` and `palettes` are what the page offers.
+ */
+export function keptLook(x: unknown, offered: { sizes: readonly number[]; motions: readonly number[]; palettes: readonly string[] }): KeptLook {
+  const out: KeptLook = { ...KEPT_LOOK, values: {} }
+  if (!x || typeof x !== 'object') return out
+  const o = x as Record<string, unknown>
+  if (typeof o.style === 'string' && pixelStyle(o.style).id === o.style) out.style = o.style
+  if (typeof o.size === 'number' && offered.sizes.includes(o.size)) out.size = o.size
+  if (typeof o.motion === 'number' && offered.motions.includes(o.motion)) out.motion = o.motion
+  if (typeof o.palette === 'string' && (o.palette === 'none' || offered.palettes.includes(o.palette))) out.palette = o.palette
+  if (typeof o.strength === 'number' && Number.isFinite(o.strength)) out.strength = Math.max(0, Math.min(1, o.strength))
+  if (o.values && typeof o.values === 'object') {
+    for (const [id, vs] of Object.entries(o.values as Record<string, unknown>)) {
+      if (pixelStyle(id).id !== id || !vs || typeof vs !== 'object') continue
+      const got: PixelStyleValues = {}
+      for (const s of pixelStyleSettings(pixelStyle(id))) { const v = settingValue(s, (vs as Record<string, unknown>)[s.at]); if (v !== undefined) got[s.at] = v }
+      if (Object.keys(got).length) out.values[id] = got
+    }
+  }
+  return out
 }
 
 /**

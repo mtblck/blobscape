@@ -8,7 +8,9 @@ name: Loops
 # (scripts/loops-missing.mjs). A change to a scene that already has a loop, or to something
 # every scene shares (the cutter, the pixel pass), starts nothing: run it by hand then
 # (Actions, Loops, Run workflow), with the scenes' ids or `all`, when the pictures changed, and
-# optionally Diorama settings as in its address (style=blocks&detail=finest&block=1) for every scene.
+# optionally Diorama settings as in its address (style=blocks&detail=finest&block=1) for every scene,
+# and which renderer draws them (`engine`: old, or new for the page on the new pixel renderer,
+# /experiments/diorama/?engine=new, whose settings are its own: style=, time=, weather=, px=, detail=).
 #
 # The pull request holds only the new .webp and .png files. The 3× MP4s for posting are
 # kept with the run for two weeks (the `loops` download). Nothing is merged by this
@@ -30,6 +32,11 @@ on:
         description: Diorama settings for every scene, as in its address (style=blocks&detail=finest&block=1). Empty is pixel art as the page starts.
         type: string
         default: ''
+      engine:
+        description: Which Diorama draws them, old or new (the new pixel renderer)
+        type: choice
+        options: [old, new]
+        default: old
 
 concurrency:
   group: loops
@@ -46,6 +53,7 @@ jobs:
     outputs:
       scenes: ${{ steps.plan.outputs.scenes }}
       settings: ${{ steps.plan.outputs.settings }}
+      engine: ${{ steps.plan.outputs.engine }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -61,10 +69,13 @@ jobs:
         env:
           ASKED: ${{ inputs.scenes }}
           SETTINGS: ${{ inputs.settings }}
+          ENGINE: ${{ inputs.engine }}
         run: |
           # only an address's own characters, so nothing typed into the box reaches a command line as anything else
           if ! printf '%s' "$SETTINGS" | grep -Eq '^[A-Za-z0-9=&._,%-]*$'; then echo "settings: letters, digits and = & . _ , - % only" >&2; exit 1; fi
           echo "settings=$SETTINGS" >> "$GITHUB_OUTPUT"
+          # a push records as the old page does; only `new` is passed on as it is
+          if [ "$ENGINE" = new ]; then echo "engine=new" >> "$GITHUB_OUTPUT"; echo "Engine: new" >> "$GITHUB_STEP_SUMMARY"; else echo "engine=old" >> "$GITHUB_OUTPUT"; fi
           [ -z "$SETTINGS" ] || echo "Settings: $SETTINGS" >> "$GITHUB_STEP_SUMMARY"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             ids=$(node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/loops-missing.mjs "$GITHUB_SHA")
@@ -124,7 +135,8 @@ jobs:
         env:
           SCENE: ${{ matrix.scene }}
           SETTINGS: ${{ needs.build.outputs.settings }}
-        run: npm run loops -- recorded "$SCENE" --lanes=1 "--settings=$SETTINGS"
+          ENGINE: ${{ needs.build.outputs.engine }}
+        run: npm run loops -- recorded "$SCENE" --lanes=1 "--settings=$SETTINGS" "--engine=$ENGINE"
       - uses: actions/upload-artifact@v4
         with:
           name: loop-${{ matrix.scene }}
@@ -163,6 +175,7 @@ jobs:
           SCENES: ${{ needs.build.outputs.scenes }}
           RECORDED: ${{ needs.record.result }}
           SETTINGS: ${{ needs.build.outputs.settings }}
+          ENGINE: ${{ needs.build.outputs.engine }}
         run: |
           shopt -s nullglob
           for f in recorded/*.webp recorded/*.png; do cp "$f" public/loops/; done
@@ -185,6 +198,9 @@ jobs:
           [ -z "$SETTINGS" ] || body="$body
 
           Recorded with the settings \`$SETTINGS\`."
+          [ "$ENGINE" != new ] || body="$body
+
+          Recorded from the page on the new pixel renderer (\`?engine=new\`)."
           [ "$RECORDED" = success ] || body="$body
 
           Some scenes did not record (asked for: $SCENES); theirs are left as they were. See the run."

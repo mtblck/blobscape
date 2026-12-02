@@ -1,3 +1,4 @@
+import { SCENE_SETTINGS, type SceneSetting } from './setting.ts'
 import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
@@ -13,6 +14,7 @@ import { MAX_DROPS, arch, butte, hoodoo, land, mud, pebbles } from './erode.ts'
 import { RISES, cluster, columns, crystal, drips, flowstone, geode, icicles } from './forms.ts'
 import { drift, fallAt, fallShare, frost, groundUnder, type Falling } from './weather.ts'
 import { MOST_STARS, withHeavens, type HeavensDoc } from './heavens.ts'
+import { paintOf, withMaterials, type MaterialDoc } from './materials.ts'
 import type { LavaPlan } from './lava.ts'
 import type { PotionPlan } from './potion.ts'
 import { CLOUD_COVERS, WIND_MOST, gustRun, windLevelOf } from './skyRecipes.ts'
@@ -47,6 +49,12 @@ export interface SceneDoc {
    * a dungeon, where it is never day. Left out, each goes by its own `lit`.
    */
   lamps?: 'dark' | 'always'
+  /**
+   * Where it is, and so how the sky reaches it (setting.ts): 'open' under the sky (when left out), 'enclosed' for a room
+   * or a cave (with `outdoors`, weather passes outside its opening; without, there is none), 'underwater' (nothing
+   * falls and no wind blows, but the day and the weather over the surface dim the light), 'space' (no sky at all).
+   */
+  setting?: SceneSetting
   /** What its land is, from the fixed list (tags.ts: grassy, rocky, sandy, snowy, sea, pond, night): Scene Creator's search finds the land by these. */
   tags?: Tag[]
   /** The colors the picture is drawn in, 2 to 32. */
@@ -85,7 +93,7 @@ export interface SceneDoc {
    */
   big?: boolean
   /**
-   * A place far bigger again, to explore on foot (Biome Islands): things may stand up to 20 from the middle and it may
+   * A place far bigger again, to explore on foot (Biome Islands): things may stand up to 40 from the middle and it may
    * carry 230 bones; with its specks it must still stay inside the 255 one byte names. Implies `big`.
    */
   huge?: boolean
@@ -111,6 +119,8 @@ export interface SceneDoc {
   bones?: BoneDoc[]
   /** Everything in the scene, each a shape with its paint. */
   parts: PartDoc[]
+  /** What surfaces are made of, by name (materials.ts): a part names one with `material` in place of a paint of its own. */
+  materials?: Record<string, MaterialDoc>
   /** What moves, each a whole number of times a loop. */
   moves?: MoveDoc[]
   /** Live lights, at most four: they light what is near them, frame by frame. */
@@ -465,12 +475,19 @@ export function moveAxis(a: MoveAxis): Vec3 {
 export interface PartDoc {
   /** Its shape. */
   shape: ShapeDoc
-  /** Its paint. */
-  paint: PaintDoc
+  /** Its paint. May be left out when `material` names one. */
+  paint?: PaintDoc
+  /** One of the scene's `materials`, by name: the part takes its paint, ramp and glass, bar what it says for itself. */
+  material?: string
   /** The bone that carries it; left out, it is part of the land. */
   bone?: string
   /** Gives off light and takes none: lamps, fire, stars, anything that must stay bright. */
   glow?: boolean
+  /**
+   * With `glow`: it glows only to keep its own color (a white gull, foam, smoke, a flower, a koi), and is no light. The
+   * pixel renderer, which lights every pixel itself, draws it as any surface, with no halo; the blob renderer is unchanged.
+   */
+  keeps?: boolean
   /**
    * When it is lit, for a part that is a lamp or part of one (a lantern's panes, a lit window, a flame, a star, the
    * sun): 'dark', 'night', 'day' or 'always'. For the rest of the time it is as `unlit` says. Left out, it never changes: right
@@ -514,6 +531,13 @@ export interface PartDoc {
    * to upturned faces, for a pond cut as one slab with earth sides.
    */
   glass?: { see?: number; mirror?: number; top?: boolean }
+  /**
+   * The part's ramp, for a renderer that lights the scene itself (the pixel renderer): the color its paint leans to in
+   * shade, then the color it leans to in full light, as a painter picks a darker color of another hue rather than the
+   * same color with less light on it. Grass might go to a deep teal in shade and a yellow green in sun. Left out, shade
+   * leans a little cool and light a little warm. Today's renderer takes no notice.
+   */
+  ramp?: [string, string]
   /** Dabs that follow the form: 0 to 1, how far each cell is drawn as a stroke along the level line round the shape. Shows as brushwork in the Blobs view. */
   strokes?: number
   /**
@@ -839,6 +863,12 @@ const MAX_SCENE_LIGHTS = 4
 const MAX_SHAPES = 600
 /** The most surface a scene's parts may have between them, by their boxes, in square units: a third over the fullest scene we ship (the dragon, about 160). Past it the build takes seconds and the blobs run to millions. */
 const SMALL_SURFACE = 200
+/** Every paint kind, in the order the checker names them; the record fails to compile when `PaintDoc` gains or loses one. */
+const PAINT_KIND_SET: Record<Exclude<PaintDoc, string>['kind'], true> = {
+  bands: true, bricks: true, boards: true, hex: true, speckle: true, patches: true, clumps: true, key: true,
+  faces: true, split: true, pieces: true, near: true, waves: true, weathered: true,
+}
+const PAINT_KINDS = Object.keys(PAINT_KIND_SET)
 /** A `big` scene's room: reach, bones and surface. */
 const BIG = { reach: 8, bones: 128, surface: 800 }
 /** A `huge` scene's room. */
@@ -1034,6 +1064,8 @@ export function checkScene(doc: unknown): string[] {
     num(doc.camera.elevation, 'camera.elevation', -10, 89)
     opt(doc.camera.swing, 'camera.swing', 0, 60)
   }
+  if (doc.setting !== undefined && !SCENE_SETTINGS.includes(doc.setting as SceneSetting)) bad('setting', `must be one of ${SCENE_SETTINGS.join(', ')}`)
+  if (doc.outdoors !== undefined && doc.setting !== undefined && doc.setting !== 'enclosed') bad('outdoors', "is the opening of an 'enclosed' scene: this one's setting is " + doc.setting)
   if (doc.outdoors !== undefined) {
     if (!obj(doc.outdoors)) bad('outdoors', 'must be an object')
     else {
@@ -1308,7 +1340,17 @@ export function checkScene(doc: unknown): string[] {
         opt(p.streaks, `${at}.streaks`, 0, 1); opt(p.every, `${at}.every`, 0.05, REACH); opt(p.long, `${at}.long`, 0.01, REACH)
         opt(p.mottle, `${at}.mottle`, 0, 1); opt(p.size, `${at}.size`, 0.01, REACH); opt(p.damp, `${at}.damp`, -REACH, REACH); opt(p.seed, `${at}.seed`, 0, 1e9)
         break
-      default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (bands, bricks, boards, hex, speckle, patches, clumps, faces, split, near, waves, key, pieces, weathered)`)
+      default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (${PAINT_KINDS.join(', ')})`)
+    }
+  }
+  if (doc.materials !== undefined) {
+    if (!obj(doc.materials)) bad('materials', 'must be an object of materials by name')
+    else for (const [name, m] of Object.entries(doc.materials)) {
+      const at = `materials.${name}`
+      if (!obj(m)) { bad(at, 'must be an object'); continue }
+      paint(m.paint, `${at}.paint`, 0)
+      if (m.ramp !== undefined) hexes(m.ramp, `${at}.ramp`, 2, 2)
+      if (m.glass !== undefined && !obj(m.glass)) bad(`${at}.glass`, 'must be an object')
     }
   }
   if (!Array.isArray(doc.parts) || !doc.parts.length || doc.parts.length > (huge ? MAX_PARTS * 6 : MAX_PARTS)) bad('parts', `must be a list of 1 to ${huge ? MAX_PARTS * 6 : MAX_PARTS} parts`)
@@ -1325,8 +1367,12 @@ export function checkScene(doc: unknown): string[] {
       if (area > MAX_SURFACE / 2) bad(`${at}.shape`, `is too big: keep a part within about ${huge ? 32 : big ? 6 : 3} units across`)
       surface += area
     }
-    paint(p.paint, `${at}.paint`, 0)
-    const keys = keysIn(p.paint)
+    // a part's paint is its own, or its material's
+    const named = p.material === undefined ? undefined : obj(doc.materials) && typeof p.material === 'string' && obj(doc.materials[p.material]) ? doc.materials[p.material] : null
+    if (named === null) bad(`${at}.material`, `${show(p.material)} is not one of the scene's materials`)
+    const pt = p.paint ?? (named as { paint?: unknown } | null | undefined)?.paint
+    if (pt === undefined) { if (named !== null) bad(`${at}.paint`, 'is missing: give the part a paint or a material') } else if (p.paint !== undefined) paint(p.paint, `${at}.paint`, 0)
+    const keys = keysIn(pt)
     if (keys.length) {
       const sh = p.shape as Record<string, unknown> | undefined
       if (sh?.kind !== 'blocks') bad(`${at}.paint`, 'a key paints a blocks shape only')
@@ -1335,9 +1381,9 @@ export function checkScene(doc: unknown): string[] {
         for (const k of keys) if (obj(k.colors)) for (const c of used) if (!(c in k.colors)) bad(`${at}.paint`, `the key has no color for ${show(c)}`)
       }
     }
-    if (piecesIn(p.paint) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
+    if (piecesIn(pt) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
     if (p.bone !== undefined) bone(p.bone, `${at}.bone`)
-    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
+    for (const k of ['glow', 'keeps', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
     litWhen(p.lit, `${at}.lit`)
     if (p.unlit !== undefined) {
       if (p.lit === undefined) bad(`${at}.unlit`, 'is for a part that says when it is lit (lit)')
@@ -1364,6 +1410,7 @@ export function checkScene(doc: unknown): string[] {
         if (p.ink.color !== undefined) hex(p.ink.color, `${at}.ink.color`)
       }
     }
+    if (p.ramp !== undefined) hexes(p.ramp, `${at}.ramp`, 2, 2)
   })
 
   if (shapes > (huge ? MAX_SHAPES * 10 : MAX_SHAPES)) bad('parts', `hold ${shapes} shapes between them; the most is ${huge ? MAX_SHAPES * 10 : MAX_SHAPES}`)
@@ -1939,6 +1986,14 @@ export interface CompiledScene {
   touching: number[]
   /** The shapes on a grid of `spacing`. With `steps` (a palette, 0–255), the scene is painted in steps of it as it is cut. */
   spec(spacing: number, steps?: Rgb[]): VoxelSpec
+  /**
+   * Each part's paint as it was written, in the order of the spec's first parts: for a renderer that works paint out
+   * itself rather than reading it off each blob. `back` takes a point (or with `backDir` a direction) of the scene to
+   * where the paint was written, for a placed part. `dressed` says the blobs carry more than the paint (ink, strokes,
+   * or the scene's cover), which only the cutter lays on. `near` answers, for a point of the scene, the first `near`
+   * paint in the part's paint: whether the point is within its shape's reach.
+   */
+  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean; near?: (p: Vec3) => boolean; ramp?: [string, string]; /** Its glow only keeps its color (`PartDoc.keeps`). */ keeps?: boolean }[]
   /** The parts (by their place in the list) that came out with no blobs at all, such as a shape whose hole swallows it: `checkScene` can't see those. */
   empty(built: { partOf: ArrayLike<number> }): number[]
   /** Poses the bones for `t` seconds. */
@@ -2436,7 +2491,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   const errs = checkScene(given)
   if (errs.length) throw new Error(`Scene "${String((given as { name?: unknown })?.name)}" has ${errs.length} mistake${errs.length > 1 ? 's' : ''}: ${errs.slice(0, 5).join('; ')}`)
   // the shared moon, sun and stars are parts like any other from here on
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const bones: Bone[] = [{ name: 'land', parent: -1, head: [0, 0, 0] }]
   for (const b of doc.bones ?? []) bones.push({ name: b.name, parent: b.parent ? bones.findIndex((k) => k.name === b.parent) : 0, head: b.at })
   const palette = doc.palette.map(rgb)
@@ -2559,13 +2614,25 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     },
     steps: doc.look?.steps ?? false,
     touching: doc.parts.map((p, i) => (p.touches ? i : -1)).filter((i) => i >= 0),
+    paints: doc.parts.map((p, i) => ({
+      paint: paintOf(p), back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
+      dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp, keeps: !!(p.keeps && !p.lit),
+      near: (() => {
+        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
+        const n = first(paintOf(p))
+        if (!n) return undefined
+        let sh: Shape | undefined
+        const back = placers[i]?.same === false ? placers[i]!.back : undefined
+        return (at: Vec3) => { sh ??= toShape(n.shape, 0); const q = back ? back(at) : at; return sh.sdf(q[0], n.at ?? q[1], q[2]) < n.within }
+      })(),
+    })),
     spec(detail, steps) {
       const spacing = detail * (doc.grid ?? 1)
       const thin = spacing * 0.75
       const shapes = solidShapes(thin).out
       const parts: VoxelPart[] = doc.parts.map((p, i) => {
         const shape = shapes[i], t = placers[i]
-        const paint = toPaint(p.paint, spacing / (t?.size ?? 1), 'letterAt' in shape ? (shape.letterAt as (p: Vec3, n: Vec3) => string | undefined) : undefined, shape.pieceAt)
+        const paint = toPaint(paintOf(p), spacing / (t?.size ?? 1), 'letterAt' in shape ? (shape.letterAt as (p: Vec3, n: Vec3) => string | undefined) : undefined, shape.pieceAt)
         return {
         shape, color: t && typeof paint === 'function' ? (q: Vec3, n: Vec3) => paint(t.back(q), t.backDir(n)) : paint, bone: p.bone ?? 'land', glow: p.glow, laid: p.laid, noShadow: p.noShadow,
         grime: p.grime === undefined ? undefined : unit(p.grime), bare: p.bare,
@@ -2799,7 +2866,7 @@ const repaint = (p: PaintDoc, f: (c: string) => string): PaintDoc => {
  */
 export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' | undefined = given.lamps): SceneDoc {
   // the shared moon and stars wait for the night, and the sun for the day, as parts written out do
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const on = (w: LitWhen | undefined) => isLit(w, dark, lamps)
   if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.air?.windows ?? []).every((k) => on(k.lit ?? 'day')) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
   // a fire that is out is not there, and the lights that name the ones still burning follow them to their new places in the list
@@ -2813,7 +2880,7 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
       const { glow: _glow, lit: _lit, unlit, ...rest } = p
       if (unlit) added.add(unlit)
       // its face stays whole over whatever it lies on (`laid`), or a pane and its frame would each lose the face inside the other
-      parts.push({ ...rest, paint: unlit ?? repaint(p.paint, dull), ...(p.glow ? { laid: true } : {}) })
+      parts.push({ ...rest, paint: unlit ?? repaint(paintOf(p), dull), ...(p.glow ? { laid: true } : {}) })
     }
   }
   const palette = [...doc.palette]

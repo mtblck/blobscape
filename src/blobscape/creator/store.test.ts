@@ -97,3 +97,14 @@ test('the shelf keeps your models, oldest first', async () => {
   await sh.removeModel('model-b')
   assert.deepEqual((await sh.models()).map((m) => m.id), ['model-a'])
 })
+
+test('a kept look reads back what it can, and an old scene starts plainly', async () => {
+  const { KEPT_LOOK, keptLook } = await import('./store.ts')
+  const offered = { sizes: [1, 2, 3, 4], motions: [0, 12, 8, 6], palettes: ['pico8'] }
+  assert.deepEqual(keptLook(undefined, offered), KEPT_LOOK)
+  const got = keptLook({ style: 'halftone', size: 3, motion: 8, palette: 'pico8', strength: 4, values: { halftone: { 'look.screen.dot': 99, 'look.screen.paper': [1, 0.5, 2], 'no.such': 1 }, nothing: { a: 1 }, cel: { 'light.steps': 'three' } } }, offered)
+  assert.deepEqual({ ...got, values: undefined }, { style: 'halftone', size: 3, motion: 8, palette: 'pico8', strength: 1, values: undefined })
+  assert.deepEqual(got.values, { halftone: { 'look.screen.dot': 10, 'look.screen.paper': [1, 0.5, 1] } })
+  const odd = keptLook({ style: 'no-such', size: 9, motion: 5, palette: 'unknown' }, offered)
+  assert.deepEqual(odd, KEPT_LOOK)
+})

@@ -84,6 +84,7 @@ export class SceneWater {
     this.foam = new Float32Array(nx * nz)
     this.foamFrames = plan.foam > 0 ? new Uint8Array(this.count * nx * nz) : null
     this.spray = this.foamFrames ? sprayActor(plan) : null
+    if (this.spray) this.spray.grow = SPRAY_GROW
     if (plan.lava) {
       // lava glows by itself, and is never mirrored or see-through
       this.lava = new LavaHeat({ nx, nz, x0, z0, cell, wet: water.wet }, plan.lava, scene.loop)
@@ -390,6 +391,16 @@ export class SceneWater {
    * and colored for that eye. `mirror` is a picture of what the water mirrors (`SplatMirror`), `lights` the lamps
    * whose glints it catches. Hand `surface` to `SplatWorld.reshape` (or `Stage.reshape`) afterward.
    */
+  /**
+   * The water at a moment for a renderer that draws the surface itself (the pixel renderer): its heights (`water.h`)
+   * and foam (`foam`) are set and its spray thrown, and the surface's own blobs are left alone.
+   */
+  at(t: number) {
+    this.set(t)
+    if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, this.plan.level)
+  }
+
+  /** Shapes and colors the surface for `t` seconds as seen from `eye`, mirroring `mirror` where there is one and glinting by `lights`, and throws the spray. */
   show(t: number, eye: ArrayLike<number>, { mirror = null, lights = [] }: { mirror?: MirrorImage | null; lights?: readonly PointLight[] } = {}) {
     const p = this.plan
     this.set(t)
@@ -458,11 +469,13 @@ const SPRAY_STRONG = 0.8
 /** Seconds before the same stretch of wall throws spray again, and how many cells a stretch is. */
 const SPRAY_GAP = 0.6, SPRAY_CELLS = 3
 /** Droplets in a burst, and the most droplets drawn at once. */
-const SPRAY_DROPS = 6, SPRAY_POOL = 240
-/** How fast the strongest burst throws its droplets up, and how fast things fall, in scene units (about a third of a meter each). */
-const SPRAY_UP = 0.32, SPRAY_FALL = 1.6
+const SPRAY_DROPS = 8, SPRAY_POOL = 320
+/** How fast the strongest burst throws its droplets up, and how fast things fall, in scene units (0.32 at first, whose droplets rose two or three pixels and were lost in the foam: Matt saw no spray, 2026-12-02). */
+const SPRAY_UP = 0.5, SPRAY_FALL = 1.6
 /** A droplet's size, in scene units, at its biggest. */
 const SPRAY_SIZE = 0.007
+/** How many times a droplet's size it is drawn where blobs are hard discs: a soft droplet is seen well past its size. */
+const SPRAY_GROW = 2.5
 /** Spray's color, sRGB: white with a little of the sea in it. */
 const SPRAY_COLOR = [0.9, 0.95, 0.98]
 

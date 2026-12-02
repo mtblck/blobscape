@@ -8,6 +8,11 @@
  * Needs the built site (`npm run build`). A prop or land is handed to Diorama as a scene description, as
  * `npm run scene -- --shots` does, framed on its own box, and its pixel art is shrunk to the card keeping only the colors it was drawn in (some tens of kB each).
  * A creature is drawn on Splat Creatures and its view shrunk to the same card size.
+ *
+ * `--engine=new` draws props and lands on the page on the new pixel renderer instead (/experiments/diorama/?engine=new):
+ * the description is opened through its Open a file input and one moment is taken as its Export draws it
+ * (`__dioramaNext.picture`), at the art's own size, enlarged in whole pixels and shrunk to the card as before.
+ * Creatures stay on Splat Creatures (the old renderer) either way.
  */
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,7 +23,12 @@ const { LIBRARY, libraryProp, libraryCreature, creatureLook } = await import('..
 const { boxOf } = await import('../src/splat-engine/project.ts')
 
 const args = process.argv.slice(2)
-const out = join(root, 'public', 'props')
+for (const f of args.filter((a) => a.startsWith('--'))) if (!/^--(all|engine=(old|new))$/.test(f)) throw new Error(`unknown option ${f}`)
+/** Which Diorama draws props and lands: the old one, or the page on the new pixel renderer. */
+const engineNew = args.includes('--engine=new')
+/** Where the cards go: public/props/, or OUT (for trying the recorder without touching the site). */
+const OUT = process.env.OUT
+const out = OUT ?? join(root, 'public', 'props')
 mkdirSync(out, { recursive: true })
 const wanted = args.filter((a) => !a.startsWith('--'))
 const todo = LIBRARY.filter((e) => (wanted.length ? wanted.includes(e.id) : args.includes('--all') || !existsSync(join(root, 'public', e.picture))))
@@ -69,6 +79,38 @@ try {
         await page.evaluate(async () => { const s = window.__creature.stage; await s.frame(1); await s.frame(1) })
         await bare(page, 'creature-view')
         png = await page.getByTestId('creature-view').screenshot()
+      } else if (engineNew) {
+        const prop = libraryProp(e.id)
+        const doc = e.kind === 'land' ? prop.doc : framed(prop)
+        const json = join(tmp, `${e.id}.json`)
+        writeFileSync(json, JSON.stringify(doc))
+        await page.goto(`${served.base}/experiments/diorama/?engine=new&offscreen=1`)
+        // the page's own scene first, so its `ready` is not mistaken for the opened one's
+        const ready = () => page.waitForFunction(() => {
+          const failed = document.querySelector('[data-testid=diorama-next-failed]')
+          if (failed) throw new Error(failed.textContent)
+          return window.__dioramaNext?.ready && !document.querySelector('[data-testid=diorama-next-loading]')
+        }, null, { timeout: 240000, polling: 500 })
+        await ready()
+        await page.evaluate(() => { window.__dioramaNext.ready = false })
+        await page.getByTestId('diorama-next-open').setInputFiles(json)
+        await page.waitForFunction(() => /^(Opened|Not opened)/.test(document.querySelector('[data-testid=diorama-next-open-note]')?.textContent ?? ''), null, { timeout: 120000 })
+        const note = await page.getByTestId('diorama-next-open-note').innerText()
+        if (!note.startsWith('Opened')) throw new Error(note)
+        await ready()
+        // the moment, drawn twice so what settles against the frame before has had one; enlarged 4× in whole pixels, as the view shows it
+        png = Buffer.from(await page.evaluate((t) => {
+          const d = window.__dioramaNext
+          d.picture(t)
+          const pic = d.picture(t), cv = document.createElement('canvas'), n = 4
+          cv.width = pic.width * n; cv.height = pic.height * n
+          const g = cv.getContext('2d'), one = document.createElement('canvas')
+          one.width = pic.width; one.height = pic.height
+          one.getContext('2d').putImageData(pic, 0, 0)
+          g.imageSmoothingEnabled = false
+          g.drawImage(one, 0, 0, cv.width, cv.height)
+          return cv.toDataURL('image/png').split(',')[1]
+        }, doc.loop * (MOMENT[e.id] ?? 0.1)), 'base64')
       } else {
         const prop = libraryProp(e.id)
         const doc = e.kind === 'land' ? prop.doc : framed(prop)
@@ -120,8 +162,9 @@ try {
         }
         return cv.toDataURL('image/png').split(',')[1]
       }, [png.toString('base64'), ...CARD])
-      writeFileSync(join(root, 'public', e.picture), Buffer.from(card, 'base64'))
-      console.log(`drew  ${e.picture}`)
+      const file = OUT ? join(OUT, e.picture.split('/').pop()) : join(root, 'public', e.picture)
+      writeFileSync(file, Buffer.from(card, 'base64'))
+      console.log(`drew  ${file}`)
     } catch (err) {
       failed++
       console.error(`could not draw ${e.id}: ${err instanceof Error ? err.message : err}`)

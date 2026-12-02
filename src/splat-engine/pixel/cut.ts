@@ -1,0 +1,151 @@
+import type { Built } from '../body.ts'
+import { Skeleton, type Bone } from '../rig.ts'
+import type { CompiledScene } from '../sceneDoc.ts'
+import { clearGlass, surfaced, unlit, type Shape } from '../voxel.ts'
+import { distanceField, surfelsOf, type DistanceField, type Dressing, type GlassPart, type WaterInfo } from './surfels.ts'
+import type { WindowBeam } from './renderer.ts'
+import { paintTable, type PaintTable } from './paint.ts'
+
+/**
+ * A scene cut for the pixel renderer: plain data, made once (in a worker, as a rule) and handed to a `PixelStage`.
+ * Its big arrays can be moved between threads rather than copied (`pixelSceneBuffers`).
+ */
+export interface PixelScene {
+  /** How many surfels there are; the first `solid` of them are solid surfaces and the rest glass. */
+  count: number
+  solid: number
+  /** The surfels' records. @internal */
+  data: Float32Array
+  /** How far the furthest surfel is from the origin. */
+  reach: number
+  /** The grid's spacing it was cut on, in the scene's units (blocks are whole cells of it). */
+  spacing?: number
+  /** The scene's bones in their rest pose. */
+  bones: Bone[]
+  /** The still shapes as a coarse grid of distances, which lamps' shadows are marched through. @internal */
+  field?: DistanceField
+  /** The parts' paints as programs the renderer works out a pixel at a time, and how many there are. @internal */
+  paints?: Pick<PaintTable, 'data' | 'rows' | 'materials'>
+  /** The scene's water, where it has some. @internal */
+  water?: WaterInfo
+  /** The windows the sun's beams show behind. */
+  windows: WindowBeam[]
+  /** How long the cut took, in seconds. */
+  seconds: number
+}
+
+/** What is cut: a builder of the scene's blobs at a spacing and, where it was written as a description, the compiled description. */
+export interface PixelCutSource {
+  /** The scene's blobs at a grid spacing. */
+  make(spacing: number): Built
+  /** The compiled description: its parts say what is glass, its shapes cast the lamps' shadows, and its water and windows are drawn. */
+  compiled?: CompiledScene
+  /** The scene's pose at a time and how long its loop is: bones the pose never moves are the ones whose shapes stand still. */
+  pose?(sk: Skeleton, t: number): void
+  loop?: number
+}
+
+/** How a scene is cut for the pixel renderer. */
+export interface PixelCutOptions {
+  /** The grid's spacing, in the scene's units: about half an art pixel or less. */
+  spacing: number
+  /** True (as a rule) cuts the scene with no light in its colors, for the stage to light; false keeps the description's baked light. */
+  live?: boolean
+}
+
+/** How far a surfel's color must lie from its part's paint (the largest of the three channels, 0 to 1) to count as dressed at all, and to be kept whole. */
+const DRESS_FROM = 0.03, DRESS_FULL = 0.12
+/** A surfel this much darker than its paint (its brightness as a share of the paint's) is an ink mark, drawn as the paint times `INK_SHADE`. */
+const INK_UNDER = 0.6, INK_SHADE = 0.7
+/** Moments of the loop a bone is looked at to see whether it ever moves. */
+const LOOKS = 12
+const hexLinear = (h: string): [number, number, number] => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as [number, number, number]
+
+/** The shapes that stay put and stand in light's way: parts that neither glow nor are glass nor cast no shadow, on bones the pose never moves. */
+function stillShapes(src: PixelCutSource, c: CompiledScene, spacing: number, bones: Bone[]): Shape[] {
+  const parts = c.spec(spacing).parts
+  const moves = new Uint8Array(bones.length)
+  if (src.pose) {
+    const sk = new Skeleton(bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] })))
+    for (let i = 0; i < LOOKS; i++) {
+      src.pose(sk, (i / LOOKS) * (src.loop ?? 1))
+      sk.update()
+      for (let j = 0; j < bones.length; j++) {
+        // a bone at rest carries its blobs nowhere: its skin matrix is the identity
+        for (let k = 0; k < 16 && !moves[j]; k++) if (Math.abs(sk.matrix[j * 16 + k] - (k % 5 === 0 ? 1 : 0)) > 1e-4) moves[j] = 1
+      }
+    }
+  }
+  const at = new Map(bones.map((b, i) => [b.name, i]))
+  return parts.filter((p) => !p.glow && !p.noShadow && !p.glass && (p.opacity ?? 1) >= 0.9 && !moves[at.get(p.bone) ?? 0]).map((p) => p.shape)
+}
+
+/** The scene's water for the renderer: its plan with the wet cells asked once each. Lava and potions are not water. */
+function waterOf(c: CompiledScene): WaterInfo | undefined {
+  const w = c.water
+  if (!w || (w as { lava?: unknown }).lava || (w as { potion?: unknown }).potion) return undefined
+  const wet = new Uint8Array(w.nx * w.nz)
+  for (let z = 0; z < w.nz; z++) for (let x = 0; x < w.nx; x++) if (w.wet(w.x0 + (x + 0.5) * w.cell, w.z0 + (z + 0.5) * w.cell)) wet[z * w.nx + x] = 255
+  // the lowest ground under the water, asked every few cells: where the water stops when it is seen from the side
+  let floor = w.level
+  const every = Math.max(1, Math.round(Math.max(w.nx, w.nz) / 40))
+  for (let z = 0; z < w.nz; z += every) for (let x = 0; x < w.nx; x += every) {
+    if (wet[z * w.nx + x]) floor = Math.min(floor, c.ground(w.x0 + (x + 0.5) * w.cell, w.z0 + (z + 0.5) * w.cell, w.level + w.cell, w.level - 4))
+  }
+  if (!Number.isFinite(floor)) floor = w.level - 4
+  return {
+    level: w.level, floor, x0: w.x0, z0: w.z0, nx: w.nx, nz: w.nz, cell: w.cell, speed: w.speed, damping: w.damping, ripple: w.ripple, splash: { ...w.splash },
+    body: [...w.body] as WaterInfo['body'], sky: [...w.sky] as WaterInfo['sky'], horizon: [...w.horizon] as WaterInfo['horizon'], wet,
+    bodies: w.bodies.map((b) => ({ bone: b.bone, at: [...b.at] as [number, number, number], r: b.r })),
+  }
+}
+
+/**
+ * Cuts a scene for the pixel renderer: its blobs as surfels (glass after the solid ones, each turned to face out of its
+ * part), its bones, and from a compiled description the distance field, the water and the windows. Slow (seconds):
+ * run it in a worker and hand the result over with `pixelSceneBuffers`.
+ */
+export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: PixelCutOptions): PixelScene {
+  const from = performance.now(), c = src.compiled
+  // glass is drawn see-through by the stage, under either light: its parts keep their own paint, and say which way is out
+  const glass = new Map<number, GlassPart>()
+  c?.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3, sdf: p.shape.sdf }) })
+  const built = surfaced(() => clearGlass(() => (live ? unlit(() => src.make(spacing)) : src.make(spacing))))
+  // a part whose glow only keeps its color is lit as any surface here, and gives no light
+  if (c && live && built.glow && built.partOf) for (let i = 0; i < built.glow.length; i++) if (c.paints[built.partOf[i]]?.keeps) built.glow[i] = 0
+  // paint is worked out a pixel at a time only where the stage lights the scene: baked colors are paint and light together
+  const paints = c && live ? paintTable(c.paints) : undefined
+  // what rides on each painted surfel: where the cutter dressed it (ink, the scene's cover), its own color differs from
+  // its part's paint there and is kept; and which side of a `near` paint it lies on
+  const parts = c?.spec(spacing).parts
+  const dressing: Dressing | undefined = c && parts && ((part, at, facing, color) => {
+    const src = c.paints[part], p = parts[part]
+    let dress = 0
+    if (src?.dressed && p) {
+      const own = typeof p.color === 'function' ? p.color(at, facing) : p.color
+      const off = Math.max(Math.abs(own[0] - color[0]), Math.abs(own[1] - color[1]), Math.abs(own[2] - color[2]))
+      const t = Math.max(0, Math.min(1, (off - DRESS_FROM) / (DRESS_FULL - DRESS_FROM)))
+      dress = t * t * (3 - 2 * t)
+      // an ink mark is the part's own paint much darker in every channel: it rides as a shade of the paint worked out at
+      // each pixel (1 + the shade), not as the cutter's near black
+      const lum = (v: readonly number[]) => 0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]
+      if (dress > 0.5 && color[0] <= own[0] + 0.02 && color[1] <= own[1] + 0.02 && color[2] <= own[2] + 0.02 && lum(color) < INK_UNDER * lum(own)) dress = 1 + INK_SHADE
+    }
+    return { dress, near: !!src?.near?.(at) }
+  })
+  const s = surfelsOf(built, glass, paints?.materialOf, dressing)
+  const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
+  return {
+    count: s.count, solid: s.solid, data: s.data, reach: s.reach, spacing, bones,
+    field: live && c ? distanceField(stillShapes(src, c, spacing, bones)) : undefined,
+    paints: paints && paints.materials > 0 ? { data: paints.data, rows: paints.rows, materials: paints.materials } : undefined,
+    water: c ? waterOf(c) : undefined,
+    windows: (c?.windows ?? []).map((w) => ({ at: [...w.at], half: [...w.half] as [number, number], facing: w.facing, floor: w.floor ?? 0, color: hexLinear(w.color), seen: w.seen ?? 0.5 })),
+    seconds: (performance.now() - from) / 1000,
+  }
+}
+
+/** The buffers of a cut scene to move, not copy, when it is posted from a worker. */
+export function pixelSceneBuffers(s: PixelScene): ArrayBuffer[] {
+  return [s.data.buffer as ArrayBuffer, ...(s.paints ? [s.paints.data.buffer as ArrayBuffer] : []), ...(s.field ? [s.field.data.buffer as ArrayBuffer] : []), ...(s.water ? [s.water.wet.buffer as ArrayBuffer] : [])]
+}

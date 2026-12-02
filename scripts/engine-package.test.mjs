@@ -58,14 +58,33 @@ test('the package manifest is publishable (Matt said go, 2026-11-17), and three.
   assert.equal(pkg.publishConfig?.access, 'public')
 })
 
-test("the engine lessons' take-away code compiles against the package", async () => {
+/** The fenced blocks of one kind in the package's guide for writing scenes (packages/engine/AGENTS.md), shipped in the package. */
+const guideBlocks = (kind) => [...readFileSync(resolve(root, 'packages/engine/AGENTS.md'), 'utf8').matchAll(new RegExp('^```' + kind + '\\n([\\s\\S]*?)^```$', 'gm'))].map((m) => m[1])
+
+test('the package ships its guide for writing scenes, and every scene in it is sound and compiles', async () => {
+  const pkg = JSON.parse(readFileSync(resolve(root, 'packages/engine/package.json'), 'utf8'))
+  assert.ok(pkg.files.includes('AGENTS.md'))
+  assert.match(readFileSync(resolve(root, 'packages/engine/README.md'), 'utf8'), /\(AGENTS\.md\)/)
+  const { checkScene, compileScene } = await import('../src/splat-engine/sceneDoc.ts')
+  const { outsideProps } = await import('../src/splat-engine/project.ts')
+  const scenes = guideBlocks('json')
+  assert.ok(scenes.length >= 2)
+  for (const text of scenes) {
+    const doc = JSON.parse(text)
+    assert.deepEqual(checkScene(doc), [], doc.name)
+    assert.deepEqual(outsideProps(doc), [], doc.name)
+    compileScene(doc)
+  }
+})
+
+test("the engine lessons' take-away code and the scene guide's examples compile against the package", async () => {
   const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
   const { execFileSync } = await import('node:child_process')
   const { lessonCodes } = await import('../src/blobscape/build/codes.ts')
   const dir = mkdtempSync(resolve(tmpdir(), 'lesson-code-'))
   try {
-    const codes = lessonCodes()
+    const codes = [...lessonCodes(), ...guideBlocks('ts').map((source, i) => ({ name: `guide-${i}`, source }))]
     for (const c of codes) writeFileSync(resolve(dir, `${c.name}.ts`), `${c.source}\nexport {}\n`)
     writeFileSync(resolve(dir, 'tsconfig.json'), JSON.stringify({
       compilerOptions: {
@@ -79,7 +98,7 @@ test("the engine lessons' take-away code compiles against the package", async ()
     try {
       execFileSync(resolve(root, 'node_modules/.bin/tsc'), ['-p', dir], { encoding: 'utf8' })
     } catch (e) {
-      assert.fail(`the lessons' code doesn't compile:\n${e.stdout}`)
+      assert.fail(`the lessons' code or the guide's examples don't compile:\n${e.stdout}`)
     }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
