@@ -1245,7 +1245,9 @@ export function buildVoxels(spec: VoxelSpec): Built {
       }
       if (onto) {
         // out along the facing by how deep the cell's middle lies (at most the shell's own depth: a distance may be overstated)
-        const up = Math.min(-d, s * (wide ? 2 : 1))
+        // in true distance: a shape's own may change faster or slower than one for one (rough rock, a tapered flank),
+        // and moved by it as given the discs landed off the surface by uneven amounts, with slits between them
+        const up = Math.min(-d / Math.max(Math.hypot(g[0], g[1], g[2]) / (2 * e), 0.5), s * (wide ? 2 : 1))
         if (up > 0) center = [center[0] + n[0] * up, center[1] + n[1] * up, center[2] + n[2] * up]
       }
       blobs.push({

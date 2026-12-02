@@ -141,7 +141,7 @@ export interface PixelInfo {
 export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, stepDither: 0.5, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
 export const DEFAULT_LOOK: PixelLook = {
-  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 1.7, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
+  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 2.1, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
   glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
   weather: undefined,
