@@ -296,7 +296,12 @@ vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 
       float wide = max(a.y, cell * 2.5), high = max(a.z, cell * 2.2);
       // along the wall: whichever of x and z the surface runs along
       float u = abs(n.x) > abs(n.z) ? q.z : q.x;
-      float row = floor(q.y / high), fy = q.y / high - row;
+      // on a top or an underside the courses run across the floor, not up it: there every point is at one height, so
+      // rows by height changed from pixel to pixel as a maze of two colors
+      bool level = abs(n.y) > 0.7;
+      float v = level ? q.z : q.y;
+      if (level) u = q.x;
+      float row = floor(v / high), fy = v / high - row;
       float along = u / wide + mod(row, 2.) * 0.5, col = floor(along), fx = along - col;
       if (fy < min(0.4, cell / high) || fx < min(0.3, cell * 0.8 / wide)) return px(int(c.z)).rgb;
       return pick(c, hash3(int(row), int(col), 1));

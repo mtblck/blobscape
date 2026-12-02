@@ -1826,8 +1826,10 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
       const w = Math.max(p.size[0], cell * 2.5), h = Math.max(p.size[1], cell * 2.2)
       return (q, n) => {
         // along the wall: whichever of x and z the surface runs along (round a tower, the angle would be better, but this holds up)
-        const u = Math.abs(n[0]) > Math.abs(n[2]) ? q[2] : q[0]
-        const row = Math.floor(q[1] / h), fy = q[1] / h - row
+        // (on a top or an underside the courses run across the floor, not up it: every point there is at one height)
+        const level = Math.abs(n[1]) > 0.7
+        const u = level ? q[0] : Math.abs(n[0]) > Math.abs(n[2]) ? q[2] : q[0], v = level ? q[2] : q[1]
+        const row = Math.floor(v / h), fy = v / h - row
         const along = u / w + (row & 1) * 0.5, col = Math.floor(along), fx = along - col
         if (fy < Math.min(0.4, cell / h) || fx < Math.min(0.3, (cell * 0.8) / w)) return line
         return cs[Math.floor(hash(row, col, 1) * cs.length)]
