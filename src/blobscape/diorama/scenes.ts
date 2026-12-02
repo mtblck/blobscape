@@ -165,6 +165,8 @@ export interface Diorama {
    * a description alone.
    */
   timed?: (time: TimeId, lamps?: 'always') => Diorama
+  /** For a scene `timed` made: the description it is cut from, with its lamps lit or out and what is gone by that time left out (`doc` stays the scene's own). */
+  cutFrom?: SceneDoc
   /** For a scene `timed` made: the scene it is a time of day of. */
   of?: Diorama
   /** For a scene `timed` made: which time of day it is. */
@@ -289,7 +291,7 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
         // its clouds keep their own color by night only as the scene was written; set at night they take the night's light
         const clouds = doc.heavens?.clouds
         const heavens = doc.heavens && { ...doc.heavens, clouds: clouds && { ...clouds, glow: clouds.glow && !time.dark } }
-        d = { ...t, doc, heavens, bytes: self.bytes, ambient: time.light, palette: { label: OWN_PALETTE, colors: paletteAt(t.palette.colors, time) }, timed: self.timed, of: self, at: when }
+        d = { ...t, doc, cutFrom: at, heavens, bytes: self.bytes, ambient: time.light, palette: { label: OWN_PALETTE, colors: paletteAt(t.palette.colors, time) }, timed: self.timed, of: self, at: when }
         times.set(key, d)
       }
       return d

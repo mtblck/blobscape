@@ -24,7 +24,9 @@ self.onmessage = (ev: MessageEvent<PixelCutJob>) => {
       post(out, [glb.buffer as ArrayBuffer])
       return
     }
-    const doc = d === of ? (of.doc && of.byDay ? litFor(of.doc, false, 'always') : of.doc) : d.doc
+    // (a scene set in a time of day is cut from that time's description: its parts are not the scene's own, since what
+    // is gone by then is left out, and paint read from the scene's own description went to the wrong parts)
+    const doc = d === of ? (of.doc && of.byDay ? litFor(of.doc, false, 'always') : of.doc) : d.cutFrom ?? d.doc
     const cut = cutPixelScene({ make: (s) => d.make(s), compiled: doc ? compileScene(doc) : undefined, pose: d.pose, loop: d.loop }, { spacing, live: true })
     const out: PixelCutDone = { id, scene: cut }
     post(out, pixelSceneBuffers(cut))
