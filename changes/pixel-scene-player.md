@@ -1,0 +1,1 @@
+Engine: `@blobscape/engine/pixel` now plays a scene with its water, fires, weather, snow lying, moon and stars and sky effects: `playableScene` makes a description ready to cut and play, in a time of day if asked, and `ScenePlay` hands all of it to a `PixelStage` each frame (the scene player, `pixelPlayerFor` and `pixelView` are exported too).

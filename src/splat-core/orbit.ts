@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { Lens } from './blobs.ts'
+import { STAGE_FOV as STAGE } from './fov.ts'
 
 /** Where the orbit camera is: it circles `target` at `distance`, looking at it. */
 export interface Orbit {
@@ -17,7 +18,7 @@ export interface Orbit {
 export const FOV = 35
 
 /** The vertical field of view of the engine's `Stage` camera, in degrees. */
-export const STAGE_FOV = 40
+export const STAGE_FOV = STAGE
 
 /** Places a three.js camera for an orbit and a canvas aspect. */
 export function placeCamera(cam: THREE.PerspectiveCamera, o: Orbit, aspect: number) {

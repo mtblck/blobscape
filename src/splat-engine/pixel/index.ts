@@ -4,7 +4,10 @@
  *
  * Public (this file): `cutPixelScene` makes a `PixelScene` from a scene's blobs (in a worker), `PixelStage` draws
  * it, and a page sets the view, the light (`PixelLight`), the finish (`PixelLook`) and a themed palette on the stage.
- * The camera's arithmetic is here too for pages that lay things over the picture.
+ * The camera's arithmetic is here too for pages that lay things over the picture. A scene's water, fires, weather,
+ * clouds, moon and stars and sky effects are worked out by the engine's `ScenePlayer`, also here: `playableScene` makes a
+ * description ready to cut and play, and `ScenePlay` (or `pixelPlayerFor`, for a page that eases the sky itself) hands
+ * all of it to a stage each frame.
  *
  * Private (the other files, imported by path inside the engine only): the surfel table and its packing (surfels.ts),
  * the passes and shaders (renderer.ts `SurfelView`), the grade's arithmetic (grade.ts). A `PixelScene`'s fields marked
@@ -26,3 +29,10 @@ export type { Rgb } from './grade.ts'
 export { SCREENS } from './screens.ts'
 export type { StainedGlassScreen, AnaglyphScreen, BlueprintScreen, ChalkScreen, CrossStitchScreen, CrtScreen, LinoScreen, PencilScreen, RisoScreen, GlitchScreen, HalftoneScreen, KnitScreen, MosaicScreen, NeonScreen, ScreenLook, TextScreen, ThermalScreen, WashScreen } from './screens.ts'
 export type { LooseActor } from './surfels.ts'
+// playing a scene with its water, fires, weather and sky effects (the engine's scene player, and what hands it to a stage)
+export { ScenePlay, backdropOf, pixelPlayerFor, pixelView, playableScene, sunAngles, type EasedSky, type PixelPlayOptions, type PixelPlaying, type PlayableOptions, type PlayableScene, type ScenePlayOptions, type ScenePlaySky } from './play.ts'
+export { ScenePlayer, type PlayerFrame, type PlayerHost, type PlayerOptions, type PlayerSteps, type StepFacts } from '../scenePlayer.ts'
+export { PlayedWeather, SceneSkyEffect, underSky, type PlayedScene } from '../playedScene.ts'
+export { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, isClear, skyState, type CloudId, type SkyState, type WeatherId, type WindId } from '../skyRecipes.ts'
+export { SKY_EFFECTS, type SkyEffectId } from '../skyEffects.ts'
+export { TIMES, timeOf, type TimeId, type TimeOfDay } from '../timeOfDay.ts'

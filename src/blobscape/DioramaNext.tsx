@@ -20,12 +20,11 @@ import { TimeControls, WeatherControls } from './styles/SceneControls.tsx'
 import { timeOf, type TimeId } from './timeOfDay.ts'
 import { TIMES } from '../splat-engine/timeOfDay.ts'
 import { SCENE_DETAIL } from '../splat-engine/styles/detail.ts'
-import { Skeleton } from '../splat-engine/rig.ts'
-import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
-import { underSky } from '../splat-engine/playedScene.ts'
+import type { Skeleton } from '../splat-engine/rig.ts'
+import type { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, backdropOf, pixelPlayerFor, pixelStyle, pixelView, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 
 declare global {
@@ -63,9 +62,6 @@ const MADE: { title: string; about: string; style: (s: PixelStyle) => PixelStyle
 const WHEEL_STEP = 100, WHEEL_REST = 160, WHEEL_PINCH = 6
 /** How much further apart (or nearer) two fingers come for one step of zoom. */
 const PINCH_STEP = 1.4
-/** Half the field of view the old page's camera has, so a scene starts framed as it does there. */
-const HALF_FOV = (20 * Math.PI) / 180
-const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 /** A way toward the sun as a turn round the upright and a height, in degrees. */
 const turned = ([x, y, z]: readonly number[]) => ({ turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI })
 const one = <T extends { id: string }>(list: readonly T[], q: string | null): T['id'] | undefined => list.find((x) => x.id === q)?.id
@@ -201,8 +197,8 @@ export function DioramaNext() {
         pose: (sk, t) => scene.pose(sk, t),
         cutAway: scene.cutAway ? (sk, eye) => scene.cutAway!(sk, eye) : undefined,
         lights: (t) => scene.lights(t),
-        sky: [srgb(scene.sky[0]), srgb(scene.sky[1])],
-        view: { target: [...start.target] as Vec3, azimuth: start.azimuth, elevation: start.elevation, distance: start.distance, height: 2 * start.distance * Math.tan(HALF_FOV) },
+        sky: backdropOf(scene.sky),
+        view: pixelView(start),
       }
       const same = cutOf.current?.scene.id === scene.id || (cutOf.current?.scene.of ?? cutOf.current?.scene)?.id === of.id
       try { st.setScene(m.scene, pixel, same) } catch (e) { setFailed((e as Error).message); return }
@@ -231,46 +227,13 @@ export function DioramaNext() {
     const st = stage.current, cut = cutOf.current
     if (!st || !cut || !shownId) return
     const scene = cut.scene
-    const dressed = weathered ? underSky(scene, () => ease.current.at(offscreen ? Infinity : performance.now() / 1000), calm && !offscreen) : scene
-    // the stage has its own water and its own sunbeams, and takes walls away itself so the sun still sees them
-    const bare = (d: Diorama): Diorama => ({ ...d, cutAway: undefined })
-    // Water is drawn by the stage itself from the scene's own heights; lava and a potion are not water to it, so their
-    // surfaces stay blobs of their own, laid over the picture like any loose thing
-    const pond0 = scene.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
-    const player = new ScenePlayer(bare(scene), { skeleton: new Skeleton(cut.bones) }, { dressed: bare(dressed), weather: weathered && !space, overhead, effectDrawn: true, cloudsDrawn: true, fallsDrawn: true, skyEffect: space ? undefined : skyEffect, surface: molten, beams: null })
-    const o = scene.views[0].orbit
-    const pixel: PixelPlayer = {
-      loop: scene.loop,
-      cutAway: scene.cutAway ? (sk, eye) => scene.cutAway!(sk, eye) : undefined,
-      sky: [srgb(scene.sky[0]), srgb(scene.sky[1])],
-      view: { target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, distance: o.distance, height: 2 * o.distance * Math.tan(HALF_FOV) },
-      pose: (sk, t) => {
-        const wall = performance.now() / 1000, v = st.view
-        player.frame(sk, t, { sky: ease.current.at(offscreen ? Infinity : wall), target: ease.current.target, eye: eyeOf({ target: v.target, azimuth: v.azimuth, elevation: v.elevation, unit: st.info.unit }, pixel.view.distance), wall, glow: scene.finish.glow, offscreen }, st)
-        // the backdrop is the sky of the moment
-        const now = dressed.skyAt?.(t) ?? dressed.sky
-        pixel.sky = [srgb(now[0]), srgb(now[1])]
-        // and the air: a scene's own haze, or the weather's, measured from the view's target so it stays put on the scene
-        st.setHaze(dressed.hazeAt ? dressed.hazeAt(pixel.view.distance) : dressed.haze)
-        st.setAurora(player.aurora())
-        st.setFalling(player.falling())
-        st.setMeteors(player.meteors())
-        st.setClouds(player.clouds(calm && !offscreen))
-        // the scene's own water as it stands now: its swells, the wind's waves, the rain's rings, foam and spray. The stage
-        // draws its surface from these heights (lava and potions, which are not water to it, keep their own)
-        const pond = player.water
-        if (pond) {
-          const v = st.view
-          player.wet(t, eyeOf({ target: v.target, azimuth: v.azimuth, elevation: v.elevation, unit: st.info.unit }, pixel.view.distance), st)
-          if (!molten) st.setWaterField({ heights: pond.water.h, foam: pond.foam })
-        }
-      },
-    }
+    // the engine's own wiring (pixel/play.ts): the scene player's fires, weather, sky effects and water handed to the stage each frame
+    const { player: pixel, scenePlayer, dressed } = pixelPlayerFor(st, scene, cut.bones, { sky: ease.current, weather: weathered && !space, overhead, skyEffect: space ? undefined : skyEffect, calm, offscreen })
     // the same cut, played anew: the view stays
     st.setPlayer(pixel)
-    st.setExtras(player.extras)
-    playing_.current = { player, dressed, pixel }
-    if (window.__dioramaNext) Object.assign(window.__dioramaNext, { player })
+    st.setExtras(scenePlayer.extras)
+    playing_.current = { player: scenePlayer, dressed, pixel }
+    if (window.__dioramaNext) Object.assign(window.__dioramaNext, { player: scenePlayer })
     if (offscreen) st.frame(0)
     if (window.__dioramaNext) window.__dioramaNext.ready = true
   }, [shownId, weathered, overhead, skyEffect, space])
