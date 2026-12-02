@@ -1138,6 +1138,16 @@ export function buildVoxels(spec: VoxelSpec): Built {
       if (same.some((q) => boxDistance(q, x, y, z) === 0 && q.sdf(x, y, z) < buried)) return
       const xa = sdf(x + e, y, z), xb = sdf(x - e, y, z), ya = sdf(x, y + e, z), yb = sdf(x, y - e, z), za = sdf(x, y, z + e), zb = sdf(x, y, z - e)
       const g: Vec3 = [xa - xb, ya - yb, za - zb]
+      if (onto) {
+        // In the middle of something thinner than the looks either side (a lily pad, a sheet), both looks come out of
+        // it and cancel, and the facing is whatever the other two ways give: a disc standing on edge. The way out
+        // there is along that axis, one side or the other: the looks' own side that is nearer the surface, upward on a tie
+        const outs: [number, number][] = [[xa, xb], [ya, yb], [za, zb]]
+        for (let a = 0; a < 3; a++) {
+          const [hi, lo] = outs[a]
+          if (hi > 0 && lo > 0) g[a] = hi <= lo ? 2 * (hi - d) : -2 * (lo - d)
+        }
+      }
       // otherwise the cell under a surface that crosses its layer of the grid steeply was left out with the one over it,
       // a hole a cell across straight through a hillside (Matt saw them in Blocks at 1×)
       if (!spec.trueShell && d <= -depth) {
@@ -1245,10 +1255,18 @@ export function buildVoxels(spec: VoxelSpec): Built {
       }
       if (onto) {
         // out along the facing by how deep the cell's middle lies (at most the shell's own depth: a distance may be overstated)
-        // in true distance: a shape's own may change faster or slower than one for one (rough rock, a tapered flank),
-        // and moved by it as given the discs landed off the surface by uneven amounts, with slits between them
-        const up = Math.min(-d / Math.max(Math.hypot(g[0], g[1], g[2]) / (2 * e), 0.5), s * (wide ? 2 : 1))
-        if (up > 0) center = [center[0] + n[0] * up, center[1] + n[1] * up, center[2] + n[2] * up]
+        // By the shape's own distance over how fast it changes here, twice, and kept only where that brought the disc
+        // nearer the surface: a distance may be far from true (a ball squashed flat into a lily pad reads a small
+        // fraction of it over its flat faces, and moved by that the pad's discs went off in rings: Matt saw them)
+        const rate = Math.max(Math.hypot(g[0], g[1], g[2]) / (2 * e), 0.25), most = s * (wide ? 2 : 1)
+        let up = 0, left = d
+        for (let k = 0; k < 2; k++) {
+          const next = Math.max(-most, Math.min(most, up - left / rate))
+          const at = sdf(center[0] + n[0] * next, center[1] + n[1] * next, center[2] + n[2] * next)
+          if (Math.abs(at) >= Math.abs(left)) break
+          up = next; left = at
+        }
+        if (up !== 0) center = [center[0] + n[0] * up, center[1] + n[1] * up, center[2] + n[2] * up]
       }
       blobs.push({
         // a disc lying on the surface: flat along the normal, which is what live lights read as the way it faces
