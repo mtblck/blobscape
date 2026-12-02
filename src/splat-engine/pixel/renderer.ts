@@ -46,7 +46,7 @@ export interface Finish {
   /** Flat paint: each pattern drawn as its commonest color alone (it needs paint worked out a pixel at a time). */
   flat?: boolean
   /** Shadows between layers, as cut paper casts, and paper grain; left out, none. */
-  cutout?: CutoutLook
+  cutout?: PixelCutoutLook
   /** The picture as ink on paper, in marks attached to the surfaces; left out, the picture as it is lit. */
   engraving?: EngravingLook
   /** Paint laid in brush strokes along each surface; left out, paint a pixel at a time. */
@@ -57,9 +57,9 @@ export interface Finish {
    */
   screen?: { look: ScreenLook; scale: number; ratio: number; time: number }
   /** How the scene's water is drawn, where it has some. */
-  water?: WaterLook
+  water?: PixelWaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
-  glass?: GlassLook
+  glass?: PixelGlassLook
   /**
    * The aurora behind the scene (aurora.ts): each curtain's foot and brightness a point round the sky, how many curtains
    * and points, how much of it is out (0 to 1), how far round the sky the view has turned (turns), the share of its loop
@@ -90,8 +90,8 @@ export interface Finish {
   fall?: { kind: 'rain' | 'snow'; count: number; wind: [number, number]; time: number }
 }
 
-/** A lamp: where, its color times its strength (linear), and its reach (the engine's `PointLight`). */
-export interface Lamp {
+/** A lamp the pixel stage lights the scene by: where, its color times its strength (linear), and its reach, the shape of the engine's `PointLight`. (Not the main entry's `Lamp`, a lamp whose shadows the cutter bakes.) */
+export interface PixelLamp {
   /** Where it stands, in the scene's units. */
   position: readonly number[]
   /** Its color times its strength, linear. */
@@ -109,7 +109,7 @@ export interface Lighting {
   ambient: Vec3
   /** How hard the sun's shadows are: 1 keeps all of the sun out of them. */
   shadow: number
-  lamps: Lamp[]
+  lamps: PixelLamp[]
   /** How many times its own color a glowing thing is drawn. */
   glow: number
   /** How much of a lamp's light what stands in its way takes, 0 to 1 (it needs the scene's distance field). */
@@ -149,15 +149,15 @@ export interface WindowBeam {
   seen: number
 }
 
-/** How the scene's water is drawn; every amount is 0 for none. */
-export interface WaterLook {
+/** How the pixel stage draws the scene's water; every amount is 0 for none. Lengths are in art pixels. (Not the main entry's `WaterLook`, which colors the blob stage's water surface.) */
+export interface PixelWaterLook {
   /** How far a ripple bends what is seen through it, in art pixels a unit of slope and of depth. */
   refract: number
   /** How fast the water takes the color of what is under it, a unit of the way through it. */
   murk: number
   /** How much more than a real surface it mirrors (a real one seen from above mirrors a few parts in a hundred). */
   mirror: number
-  /** How deep the water is where foam still lies along a shore, in units. */
+  /** How deep the water is where foam still lies along a shore, in the scene's units. */
   foam: number
   /** How strongly ripples gather the sun on the bed. */
   caustics: number
@@ -222,10 +222,11 @@ export interface EngravingLook {
 }
 
 /**
- * Layers of cut paper: whatever stands nearer than a pixel, a little way toward the light on the picture, lays a
+ * Layers of cut paper (the pixel stage's; the main entry's `CutoutLook` is the blob stage's filter, sized in CSS
+ * pixels, where this one is in art pixels): whatever stands nearer than a pixel, a little way toward the light on the picture, lays a
  * shadow on it, as one sheet of paper does on the sheet behind. The backdrop takes shadows too.
  */
-export interface CutoutLook {
+export interface PixelCutoutLook {
   /** How far a shadow reaches, in art pixels (up to 16). */
   shadow: number
   /** How dark it is, 0 to 1. */
@@ -238,8 +239,8 @@ export interface CutoutLook {
   grain: number
 }
 
-/** How glass is drawn; every amount is 0 for none. */
-export interface GlassLook {
+/** How the pixel stage draws glass; every amount is 0 for none. Lengths are in art pixels. (Not the main entry's `GlassLook`, the stained glass look.) */
+export interface PixelGlassLook {
   /** How far a tilted pane bends what is seen through it, in art pixels. */
   bend: number
   /** How much of its own color the glass lays on what is behind it: 1 as its parts say. */

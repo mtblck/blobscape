@@ -24,7 +24,7 @@ import type { Skeleton } from '../splat-engine/rig.ts'
 import type { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, backdropOf, pixelPlayerFor, pixelStyle, pixelView, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT_PIXEL_LIGHT, PIXEL_STYLES, PixelStage, backdropOf, pixelPlayerFor, pixelStyle, pixelView, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 
 declare global {
@@ -251,7 +251,7 @@ export function DioramaNext() {
     // the scene's own sun (or the time of day's), under what the style and then the visitor say
     const way = (timeNow && timeOf(timeNow).sunWay) || diorama.sun || [-0.45, 0.75, 0.5]
     const from = turned(way), shade = Math.min(diorama.shade ?? 0.35, 0.45)
-    const l = { ...DEFAULT_LIGHT, skyLight: shade, ...(style.light ?? {}) }
+    const l = { ...DEFAULT_PIXEL_LIGHT, skyLight: shade, ...(style.light ?? {}) }
     st.setLight(style.light === null ? null : {
       ...l, sunTurn: sun.turn ?? from.turn, sunHeight: sun.height ?? from.height, sunPower: sun.power ?? l.sunPower, skyLight: sun.sky ?? l.skyLight,
       shadows: sun.shadows ?? l.shadows, lamps: sun.lamps ?? l.lamps, beams: sun.beams ?? l.beams,
@@ -480,7 +480,7 @@ export function DioramaNext() {
   }
 
   const lit = style.light !== null
-  const base = { ...DEFAULT_LIGHT, ...(style.light ?? {}) }
+  const base = { ...DEFAULT_PIXEL_LIGHT, ...(style.light ?? {}) }
   const sunFrom = turned((timeNow && timeOf(timeNow).sunWay) || diorama.sun || [-0.45, 0.75, 0.5])
   const pct = (v: number) => `${Math.round(v * 100)}%`
   const waiting = cutting ? `Cutting ${diorama.label}: ${cutting.seconds} s` : ''

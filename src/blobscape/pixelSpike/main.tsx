@@ -13,7 +13,7 @@ import { DIORAMAS } from '../diorama/scenes.ts'
 import { SPIKE_SCENES } from './scenes.ts'
 import { SCENE_DETAIL } from '../../splat-engine/styles/detail.ts'
 import { PixelDiorama } from '../PixelDiorama.tsx'
-import { DEFAULT_LIGHT, DEFAULT_LOOK, ENGRAVINGS, PIXEL_STYLES, PixelStage, pixelStyle, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
+import { DEFAULT_PIXEL_LIGHT, DEFAULT_PIXEL_LOOK, ENGRAVINGS, PIXEL_STYLES, PixelStage, pixelStyle, type IsoView, type PixelPlayer, type Vec3 } from '../../splat-engine/pixel/index.ts'
 import { PALETTES } from '../diorama/scene.ts'
 import type { SpikeCut, SpikeJob } from './cut.worker.ts'
 
@@ -91,15 +91,15 @@ function Spike() {
   const [inked, setInked] = useState(() => params.get('ink') === '1')
   const [flat, setFlat] = useState(() => params.get('flat') === '1')
   const [stepDither, setStepDither] = useState(() => num('stepdither', 0.5))
-  const [cutout, setCutout] = useState(DEFAULT_LOOK.cutout)
-  const [engraving, setEngraving] = useState(DEFAULT_LOOK.engraving)
-  const [strokes, setStrokes] = useState(DEFAULT_LOOK.strokes)
-  const [screen, setScreen] = useState(DEFAULT_LOOK.screen)
-  const [hold, setHold] = useState(DEFAULT_LOOK.hold)
+  const [cutout, setCutout] = useState(DEFAULT_PIXEL_LOOK.cutout)
+  const [engraving, setEngraving] = useState(DEFAULT_PIXEL_LOOK.engraving)
+  const [strokes, setStrokes] = useState(DEFAULT_PIXEL_LOOK.strokes)
+  const [screen, setScreen] = useState(DEFAULT_PIXEL_LOOK.screen)
+  const [hold, setHold] = useState(DEFAULT_PIXEL_LOOK.hold)
   const [styleId, setStyleId] = useState(() => pixelStyle(params.get('look')).id)
   /** A style is settings: picking one lays its light and finish over the stage's own, through the same controls as below. */
   const pickStyle = (id: string) => {
-    const st = pixelStyle(id), l = { ...DEFAULT_LIGHT, ...(st.light ?? {}) }, k = { ...DEFAULT_LOOK, ...st.look }
+    const st = pixelStyle(id), l = { ...DEFAULT_PIXEL_LIGHT, ...(st.light ?? {}) }, k = { ...DEFAULT_PIXEL_LOOK, ...st.look }
     setStyleId(st.id)
     setSteps(l.steps); setStepDither(l.stepDither); setCorners(l.corners); setShift(l.shift); setLampShadow(l.lampShadow)
     setCutout(k.cutout); setEngraving(k.engraving); setStrokes(k.strokes); setScreen(k.screen); setHold(k.hold); setSunPower(l.sunPower); setSkyLight(st.light?.skyLight ?? Math.min(SHADE, 0.45)); setShadows(l.shadows); setLamps(l.lamps); setShafts(l.beams)
