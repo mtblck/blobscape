@@ -387,18 +387,16 @@ export function DioramaNext() {
                     <Button aria-label="Next scene" onClick={() => show(stepped(DIORAMAS, which, 1).id)}>›</Button>
                   </div>
                 </div>
-                {space ? <p className="text-sm text-ink-muted" data-testid="diorama-next-setting">{reach.why}</p> : (
-                  <>
-                    <TimeControls time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" />
+                <>
+                    <TimeControls time={timeNow} onPick={setTime} timed={timed} prefix="diorama-next" why={reach.time ? undefined : reach.why} />
                     <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={setOverhead} calm={calm} prefix="diorama-next" window={!!diorama.outdoors} exposure={reach} />
-                    {reach.skyEffects && <Field label="Sky effect">
+                    <Field label="Sky effect">
                       <div className="flex flex-wrap gap-1.5">
-                        <Chip active={!skyEffect} onClick={() => setSkyEffect(undefined)}>None</Chip>
-                        {SKY_EFFECTS.map((e) => <Chip key={e.id} active={skyEffect === e.id} onClick={() => setSkyEffect(e.id)}>{e.label}</Chip>)}
+                        <Chip active={!skyEffect || !reach.skyEffects} onClick={() => setSkyEffect(undefined)}>None</Chip>
+                        {SKY_EFFECTS.map((e) => <Chip key={e.id} disabled={!reach.skyEffects} active={reach.skyEffects && skyEffect === e.id} onClick={() => setSkyEffect(e.id)}>{e.label}</Chip>)}
                       </div>
-                    </Field>}
+                    </Field>
                   </>
-                )}
               </div>
             ),
           },

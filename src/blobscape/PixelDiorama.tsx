@@ -902,17 +902,17 @@ export function PixelDiorama() {
                     </Button>
                   </div>
                 </div>
-                {picked0.space ? <p className="text-sm text-ink-muted" data-testid="diorama-space">{picked0.exposure?.why}</p> : <>
-                <TimeControls time={time} onPick={setTimeOfDay} timed={!!picked0.timed} prefix="diorama" />
+                <>
+                <TimeControls time={time} onPick={setTimeOfDay} timed={!!picked0.timed} prefix="diorama" why={picked0.exposure && !picked0.exposure.time ? picked0.exposure.why : undefined} />
                 <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={pickSky} onOverhead={pickOverhead} calm={calm} prefix="diorama" window={!!picked0.outdoors} exposure={picked0.exposure} />
-                {picked0.exposure?.skyEffects !== false && <Field label="Sky effect">
+                <Field label="Sky effect">
                   <div className="flex flex-wrap gap-1.5" data-testid="diorama-sky-effect">
                     <Chip active={!skyEffect} onClick={() => pickEffect(undefined)}>None</Chip>
-                    {SKY_EFFECTS.map((e) => <Chip key={e.id} active={skyEffect === e.id} onClick={() => pickEffect(e.id)}>{e.label}</Chip>)}
+                    {SKY_EFFECTS.map((e) => <Chip key={e.id} disabled={picked0.exposure?.skyEffects === false} active={skyEffect === e.id} onClick={() => pickEffect(e.id)}>{e.label}</Chip>)}
                   </div>
                   <p className="mt-1.5 text-xs text-ink-faint">{(SKY_EFFECTS.find((e) => e.id === skyEffect)?.about ?? 'Something happening in the sky behind the scene.') + ' The same recipes for every scene, out only at night and under a clear enough sky.'}</p>
-                </Field>}
-                </>}
+                </Field>
+                </>
                 <Field label="Changing scenes">
                   <div className="flex flex-wrap gap-1.5" data-testid="diorama-transitions">
                     <Chip active={transition === 'cut'} onClick={() => pickTransition('cut')}>Cut</Chip>

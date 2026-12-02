@@ -1678,9 +1678,9 @@ export function SceneCreator() {
                     <div className="space-y-4" data-testid="creator-light">
                       <Field label="Time of day">
                         <div className="flex flex-wrap gap-1.5" data-testid="creator-time">
-                          {TIMES.map((t) => <Chip key={t.id} active={timeIn(lightNow) === t.id} onClick={() => setLight({ live: { hour: t.hour } }, `${t.label}: the sun shines live at ${clock(t.hour)}.`)}>{t.label}</Chip>)}
+                          {TIMES.map((t) => <Chip key={t.id} disabled={shown.exposure?.time === false} active={shown.exposure?.time !== false && timeIn(lightNow) === t.id} onClick={() => setLight({ live: { hour: t.hour } }, `${t.label}: the sun shines live at ${clock(t.hour)}.`)}>{t.label}</Chip>)}
                         </div>
-                        <p className="mt-1.5 text-xs text-ink-faint">Sets the sun live at that hour, with its sky and light. Lamps, lit windows and fires wait for the dark. Move the Time of day slider below to fine tune it.</p>
+                        <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-time-note">{shown.exposure?.time === false ? shown.exposure.why : <>Sets the sun live at that hour, with its sky and light. Lamps, lit windows and fires wait for the dark. Move the Time of day slider below to fine tune it.</>}</p>
                       </Field>
                       <div>
                         <h3 className="mb-2 text-sm font-semibold">Sun</h3>
@@ -1766,7 +1766,7 @@ export function SceneCreator() {
                           <Field label="Sky effect">
                             <div className="flex flex-wrap gap-2" role="group" aria-label="Sky effect">
                               <Chip active={!skyEffect} onClick={() => setLight({ skyEffect: undefined }, 'No sky effect.')}>None</Chip>
-                              {SKY_EFFECTS.map((e) => <Chip key={e.id} active={skyEffect === e.id} onClick={() => setLight({ skyEffect: e.id }, `${e.label}.`)}>{e.label}</Chip>)}
+                              {SKY_EFFECTS.map((e) => <Chip key={e.id} disabled={shown.exposure?.skyEffects === false} active={skyEffect === e.id} onClick={() => setLight({ skyEffect: e.id }, `${e.label}.`)}>{e.label}</Chip>)}
                             </div>
                             <p className="mt-1.5 text-xs text-ink-faint">{(SKY_EFFECTS.find((e) => e.id === skyEffect)?.about ?? 'Something happening in the sky behind the scene.') + ' Out only at night and under a clear enough sky.'}</p>
                           </Field>

@@ -102,14 +102,15 @@ export function Toggle({ label, checked, onChange, disabled = false }: { label: 
   )
 }
 
-export function Chip({ active, onClick, children, small }: { active?: boolean; onClick: () => void; children: ReactNode; small?: boolean }) {
+export function Chip({ active, onClick, children, small, disabled }: { active?: boolean; onClick: () => void; children: ReactNode; small?: boolean; /** Shown but not to be picked: what a scene or a device has no use for stays in its place, grayed, so a visitor sees it exists. */ disabled?: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={active}
+      disabled={disabled}
       onClick={onClick}
       // Filled at rest so it reads as a button; hovering lifts it and darkens the outline
-      className={`rounded-full border shadow-[0_1px_0_rgb(0_0_0/0.12)] transition-[transform,box-shadow,background-color,border-color,color] hover:-translate-y-px hover:shadow-[0_3px_6px_-2px_rgb(0_0_0/0.25)] active:translate-y-0 active:shadow-none ${small ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-sm'} ${active ? 'border-accent bg-accent/20 font-medium text-accent-ink hover:bg-accent/25' : 'border-ink-faint/30 bg-rule text-ink hover:border-ink-faint'}`}
+      className={`rounded-full border shadow-[0_1px_0_rgb(0_0_0/0.12)] transition-[transform,box-shadow,background-color,border-color,color] enabled:hover:-translate-y-px enabled:hover:shadow-[0_3px_6px_-2px_rgb(0_0_0/0.25)] active:translate-y-0 active:shadow-none disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none ${small ? 'px-2.5 py-0.5 text-xs' : 'px-3 py-1 text-sm'} ${active ? 'border-accent bg-accent/20 font-medium text-accent-ink hover:bg-accent/25' : 'border-ink-faint/30 bg-rule text-ink hover:border-ink-faint'}`}
     >
       {children}
     </button>
