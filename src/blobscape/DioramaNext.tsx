@@ -8,10 +8,14 @@ import { href } from './routes.ts'
 import { ScenePicker } from './diorama/ScenePicker.tsx'
 import { stepped } from './diorama/pick.ts'
 import { ShareDialog } from './diorama/ShareDialog.tsx'
-import { download, frameOf, loopOf, type NextExportChoice } from './diorama/exportNext.ts'
+import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { PALETTES } from './diorama/scene.ts'
-import { DIORAMAS, type Diorama } from './diorama/scenes.ts'
+import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
+import { OPENED, type PixelModelDone } from './diorama/pixelCut.worker.ts'
+import { TransitionOverlay } from './diorama/transitionOverlay.ts'
+import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
+import type { SceneDoc } from '../splat-engine/sceneDoc.ts'
 import type { PixelCutDone, PixelCutJob } from './diorama/pixelCut.worker.ts'
 import { TimeControls, WeatherControls } from './styles/SceneControls.tsx'
 import { timeOf, type TimeId } from './timeOfDay.ts'
@@ -22,7 +26,7 @@ import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { underSky } from '../splat-engine/playedScene.ts'
 import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelSettingStart, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelSetting, type PixelSettingValue, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT_LIGHT, PIXEL_STYLES, PixelStage, eyeOf, pixelSettingStart, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelSetting, type PixelSettingValue, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 
 declare global {
   interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array } }
@@ -41,6 +45,21 @@ const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** Detail: how many times finer than the old page's Finest the scene is cut, each way. */
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }, { id: 'finest', label: 'Finest', by: 3 }] as const
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+/** What a transition closes onto on its way through: near black, a little to the blue. */
+const COVER: [number, number, number] = [0.04, 0.06, 0.15]
+
+/**
+ * How it's made, on the new renderer: each step is the stage's own settings laid over the style on show, so the live
+ * scene is what is looked at, from the bare cut to the finished picture.
+ */
+const MADE: { title: string; about: string; style: (s: PixelStyle) => PixelStyle }[] = [
+  { title: 'Cut into surfels', about: 'The scene is a description: shapes, paints and moves. It is cut into small flat discs, a few to every pixel of the art, each drawn hard with nothing blended. Here each disc shows the one color it was cut with, and no light.', style: () => ({ id: 'made-cut', label: '', about: '', light: null, look: { paint: false, dither: 0, levels: 256, halo: 0 } }) },
+  { title: 'Paint, a pixel at a time', about: 'A disc knows which part it belongs to, and the part knows its paint: bricks, boards, speckle, bands. The paint is worked out afresh at every pixel, so a mortar line is a pixel wide however coarse the cut.', style: () => ({ id: 'made-paint', label: '', about: '', light: null, look: { paint: true, dither: 0, levels: 256, halo: 0 } }) },
+  { title: 'Light, a pixel at a time', about: 'The sun through its own shadow map, the sky, every lamp and fire, and the dark where surfaces meet, worked out once for each pixel of the art.', style: () => ({ id: 'made-light', label: '', about: '', look: { dither: 0, levels: 256, halo: 0 } }) },
+  { title: 'What glows, and what is see-through', about: 'A halo round whatever gives its own light, then water, glass, fire, weather and sunbeams laid over the lit picture.', style: () => ({ id: 'made-glow', label: '', about: '', look: { dither: 0, levels: 256 } }) },
+  { title: 'The finish', about: 'The style you picked: its steps of color, its lines, its marks or its screen. A style is settings on these same passes and nothing more.', style: (s) => s },
+]
+
 /** How much further apart (or nearer) two fingers come for one step of zoom. */
 const PINCH_STEP = 1.4
 /** Half the field of view the old page's camera has, so a scene starts framed as it does there. */
@@ -65,7 +84,20 @@ export function DioramaNext() {
   const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, [])
   const offscreen = params.get('offscreen') === '1'
   const [which, setWhich] = useState(() => DIORAMAS.find((d) => d.id === params.get('scene'))?.id ?? DIORAMAS[0].id)
-  const diorama = DIORAMAS.find((d) => d.id === which)!
+  // a scene opened from a file (a description as .json): it stays in the page, never in the address
+  const [opened, setOpened] = useState<{ doc: SceneDoc; scene: Diorama }>()
+  const scenes = useMemo(() => (opened ? [...DIORAMAS, opened.scene] : DIORAMAS), [opened])
+  const diorama = scenes.find((d) => d.id === which) ?? DIORAMAS[0]
+  const openDoc = which === OPENED ? opened?.doc : undefined
+  const [openNote, setOpenNote] = useState('')
+  // how one scene gives way to the next (splat-core/transition.ts), or a plain cut; never under reduced motion
+  const [transition, setTransition] = useState<TransitionKind | 'cut'>(() => { const q = params.get('transition'); return q === 'cut' ? 'cut' : TRANSITIONS.find((t) => t.id === q)?.id ?? TRANSITIONS[0].id })
+  const overlayCanvas = useRef<HTMLCanvasElement>(null)
+  const overlay = useRef<TransitionOverlay | null>(null)
+  const leaving = useRef<{ cell: number; seed: number } | undefined>(undefined)
+  // How it's made: the step on show (undefined when the tour is shut)
+  const [tour, setTour] = useState<number>()
+  const [model, setModel] = useState<{ shape: 'blocks' | 'smooth'; busy: boolean; note: string }>({ shape: 'blocks', busy: false, note: '' })
   const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
   // what the visitor has changed in each style, by style and then by the setting's place in it (the address holds the style on show's)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
@@ -123,7 +155,7 @@ export function DioramaNext() {
   // the address follows what is picked
   useEffect(() => {
     const url = new URL(location.href), put = (k: string, v: string | undefined) => { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
-    put('scene', which); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timeNow)
+    put('scene', which === OPENED ? undefined : which); put('transition', transition === TRANSITIONS[0].id ? undefined : transition); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timeNow)
     put('weather', weather ?? (diorama.weather && !clouds ? 'none' : undefined)); put('clouds', clouds); put('wind', wind)
     url.searchParams.delete('view')
     put('sky', skyEffect ?? (diorama.skyEffect ? 'none' : undefined)); put('palette', theme === 'none' ? undefined : theme)
@@ -131,7 +163,7 @@ export function DioramaNext() {
     const mine = styleValues[styleId] ?? {}
     for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
-  }, [which, styleId, timeNow, weather, clouds, wind, skyEffect, theme, styleValues])
+  }, [which, styleId, timeNow, weather, clouds, wind, skyEffect, theme, styleValues, transition])
 
   // the stage
   useEffect(() => {
@@ -148,7 +180,7 @@ export function DioramaNext() {
   // the cut, in a worker: the newest job's answer is the one kept
   useEffect(() => {
     const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
-    const job: PixelCutJob = { id: 0, scene: which, spacing: FINEST / by, time: timeNow, lamps: lampsOn }
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, spacing: FINEST / by, time: timeNow, lamps: lampsOn }
     const began = performance.now()
     setFailed(undefined)
     setCutting({ seconds: 0 })
@@ -160,7 +192,7 @@ export function DioramaNext() {
       stop()
       if ('error' in m) { setFailed(m.error); return }
       if (!st) return
-      const of = DIORAMAS.find((d) => d.id === which)!
+      const of = diorama
       const scene = timeNow && of.timed ? of.timed(timeNow, lampsOn) : of
       const start = scene.views[0].orbit
       const pixel: PixelPlayer = {
@@ -183,7 +215,7 @@ export function DioramaNext() {
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
-  }, [which, by, timeNow, lampsOn])
+  }, [which, openDoc, by, timeNow, lampsOn])
 
   // the sky eases to the weather asked for (at once as the page opens, off screen and under reduced motion)
   const begun = useRef(false)
@@ -226,7 +258,9 @@ export function DioramaNext() {
 
   // the style, the light and the finish: settings on the stage
   const plain = pixelStyle(styleId), mine = styleValues[styleId]
-  const style = useMemo(() => styleWith(plain, mine), [plain, mine])
+  const styled = useMemo(() => styleWith(plain, mine), [plain, mine])
+  // How it's made lays a step's own settings over the stage in place of the style, and hands the style back at the end
+  const style = useMemo(() => (tour === undefined ? styled : MADE[tour].style(styled)), [styled, tour])
   const setOne = (at: string, v: PixelSettingValue) => setStyleValues((all) => ({ ...all, [styleId]: { ...all[styleId], [at]: v } }))
   useEffect(() => {
     const st = stage.current
@@ -247,9 +281,26 @@ export function DioramaNext() {
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, shownId])
   useEffect(() => { if (!offscreen) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing, shownId])
 
-  const show = (id: string) => {
-    const d = DIORAMAS.find((x) => x.id === id)
-    if (!d || id === which) return
+  // The picture on show is kept over the view while the next scene is cut, and gives way to it by the rule picked
+  const keepPicture = () => {
+    const st = stage.current, el = overlayCanvas.current
+    if (transition === 'cut' || calm || !st || !canvas.current || !el || !shownId) return
+    try {
+      st.frame(st.time)
+      const sheet = pictureOf(st, canvas.current, 1)
+      const o = (overlay.current ??= new TransitionOverlay(el))
+      o.setFrom(sheet)
+      // a cell is an art pixel (several of the canvas's under a screen style), so a transition keeps to the art's own pixels
+      leaving.current = { cell: Math.max(1, Math.round(sheet.width / Math.max(1, st.info.art[0] - 2))), seed: Math.floor(Math.random() * 1000) }
+      const t = TRANSITIONS.find((x) => x.id === transition)!
+      o.draw(t, 0, leaving.current.cell, COVER, leaving.current.seed)
+      el.hidden = false
+    } catch (e) { console.warn(e); leaving.current = undefined }
+  }
+  const show = (id: string, from: readonly Diorama[] = scenes) => {
+    const d = from.find((x) => x.id === id)
+    if (!d || (id === which && id !== OPENED)) return
+    keepPicture()
     setWhich(id); setWeather(d.weather); setClouds(undefined); setWind(undefined); setOverhead(d.overhead !== false); setSkyEffect(d.skyEffect); setSun({})
   }
   const pickSky = (key: 'weather' | 'clouds' | 'wind', id: string | undefined) => {
@@ -301,6 +352,61 @@ export function DioramaNext() {
   }, [])
   const reset = () => { const o = diorama.views[0].orbit; stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation }); setZoom(1) }
 
+  // the new scene is in the view: the old picture gives way to it
+  useEffect(() => {
+    const kept = leaving.current, o = overlay.current, el = overlayCanvas.current, st = stage.current
+    if (!kept || !o || !el || !st || !shownId) return
+    leaving.current = undefined
+    const t = TRANSITIONS.find((x) => x.id === transition)
+    if (!t) { el.hidden = true; return }
+    // off screen it goes by the stage's clock, which moves only as a check draws, so a check sees it go by
+    const now = () => (offscreen ? st.time : performance.now() / 1000)
+    let start: number | undefined, raf = 0
+    const step = () => {
+      start ??= now()
+      const p = Math.min(1, Math.max(0, now() - start) / t.seconds)
+      o.draw(t, p, kept.cell, COVER, kept.seed)
+      if (p < 1) raf = requestAnimationFrame(step)
+      else el.hidden = true
+    }
+    // a frame's wait, so it opens onto the new scene drawn and not onto a blank view
+    raf = requestAnimationFrame(() => { raf = requestAnimationFrame(step) })
+    return () => { cancelAnimationFrame(raf); el.hidden = true }
+  }, [shownId])
+  useEffect(() => () => { overlay.current?.dispose(); overlay.current = null }, [])
+
+  // Open a file: a scene description (.json), checked as the old page checks one, then cut like any scene
+  const openFile = async (f: File | undefined) => {
+    if (!f) return
+    try {
+      const { readScene, MOST_BYTES } = await import('./diorama/review.ts')
+      const read = f.size > MOST_BYTES ? { doc: undefined, problems: [`file: over ${MOST_BYTES / 1000} KB, which no scene needs`] } : readScene(await f.text())
+      if (!read.doc) { setOpenNote(`Not opened. ${read.problems.slice(0, 4).join('; ')}${read.problems.length > 4 ? `; and ${read.problems.length - 4} more` : ''}.`); return }
+      const scene = described(OPENED, read.doc, `${read.doc.name}, a scene opened from a file`)
+      setOpened({ doc: read.doc, scene })
+      setOpenNote(`Opened ${read.doc.name}. It stays on this device.`)
+      show(OPENED, [...DIORAMAS, scene])
+    } catch (e) { setOpenNote(`Not opened: ${(e as Error).message}.`) }
+  }
+
+  // Save as a 3D model: made in a worker from the scene's own blobs at the detail on show, on its bones, with its loop
+  const saveModel = () => {
+    if (model.busy) return
+    setModel((m) => ({ ...m, busy: true, note: 'Making the model…' }))
+    const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
+    const done = (note: string) => { worker.terminate(); setModel((m) => ({ ...m, busy: false, note })) }
+    worker.onerror = (e) => done(`The model could not be made: ${e.message || 'the worker stopped'}.`)
+    worker.onmessage = (ev: MessageEvent<PixelModelDone | { id: number; error: string }>) => {
+      const m = ev.data
+      if ('error' in m) { done(`The model could not be made: ${m.error}.`); return }
+      download(m.glb, `${which}-${model.shape}.glb`, 'model/gltf-binary')
+      done(`Saved ${m.triangles.toLocaleString('en-US')} triangles on ${m.bones} bones with its ${diorama.loop} second loop: ${(m.glb.length / 1e6).toFixed(1)} MB.`)
+    }
+    // a model is made from the old Finest cut whatever the detail on show: finer than that is more triangles than a file wants
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, spacing: FINEST, time: timeNow, lamps: lampsOn, model: { shape: model.shape, cell: FINEST * 2 } }
+    worker.postMessage(job)
+  }
+
   // Share: the address (scene, style and its settings, time, weather, palette) with the pixel size, the detail and the view as it stands
   const share = () => {
     const url = new URL(location.href), st = stage.current
@@ -346,7 +452,7 @@ export function DioramaNext() {
         <h1 ref={h1} tabIndex={-1} className="font-display text-4xl outline-none sm:text-5xl">Diorama</h1>
         <p className="max-w-xl text-lg text-ink-muted">
           Small scenes made of blobs, drawn sharp on the new pixel renderer. This page is being moved onto it:
-          how it's made, transitions and saving a 3D model are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
+          opening a 3D model as a scene and the full screen export are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
         </p>
       </header>
       <Workbench
@@ -364,6 +470,7 @@ export function DioramaNext() {
             onContextMenu={(e) => e.preventDefault()}
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={diorama.about} role="img" />
+            <canvas ref={overlayCanvas} aria-hidden hidden className="pointer-events-none absolute inset-0 h-full w-full" style={{ imageRendering: 'pixelated' }} data-testid="diorama-next-transition" />
             {failed && (
               <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>
             )}
@@ -375,6 +482,18 @@ export function DioramaNext() {
         }
         status={<span role="status" data-testid="diorama-next-status">{failed ? `Could not draw: ${failed}` : cutting ? waiting : note}</span>}
         tabsLabel="Options"
+        footer={tour === undefined
+          ? <div className="flex flex-wrap items-center gap-3"><Button small onClick={() => setTour(0)} data-testid="diorama-next-tour">How it's made</Button><span className="text-xs text-ink-faint">Five steps, shown on this scene.</span></div>
+          : (
+            <div className="grid gap-2" data-testid="diorama-next-tour-step">
+              <p className="text-sm"><span className="font-medium">{tour + 1} of {MADE.length}: {MADE[tour].title}.</span> <span className="text-ink-muted">{MADE[tour].about}</span></p>
+              <div className="flex flex-wrap gap-2">
+                <Button small onClick={() => setTour(Math.max(0, tour - 1))} disabled={tour === 0}>Back</Button>
+                {tour < MADE.length - 1 ? <Button small primary onClick={() => setTour(tour + 1)}>Next</Button> : null}
+                <Button small primary={tour === MADE.length - 1} onClick={() => setTour(undefined)}>Done</Button>
+              </div>
+            </div>
+          )}
         tabs={[
           {
             id: 'scene', label: 'Scene', content: (
@@ -382,9 +501,16 @@ export function DioramaNext() {
                 <div className="grid gap-2">
                   <p className="text-sm text-ink-muted">Current scene selected: <span className="font-medium text-ink" data-testid="diorama-next-current">{diorama.label}</span></p>
                   <div className="flex items-stretch gap-1.5">
-                    <Button aria-label="Previous scene" onClick={() => show(stepped(DIORAMAS, which, -1).id)}>‹</Button>
+                    <Button aria-label="Previous scene" onClick={() => show(stepped(scenes, which, -1).id)}>‹</Button>
                     <Button primary className="flex-1" aria-haspopup="dialog" onClick={() => setPicking(true)} data-testid="diorama-next-picker">Select a Scene</Button>
-                    <Button aria-label="Next scene" onClick={() => show(stepped(DIORAMAS, which, 1).id)}>›</Button>
+                    <Button aria-label="Next scene" onClick={() => show(stepped(scenes, which, 1).id)}>›</Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="cursor-pointer rounded border border-rule px-3 py-1 text-xs hover:border-ink-faint hover:bg-paper-sunk">
+                      Open a file
+                      <input type="file" accept=".json,application/json" className="sr-only" data-testid="diorama-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
+                    </label>
+                    <span className="text-xs text-ink-faint" role="status" data-testid="diorama-next-open-note">{openNote || 'A scene description (.json), as docs/scene-descriptions.md says how to write.'}</span>
                   </div>
                 </div>
                 <>
@@ -397,6 +523,13 @@ export function DioramaNext() {
                       </div>
                     </Field>
                   </>
+                <Field label="Changing scenes">
+                  <div className="flex flex-wrap gap-1.5" data-testid="diorama-next-transitions">
+                    <Chip small disabled={calm} active={transition === 'cut' || calm} onClick={() => setTransition('cut')}>Cut</Chip>
+                    {TRANSITIONS.map((t) => <Chip key={t.id} small disabled={calm} active={!calm && transition === t.id} onClick={() => setTransition(t.id)}>{t.name}</Chip>)}
+                  </div>
+                  <p className="mt-1.5 text-xs text-ink-faint">{calm ? 'Your device asks for less motion, so scenes change with a cut.' : 'How the last scene gives way to the next.'}</p>
+                </Field>
               </div>
             ),
           },
@@ -482,6 +615,16 @@ export function DioramaNext() {
                       : <Button small primary onClick={saveLoop} disabled={!shownId} data-testid="diorama-next-save-loop">Export the loop</Button>}
                   </div>
                   <p className="text-xs text-ink-faint" role="status" data-testid="diorama-next-export-note">{exporting ? `Drawing the loop: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
+                </div>
+                <div className="grid gap-2">
+                  <Field label="As a 3D model">
+                    <div className="flex flex-wrap gap-1.5">
+                      <Chip small active={model.shape === 'blocks'} onClick={() => setModel({ ...model, shape: 'blocks' })}>Blocks</Chip>
+                      <Chip small active={model.shape === 'smooth'} onClick={() => setModel({ ...model, shape: 'smooth' })}>Smooth</Chip>
+                    </div>
+                  </Field>
+                  <div><Button small onClick={saveModel} disabled={model.busy || !shownId} data-testid="diorama-next-save-model">Save as a 3D model (.glb)</Button></div>
+                  <p className="text-xs text-ink-faint" role="status" data-testid="diorama-next-model-note">{model.note || 'The scene as a mesh on its bones, with its loop as one clip, for a game engine or a 3D program. Its lights, sky, water, weather and style are not in it.'}</p>
                 </div>
               </div>
             ),
