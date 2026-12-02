@@ -171,7 +171,8 @@ if (!run.length) { console.log('no browser checks to run'); process.exit(0) }
 // run them, the longest first, side by side in their own browsers
 const jobs = Math.max(1, Math.min(Number(value('jobs', Math.min(3, cpus().length - 1))), run.length))
 const LIMIT = Number(value('limit', 15 * 60)) * 1000 // a check that takes longer than this has hung
-const queue = [...run].sort((a, b) => (lastTimes[b.name] ?? 0) - (lastTimes[a.name] ?? 0))
+// a check with no time yet goes first: it may be a long one, and one left to the end keeps the run waiting on it
+const queue = [...run].sort((a, b) => (lastTimes[b.name] ?? 1e6) - (lastTimes[a.name] ?? 1e6))
 let base = value('base', urlArg)
 const served = base ? null : await serveDist()
 base ??= served.base

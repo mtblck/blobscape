@@ -13,6 +13,9 @@ Other lines in CLAUDE.md that name checks and would want the same care when this
 
 - The Diorama section's "Verify: `diorama-picker`", "`diorama-glow`", "`diorama-model`", "`diorama-transition`" and
   Scene Creator's `scene-creator*` lines now name legacy checks (run with `npm run verify -- legacy`).
+- "The switch is made" names verify's `experiments.mjs`, `creator.mjs` and `transitions.mjs` as driving the old pages:
+  the old Diorama's checks and the transition check are now in `checks/legacy.mjs` (`transitions.mjs` is gone), and
+  `layout` expects the new Diorama's tabs (Scene, Style, Export, View).
 - "Every scene also has a recorded loop … Verify's Diorama … checks" and the "whole browser suite on the branch"
   bullet describe the three old `diorama-scenes` checks: they are gone; every scene is now opened on the new page by
   `diorama-next-scenes-1` to `-3` (`checks/next.mjs`).

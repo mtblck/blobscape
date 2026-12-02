@@ -180,7 +180,8 @@ npm run verify -- --changed --why --list                                  # your
 - A page that draws needs a line in `checks/smoke.mjs` (its address, what to wait
   for, what draws a frame and the element that shows it), so the smoke tier sees it.
 - Checks run three at a time, each in its own Chromium (`--jobs=N` to change it),
-  longest first by the times in `verify-shots/timings.json`. A check that runs
+  longest first by the times in `verify-shots/timings.json` (one with no time yet
+  first of all). A check that runs
   past 15 minutes is stopped and failed (`--limit=<seconds>`).
 - The browser here renders WebGPU and WebGL in software (SwiftShader), so a
   scene build or a frame costs far more than on a laptop. Engine pages draw

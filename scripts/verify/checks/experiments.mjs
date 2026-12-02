@@ -323,7 +323,7 @@ export default [
       }
       const pictures = {}
       for (const backend of backends) {
-        const k = await open(`/experiments/brush-and-ink/?offscreen=1&subject=fox&look=gouache&detail=light${backend === 'webgl' ? '&webgl=1' : ''}`, { viewport: { width: 1280, height: 900 } })
+        const k = await open(`/experiments/brush-and-ink/?offscreen=1&subject=fox&look=gouache${backend === 'webgl' ? '&webgl=1' : ''}`, { viewport: { width: 1280, height: 900 } })
         const up = await k.page.waitForFunction(() => window.__brush?.subject === 'fox', null, { timeout: 120000 }).then(() => true, () => false)
         if (!up) { fails.push(`brush and ink on ${backend}: the fox never came up`); await k.ctx.close(); continue }
         await k.page.evaluate(() => { window.__brush.stage.playing = false })
@@ -539,7 +539,7 @@ export default [
       const differ = (a, b, by = 0) => { let n = 0; for (let i = 0; i < a.d.length; i += 4) if (Math.abs(a.d[i] - b.d[i]) + Math.abs(a.d[i + 1] - b.d[i + 1]) + Math.abs(a.d[i + 2] - b.d[i + 2]) + Math.abs(a.d[i + 3] - b.d[i + 3]) > by) n++; return n / (a.d.length / 4) }
       const pictures = {}
       for (const backend of backends) {
-        const k = await open(`/experiments/day-and-night/?offscreen=1&hour=12&shadows=1&detail=chunky${backend === 'webgl' ? '&webgl=1' : ''}`, { viewport: { width: 1280, height: 900 } })
+        const k = await open(`/experiments/day-and-night/?offscreen=1&hour=12&shadows=1${backend === 'webgl' ? '&webgl=1' : ''}`, { viewport: { width: 1280, height: 900 } })
         const up = await k.page.waitForFunction(() => window.__daynight?.blobs() > 0, null, { timeout: 120000 }).then(() => true, () => false)
         if (!up) { fails.push(`day and night on ${backend}: the scene never came up`); await k.ctx.close(); continue }
         const got = await k.page.evaluate(() => window.__daynight.stage.backend)
