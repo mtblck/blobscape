@@ -1,3 +1,4 @@
+import { CAUSTIC_REACH } from '../caustics.ts'
 import type { Built } from '../body.ts'
 import { Skeleton, type Bone } from '../rig.ts'
 import type { CompiledScene } from '../sceneDoc.ts'
@@ -97,6 +98,7 @@ function waterOf(c: CompiledScene): WaterInfo | undefined {
     level: w.level, floor, x0: w.x0, z0: w.z0, nx: w.nx, nz: w.nz, cell: w.cell, speed: w.speed, damping: w.damping, ripple: w.ripple, splash: { ...w.splash },
     body: [...w.body] as WaterInfo['body'], sky: [...w.sky] as WaterInfo['sky'], horizon: [...w.horizon] as WaterInfo['horizon'], wet,
     bodies: w.bodies.map((b) => ({ bone: b.bone, at: [...b.at] as [number, number, number], r: b.r })),
+    ...(w.caustics ? { glints: { strength: w.caustics.strength ?? 1, reach: w.caustics.reach ?? CAUSTIC_REACH } } : {}),
   }
 }
 

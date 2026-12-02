@@ -232,6 +232,22 @@ export interface PixelFalling {
 
 const AURORA_SHADES: [Vec3, Vec3, Vec3] = [[0.63, 0.97, 0.82], [0.2, 0.82, 0.6], [0.55, 0.36, 0.85]]
 
+/**
+ * The skin matrices with each rustling bone's tremble (rustle.ts) in its spare row: how far, as minus that, in the
+ * slot under the first column and where in its beat in the slot under the second, as the blob engine carries them.
+ * The surfel pass trembles each surfel by its own hash (\`rustleOf\` in renderer.ts). A copy only where a bone rustles.
+ */
+function rustling(m: Float32Array, sk: Skeleton): Float32Array {
+  let out = m
+  for (let b = 0; b < sk.bones.length; b++) {
+    if (!(sk.gone[b] < 0)) continue
+    if (out === m) out = m.slice()
+    out[b * 16 + 3] = sk.gone[b]
+    out[b * 16 + 7] = sk.lift[b]
+  }
+  return out
+}
+
 /** A canvas that draws a cut scene as pixel art: see the top of this file. */
 export class PixelStage {
   /** The canvas it draws to. */
@@ -731,7 +747,7 @@ export class PixelStage {
         p.cutAway(sk, eyeOf(iso, p.view.distance))
       }
       sk.update()
-      v.setBones(sk.matrix, sk.bones.length, whole)
+      v.setBones(rustling(sk.matrix, sk), sk.bones.length, whole && rustling(whole, sk))
     }
     // loose things, read where their bones stand now (whatever poses them has run with the scene's pose)
     if (this.extras.length || this.loose.length) {

@@ -217,6 +217,8 @@ export interface WaterInfo {
   wet: Uint8Array
   /** A ball of radius `r` round the rest point `at`, riding the bone at index `bone`. */
   bodies: { bone: number; at: [number, number, number]; r: number }[]
+  /** The lamps' light thrown back off the ripples onto what stands round the water (`WaterDoc.caustics`): how strong, and how far from the water it reaches. Left out, none. */
+  glints?: { strength: number; reach: number }
 }
 
 /** What a loose thing is made of, as the stage takes it: blobs in their rest pose, the bones that carry them, and how much each glows (a byte a blob). An engine `Actor` is one. */

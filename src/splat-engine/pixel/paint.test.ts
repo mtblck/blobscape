@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PAINT, PAINT_WIDTH, clumpsAt, hash3, paintTable, paintable } from './paint.ts'
+import type { PaintDoc } from '../sceneDoc.ts'
+import { PAINT, PAINT_WIDTH, STREAK_WIDE, clumpsAt, hash3, paintTable, paintable, weatherAt } from './paint.ts'
 
 const texel = (t: { data: Float32Array }, i: number) => Array.from(t.data.subarray(i * 4, i * 4 + 4))
 
@@ -62,4 +63,49 @@ test('clumps cover about the share of the ground asked for', () => {
   let over = 0
   for (let i = 0; i < 4000; i++) if (clumpsAt(hash3(i, 5, 1) * 60, hash3(i, 6, 1) * 60, 3) > cut) over++
   assert.ok(Math.abs(over / 4000 - 0.25) < 0.05, `${over / 4000}`)
+})
+
+test('a weathered paint is worked out a pixel at a time: its stain over the paint under it, with its numbers beside it', () => {
+  const paint: PaintDoc = { kind: 'weathered', paint: { kind: 'bricks', size: [0.3, 0.1], colors: ['#804020'], line: '#202020' }, stain: '#102010', streaks: 0.5, every: 0.4, long: 0.2, mottle: 0.3, size: 0.1, damp: -0.2, seed: 7 }
+  assert.ok(paintable(paint))
+  // not over a paint the reader does not know
+  assert.ok(!paintable({ kind: 'weathered', paint: { kind: 'pieces', colors: ['#000000'] }, stain: '#000000' }))
+  const t = paintTable([{ paint }])
+  const root = texel(t, 4)[0]
+  const [kind, streaks, every, long] = texel(t, root)
+  assert.equal(kind, PAINT.weathered)
+  assert.ok(Math.abs(streaks - 0.5) < 1e-6 && Math.abs(every - 0.4) < 1e-6 && Math.abs(long - 0.2) < 1e-6)
+  const [, under, more] = texel(t, root + 1)
+  assert.equal(texel(t, under)[0], PAINT.bricks)
+  const [k2, size, damp, seed] = texel(t, more)
+  assert.equal(k2, PAINT.weatherOf)
+  assert.ok(Math.abs(size - 0.1) < 1e-6 && Math.abs(damp + 0.2) < 1e-6 && seed === 7)
+  // it has a damp line, and its stain is the color given
+  assert.equal(texel(t, more + 2)[1], 1)
+  const [stain, mottle] = texel(t, root + 2)
+  assert.ok(Math.abs(mottle - 0.3) < 1e-6)
+  assert.ok(Math.abs(texel(t, stain)[1] - 0x20 / 255) < 1e-6)
+})
+
+test('weather stains a wall in streaks under its ledges and solid under its damp line, and a floor only in blotches', () => {
+  const p: Extract<PaintDoc, { kind: 'weathered' }> = { kind: 'weathered', paint: '#808080', stain: '#101010', streaks: 0.5, every: 0.4, long: 0.2, mottle: 0, damp: -0.5, seed: 3 }
+  const wall: [number, number, number] = [0, 0, 1], floor: [number, number, number] = [0, 1, 0]
+  let streaked = 0, columns = 0, onFloor = 0
+  for (let i = 0; i < 400; i++) {
+    const x = (i + 0.5) * STREAK_WIDE
+    // just under a ledge (a little below a whole number of `every`s)
+    let any = false
+    for (let k = 1; k <= 3; k++) if (weatherAt(p, [x, 0.4 - k * 0.03, 0], wall, 0.001) > 0) any = true
+    if (any) streaked++
+    columns++
+    onFloor += weatherAt(p, [x, 0.39, i * 0.013], floor, 0.001)
+    // under the damp line every column is stained, whatever its streaks
+    assert.ok(weatherAt(p, [x, -0.6, 0], wall, 0.001) >= 0.85)
+    // a streak never runs further down than `long`
+    assert.equal(weatherAt(p, [x, 0.4 - 0.31, 0], wall, 0.001), 0)
+  }
+  assert.ok(streaked / columns > 0.3 && streaked / columns < 0.7, `${streaked} of ${columns} columns`)
+  assert.equal(onFloor, 0)
+  // a streak is as wide in the scene however small an art pixel is: zooming in deals nothing again
+  assert.equal(weatherAt(p, [0.1, 0.37, 0], wall, 0.001), weatherAt(p, [0.1, 0.37, 0], wall, 0.004))
 })
