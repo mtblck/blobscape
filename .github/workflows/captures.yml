@@ -63,7 +63,7 @@ jobs:
           fi
           # only an id's own characters, so nothing typed into the box reaches a command line as anything else;
           # capture.mjs then refuses any id it does not know
-          if ! printf '%s' "$ids" | grep -Eq '^[a-z0-9: -]*$'; then echo "ids: lowercase letters, digits, - and : only" >&2; exit 1; fi
+          if [ -n "$ids" ] && ! printf '%s' "$ids" | grep -Eq '^[a-z0-9: -]*$'; then echo "ids: lowercase letters, digits, - and : only" >&2; exit 1; fi
           ids=$(printf '%s' "$ids" | tr -s ' ' | sed 's/^ //; s/ $//')
           echo "ids=$ids" >> "$GITHUB_OUTPUT"
           echo "Capturing: ${ids:-nothing}" >> "$GITHUB_STEP_SUMMARY"
