@@ -107,6 +107,7 @@ export default [
   },
   {
     name: 'fit-dark',
+    smoke: true,
     about: 'dark theme, axe',
     entries: ['src/fit-a-picture/main.tsx'],
     files: ['experiments/fit-a-picture/', 'src/shared/theme.css'],

@@ -1,6 +1,7 @@
 /**
  * `npm run check`: the unit tests, the build, then the browser checks the
- * changed files reach. Each step prints a line or two when it passes and what
+ * changed files reach plus the smoke tier (every page loads, draws and passes
+ * axe; scripts/verify/tiers.mjs). Each step prints a line or two when it passes and what
  * failed when it doesn't; everything else it had to say is in verify-shots/.
  * Arguments go to the browser checks (`npm run check -- --wide`).
  */
@@ -35,4 +36,4 @@ function shown(args) {
 hushed('docs-deps', ['run', '--silent', 'docs:deps'])
 shown(['run', '--silent', 'test'])
 hushed('build', ['run', 'build'])
-shown(['run', '--silent', 'verify', '--', '--changed', ...process.argv.slice(2)])
+shown(['run', '--silent', 'verify', '--', '--changed', '--smoke', ...process.argv.slice(2)])

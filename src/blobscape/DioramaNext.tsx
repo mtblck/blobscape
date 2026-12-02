@@ -30,7 +30,7 @@ import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, pal
 declare global {
   // `picture(t, step)` is one frame for a recorder, as Export draws it: the stage's own water moved on by `step` seconds,
   // the moment `t` drawn and the canvas copied in that same moment, at the art's own size (finer only under a screen or clouds)
-  interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array; picture(t: number, step?: number): ImageData } }
+  interface Window { __dioramaNext?: { ready: boolean; stage: PixelStage; surfels: number; draw(t?: number): void; read(): Uint8Array; picture(t: number, step?: number): ImageData; scenes?: () => string[]; show?: (id: string) => void } }
 }
 
 /**
@@ -285,6 +285,8 @@ export function DioramaNext() {
     keepPicture()
     setWhich(id); setWeather(d.weather); setClouds(undefined); setWind(undefined); setOverhead(d.overhead !== false); setSkyEffect(d.skyEffect); setSun({})
   }
+  // the browser checks open every scene in one page through these (scripts/verify/checks/next.mjs)
+  useEffect(() => { if (window.__dioramaNext) Object.assign(window.__dioramaNext, { scenes: () => DIORAMAS.map((d) => d.id), show: (id: string) => show(id) }) })
   const pickSky = (key: 'weather' | 'clouds' | 'wind', id: string | undefined) => {
     if (key === 'wind') setWind(id as WindId | undefined)
     else { setWeather(key === 'weather' ? (id as WeatherId | undefined) : undefined); setClouds(key === 'clouds' ? (id as CloudId | undefined) : undefined); setWind(undefined) }

@@ -28,6 +28,8 @@ const halves = { lessons: ['home', ...LESSON_PAGES], rest: Object.keys(PAGES).fi
 
 const sweep = (label, opts, half) => ({
   name: `pages-${label}-${half}`,
+  // the desktop sweeps are in the smoke tier: every page loads and passes axe
+  smoke: label === 'desktop',
   about: `${half === 'lessons' ? 'the front page and every lesson' : 'the sandbox, experiments and contact'} on a ${label}: focus on the heading, no sideways scroll, axe, a screenshot`,
   entries: SHELL,
   files: SHELL_FILES,

@@ -1,8 +1,9 @@
 name: Check
 
 # On every pull request: the unit tests and the build, which give the same answer on any
-# machine. Every night on main, and by hand (Actions, Check, Run workflow): every browser
-# check as well. A night that fails opens one issue, later failed nights add a line to it,
+# machine. Every night on main, and by hand (Actions, Check, Run workflow): the browser
+# checks as well, the full tier (every check but the legacy ones, scripts/verify/tiers.mjs)
+# on both backends (`--both`). A night that fails opens one issue, later failed nights add a line to it,
 # and the first green night closes it.
 #
 # The browser checks are not run on pull requests: a full run takes about half an hour on
@@ -18,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: Browser checks to run, by name or group (empty for every one)
+        description: Browser checks to run, by name, group or tier (smoke, full, legacy; empty for the full tier)
         type: string
         default: ''
 
@@ -52,14 +53,14 @@ jobs:
           # The Chromium the cloud sessions have (Playwright 1.63.0's): the full browser, not the headless shell.
           npx --yes playwright@1.63.0 install --with-deps chromium
           echo "CHROME_PATH=$(find "$HOME/.cache/ms-playwright" -path '*/chromium-*' -name chrome -type f | head -1)" >> "$GITHUB_ENV"
-      - name: Every browser check
+      - name: The full tier of browser checks, on both backends
         if: github.event_name != 'pull_request'
         env:
           CHECKS: ${{ inputs.checks }}
           # GitHub's runners are shared and their speed swings: two checks at a time, and three times the wait.
           VERIFY_SLOW: 3
         # Word splitting is wanted: several names, or none.
-        run: npm run verify -- --jobs=2 $CHECKS
+        run: npm run verify -- --jobs=2 --both $CHECKS
       - uses: actions/upload-artifact@v4
         if: always()
         with:

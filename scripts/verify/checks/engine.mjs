@@ -8,6 +8,7 @@ const built = () => (readFileSync(new URL('../../../src/blobscape/engineCopy.ts'
 export default [
   {
     name: 'engine-page',
+    smoke: true,
     about: 'the three live demos draw, chips swap them, phone fit, the built-on link',
     entries: ['src/blobscape/Engine.tsx', 'src/blobscape/engineCopy.ts'],
     files: ['src/blobscape/Clockwork.tsx'],
@@ -220,6 +221,7 @@ export default [
   },
   {
     name: 'spec-page',
+    smoke: true,
     about: 'the spec page: sections, sample file, prerendered, linked from the engine page',
     entries: ['src/blobscape/Spec.tsx', 'src/blobscape/markdown.ts', 'src/blobscape/specCopy.ts'],
     files: ['docs/rigged-splats.md', 'public/rigged-splats/'],
@@ -244,6 +246,7 @@ export default [
   },
   {
     name: 'api-page',
+    smoke: true,
     about: 'the engine docs: prerendered with the guide and the reference, every section in its part, find a name, fits a phone, the contents follow what is read, linked from the engine page, and an in-app visit loads it',
     entries: ['src/blobscape/api/EngineApi.tsx', 'src/blobscape/api/types.ts', 'src/blobscape/api/guide.ts', 'src/blobscape/api/useActiveEntry.ts'],
     files: ['src/blobscape/engineApi.json', 'packages/engine/README.md'],

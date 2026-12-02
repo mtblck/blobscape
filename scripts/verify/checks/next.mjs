@@ -1,5 +1,13 @@
-// The pages on the new pixel renderer (#507, #508): Diorama and Scene Creator with `?engine=new`.
+// The pages on the new pixel renderer (#507, #508): Diorama and Scene Creator, at their own addresses.
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { root } from '../lib.mjs'
 import { deskSplat } from './creator.mjs'
+
+/** Scene descriptions with a file of their own: a change to one runs just that scene (the rest are made from props). */
+const SCENE_FILES = readdirSync(join(root, 'src/blobscape/diorama/scenes')).filter((f) => /^[a-z-]+\.ts$/.test(f)).map((f) => f.slice(0, -3))
+/** Every scene in a few lanes, dealt by their place in the page's own list, so a new scene is checked with no change here. */
+const LANES = 3
 
 /** In the page: draw the moment `t`, keep the picture as `window.__last`, and say how much of it is scene and how bright it is. */
 function grabIn({ t, hook, view }) {
@@ -45,6 +53,8 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`
 export default [
   {
     name: 'diorama-next',
+    core: true,
+    smoke: true,
     about: 'Diorama on the new pixel renderer: draws, one moment twice is one picture, four tabs on a phone, styles change the picture (engraving, woodcut and stipple too), night is darker than morning, the lighthouse starts at night, weather goes in the address',
     entries: ['src/blobscape/DioramaNext.tsx'],
     async run({ shots, join, fails, ok, open, axe }) {
@@ -147,6 +157,8 @@ export default [
   },
   {
     name: 'scene-creator-next',
+    core: true,
+    smoke: true,
     about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project, a splat scan opens as the land and a prop stands on its tabletop',
     entries: ['src/blobscape/SceneCreatorNext.tsx', 'src/blobscape/creator/scanLand.ts', 'src/blobscape/creator/openModel.ts'],
     async run({ shots, join, fails, ok, open, axe }) {
@@ -225,4 +237,49 @@ export default [
       }
     },
   },
+  // every scene on the new page, a lane of them in one page each: opened through the page's own scene list (no
+  // reload, no transition), drawn, and not blank, with nothing said in the console or the failure line
+  ...Array.from({ length: LANES }, (_, lane) => ({
+    name: `diorama-next-scenes-${lane + 1}`,
+    about: `Diorama on the new pixel renderer, lane ${lane + 1} of ${LANES} of its scenes in turn: each is cut, drawn and not blank`,
+    entries: ['src/blobscape/DioramaNext.tsx'],
+    parts: Object.fromEntries(SCENE_FILES.map((id) => [id, [`src/blobscape/diorama/scenes/${id}.ts`]])),
+    async run({ shots, join, fails, ok, open, wants }) {
+      const d = await open('/experiments/diorama/?offscreen=1&detail=standard&transition=cut', { viewport: { width: 1024, height: 768 } })
+      const p = d.page
+      const up = await p.waitForFunction(() => window.__dioramaNext?.ready && window.__dioramaNext.show, null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) { fails.push(`diorama-next-scenes-${lane + 1}: the page never came up (status "${await p.getByTestId('diorama-next-status').innerText().catch(() => '')}")`); return }
+      const all = await p.evaluate(() => window.__dioramaNext.scenes())
+      // a change to one scene's own file runs that scene; anything else runs every scene in the lane
+      const some = SCENE_FILES.some((f) => !wants(f))
+      const mine = all.filter((id, i) => i % LANES === lane && (!some || wants(id)))
+      const first = await p.evaluate(() => new URL(location.href).searchParams.get('scene') ?? '')
+      let drawn = 0
+      for (const id of mine) {
+        const t0 = Date.now()
+        if (id !== first) {
+          await p.evaluate(() => { window.__oldPlayer = window.__dioramaNext.player })
+          await p.evaluate((id) => window.__dioramaNext.show(id), id)
+          const came = await p.waitForFunction((id) => {
+            const h = window.__dioramaNext
+            if (document.querySelector('[data-testid=diorama-next-failed]')) return 'failed'
+            return h.player && h.player !== window.__oldPlayer && new URL(location.href).searchParams.get('scene') === id && !document.querySelector('[data-testid=diorama-next-loading]') ? 'drawn' : false
+          }, id, { timeout: 240000 }).then((h) => h.jsonValue(), () => 'timeout')
+          if (came !== 'drawn') {
+            fails.push(`diorama-next ${id}: ${came === 'failed' ? `the page says "${await p.getByTestId('diorama-next-failed').innerText().catch(() => '')}"` : 'never drawn in four minutes'}`)
+            if (came === 'failed') break
+            continue
+          }
+        }
+        const g = await p.evaluate(grabIn, { t: 2, hook: '__dioramaNext', view: 'diorama-next-view' })
+        const failed = await p.getByTestId('diorama-next-failed').count()
+        if (failed || !(g.scene > 0.03 && g.colors > 12)) {
+          fails.push(`diorama-next ${id}: ${failed ? 'the failure line shows' : `looks blank ${JSON.stringify(g)}`}`)
+          await p.screenshot({ path: join(shots, `diorama-next-${id}.png`) })
+        } else { drawn++; ok(`diorama-next ${id}: drawn at ${g.w} × ${g.h}, ${pct(g.scene)} of it scene, ${g.colors} colors (${((Date.now() - t0) / 1000).toFixed(1)} s)`) }
+      }
+      if (drawn === mine.length) ok(`diorama-next-scenes-${lane + 1}: all ${drawn} scenes drawn (${mine.join(', ')})`)
+      await d.ctx.close()
+    },
+  })),
 ]
