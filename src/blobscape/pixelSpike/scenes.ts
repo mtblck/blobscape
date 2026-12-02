@@ -58,7 +58,7 @@ export const FISH_TANK: SceneDoc = {
       { shape: { kind: 'ball' as const, at: [x, y, z] as [number, number, number], r: [0.07, 0.04, 0.025] as [number, number, number] }, paint: color, bone, noShadow: true },
       { shape: { kind: 'cone' as const, from: [x - 0.06, y, z] as [number, number, number], to: [x - 0.11, y, z] as [number, number, number], r: 0.008, rTo: 0.03 }, paint: P.fishLight, bone, noShadow: true },
     ]),
-    ...[0, 1, 2].map((i) => ({ shape: { kind: 'sphere' as const, at: [0.62, 0.64, 0.05] as [number, number, number], r: 0.014 }, paint: P.bubble, bone: `bub${i}`, glow: true, noShadow: true })),
+    ...[0, 1, 2].map((i) => ({ shape: { kind: 'sphere' as const, at: [0.62, 0.64, 0.05] as [number, number, number], r: 0.014 }, paint: P.bubble, bone: `bub${i}`, glow: true, keeps: true, noShadow: true })),
     // a glass float lying on the sand, under the water
     { shape: { kind: 'cut', shape: { kind: 'sphere', at: [-0.05, 0.7, 0.12], r: 0.075 }, hole: { kind: 'sphere', at: [-0.05, 0.7, 0.12], r: 0.05 } }, paint: P.green, glass: { see: 0.6, mirror: 0.5 }, noShadow: true, bare: true },
     // the hood over the tank, with its light

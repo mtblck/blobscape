@@ -42,8 +42,8 @@ export const ICE_CAVE: PropDoc = {
       { shape: { kind: 'drips', at: [0.4, 0, -0.55], r: 0.65, roof: 1.45, count: 20, length: 0.7, seed: 7 }, paint: { kind: 'pieces', colors: ['#a0c8e0', '#6fa0c8', '#d4ecf4'] }, grime: '#33558a' },
       { shape: { kind: 'flowstone', at: [-1.2, 1, -0.85], along: [1, 0.9], width: 0.6, drop: 0.8, folds: 5, seed: 2 }, paint: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#a0c8e0', '#6fa0c8', '#d4ecf4'] } },
       { shape: { kind: 'cylinder', at: [-0.35, -0.02, 0.75], height: 0.05, r: 0.62 }, paint: '#22585a', glass: { see: 0.6, mirror: 0.45, top: true }, bare: true },
-      { shape: { kind: 'sphere', at: [-0.62, 1.05, 0.1], r: 0.018 }, paint: '#d4ecf4', bone: 'drop0', glow: true, noShadow: true },
-      { shape: { kind: 'sphere', at: [-0.62, 1.05, 0.1], r: 0.018 }, paint: '#d4ecf4', bone: 'drop1', glow: true, noShadow: true },
+      { shape: { kind: 'sphere', at: [-0.62, 1.05, 0.1], r: 0.018 }, paint: '#d4ecf4', bone: 'drop0', glow: true, keeps: true, noShadow: true },
+      { shape: { kind: 'sphere', at: [-0.62, 1.05, 0.1], r: 0.018 }, paint: '#d4ecf4', bone: 'drop1', glow: true, keeps: true, noShadow: true },
     ],
     moves: [
       { kind: 'drift', bone: 'drop0', by: [0, -1.05, 0], times: 4 },

@@ -370,7 +370,7 @@ export const LAB_CAT: PropDoc = {
     parts: [
       { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [0.1, 0.13, 1.05], r: [0.12, 0.15, 0.11] }, { kind: 'ball', at: [0.1, 0.05, 1.09], r: [0.13, 0.06, 0.12] }] }, paint: { kind: 'bands', axis: 'y', size: 0.05, colors: ['#886040', '#886040', '#b46414'] } },
       { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.1, 0.33, 1.06], r: 0.095 }, { kind: 'cone', from: [0.04, 0.39, 1.05], to: [0.025, 0.47, 1.05], r: 0.03, rTo: 0.006 }, { kind: 'cone', from: [0.16, 0.39, 1.05], to: [0.175, 0.47, 1.05], r: 0.03, rTo: 0.006 }] }, paint: '#886040', bone: 'cathead', noShadow: true },
-      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.06, 0.34, 0.97], r: 0.02 }, { kind: 'sphere', at: [0.14, 0.34, 0.97], r: 0.02 }] }, paint: '#f0a028', bone: 'cathead', glow: true, noShadow: true },
+      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.06, 0.34, 0.97], r: 0.02 }, { kind: 'sphere', at: [0.14, 0.34, 0.97], r: 0.02 }] }, paint: '#f0a028', bone: 'cathead', glow: true, keeps: true, noShadow: true },
       { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [0.2, 0.04, 1.07], to: [0.34, 0.04, 1.13], r: 0.03, rTo: 0.026 }, { kind: 'cone', from: [0.34, 0.04, 1.13], to: [0.4, 0.12, 1.15], r: 0.026, rTo: 0.02 }] }, paint: { kind: 'bands', axis: 'x', size: 0.05, colors: ['#886040', '#b46414'] }, bone: 'tail', noShadow: true },
       { shape: { kind: 'sphere', at: [0.41, 0.14, 1.15], r: 0.024 }, paint: '#e8e4dc', bone: 'tail', noShadow: true },
     ],
