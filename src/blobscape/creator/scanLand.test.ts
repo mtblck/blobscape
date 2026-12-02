@@ -43,6 +43,19 @@ test('the ground is the top of the solid blobs over each cell, and the floor whe
   assert.ok(Math.abs(groundUnder([g], 0.5, 0.5, 3, -3)) < 0.01)
 })
 
+test('with a reach, the ground is the top of the blobs as drawn: a blob on edge stands higher than one lying flat', () => {
+  const b = new Blobs(2)
+  b.count = 2
+  b.center.set([0, 0, 0, 1, 0, 1])
+  b.opacity.set([1, 1])
+  // the first lies flat (thin along y); the second is turned a quarter about x, so its long z axis points up and its thin one along z
+  b.scale.set([0.1, 0.01, 0.1, 0.1, 0.01, 0.1])
+  b.quat.set([0, 0, 0, 1, Math.SQRT1_2, 0, 0, Math.SQRT1_2])
+  const g = scanGround(b, 0.25, 2)
+  assert.ok(Math.abs(groundUnder([g], 0.05, 0.05, 3, -3) - 0.02) < 0.005)
+  assert.ok(Math.abs(groundUnder([g], 1, 1, 3, -3) - 0.2) < 0.005)
+})
+
 test('a scan land opens as a project the checker takes', () => {
   const p = scanProject(modelId(new Uint8Array([4, 2])), 'Desk')
   assert.deepEqual(checkProject(p, known), [])

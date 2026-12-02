@@ -159,7 +159,7 @@ export default [
     name: 'scene-creator-next',
     core: true,
     smoke: true,
-    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project, a splat scan opens as the land and a prop stands on its tabletop',
+    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project, a splat scan opens as the land and a prop stands on its tabletop, and the scan scene comes back after a reload and from its saved file in a fresh browser',
     entries: ['src/blobscape/SceneCreatorNext.tsx', 'src/blobscape/creator/scanLand.ts', 'src/blobscape/creator/openModel.ts'],
     async run({ shots, join, fails, ok, open, axe }) {
       // a coarse pointer starts on Standard detail, which software rendering can manage
@@ -234,6 +234,32 @@ export default [
         await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next-scan.png') })
         if (!(stood && y > -0.005)) fails.push(`scene-creator-next: a boulder on the scan ${JSON.stringify({ stood, y })}`)
         else ok(`scene-creator-next: a splat scan opens as the land (${pct(desk.scene)} scene) and a boulder set on it stands on its ground at ${y.toFixed(2)}`)
+
+        // kept in this browser: a reload opens the scan scene again, the scan read back from the shelf
+        const scanScene = (props) => p.waitForFunction((n) => { const h = window.__creatorNext; return !!h?.ready && /^model-/.test(String(h.project()?.land)) && h.project()?.props.length === n && h.pieces === n + 1 }, props, { timeout: 300000 }).then(() => true, () => false)
+        await p.waitForTimeout(1500)
+        await p.reload({ waitUntil: 'load' })
+        const reopened = await scanScene(1)
+        const again = reopened ? await grab(1) : undefined
+        if (!(reopened && again.scene > 0.02)) fails.push(`scene-creator-next: the scan scene after a reload ${JSON.stringify({ reopened, again, status: await p.getByTestId('creator-next-status').innerText().catch(() => '') })}`)
+        else ok(`scene-creator-next: a reload opens the scan scene again from this browser (${pct(again.scene)} scene)`)
+
+        // saved as a file and opened in a browser that has never seen the scan: the file carries it
+        await mode('Export')
+        const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Save as a file' }).click()])
+        const file = join(shots, 'scene-creator-next-scan.blobscape.json')
+        await dl.saveAs(file)
+        const f = await open('/scene-creator/?offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
+        const fresh = await f.page.waitForFunction(() => window.__creatorNext?.ready, null, { timeout: 400000 }).then(() => true, () => false)
+        if (fresh) {
+          await f.page.getByRole('tablist', { name: 'Scene Creator modes' }).getByRole('tab', { name: 'Export' }).click()
+          await f.page.getByTestId('creator-next-open').setInputFiles(file)
+        }
+        const carried = fresh && await f.page.waitForFunction(() => { const h = window.__creatorNext; return !!h.ready && /^model-/.test(String(h.project()?.land)) && h.project()?.props.length === 1 && h.pieces === 2 }, null, { timeout: 300000 }).then(() => true, () => false)
+        const opened = carried ? await f.page.evaluate(grabIn, { t: 1, hook: '__creatorNext', view: 'creator-next-view' }) : undefined
+        if (!(carried && opened.scene > 0.02)) fails.push(`scene-creator-next: the scan scene's file in a fresh browser ${JSON.stringify({ fresh, carried, opened, note: await f.page.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
+        else ok(`scene-creator-next: the scan scene saved as a file opens in a fresh browser with its scan and its boulder (${pct(opened.scene)} scene)`)
+        await f.ctx.close()
       }
     },
   },

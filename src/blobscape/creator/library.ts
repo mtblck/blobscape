@@ -193,7 +193,8 @@ function creatureProp(id: string, name: string): PropDoc {
       name: label,
       foot: [0, 0, 0],
       doc: {
-        name: label, loop: 12, light: { from: [0.4, 0.7, 0.6], ambient: 0.5, shadow: 0.7 }, palette: ['#000000', '#ffffff'], camera: { target: [0, 0.5, 0], distance: 4, azimuth: 0, elevation: 15 },
+        // a day sky, for a scan set down as a land (#381), which has none of its own (with none, the palette's black to white was the backdrop)
+        name: label, loop: 12, light: { from: [0.4, 0.7, 0.6], ambient: 0.5, shadow: 0.7 }, palette: ['#000000', '#ffffff'], sky: ['#5b84c4', '#cfdfee'], camera: { target: [0, 0.5, 0], distance: 4, azimuth: 0, elevation: 15 },
         bones: [{ name: id, at: [0, 0, 0] }],
         parts: [{ bone: id, shape: { kind: 'ball', at: [0, 0, 0], r: [0.001, 0.001, 0.001] }, paint: '#000000' }],
       },

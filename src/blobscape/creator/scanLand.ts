@@ -40,9 +40,10 @@ const SOLID = 0.3
 /**
  * The ground a scan's props stand on: over each cell, the top of the solid blobs there (a table, the top of a mug), or
  * y = 0 where none are. Only ever asked straight down a column (`groundUnder`), where how far above that top a point
- * is is its distance.
+ * is is its distance. With `reach`, a blob's top is that many of its standard deviations above its middle (what is
+ * drawn of it), not its middle.
  */
-export function scanGround(b: Blobs, cell = SCAN_CELL): Shape {
+export function scanGround(b: Blobs, cell = SCAN_CELL, reach = 0): Shape {
   const { lo, hi } = extent(b)
   const nx = Math.max(1, Math.ceil((hi[0] - lo[0]) / cell) + 1), nz = Math.max(1, Math.ceil((hi[2] - lo[2]) / cell) + 1)
   const top = new Float32Array(nx * nz).fill(-Infinity)
@@ -50,7 +51,8 @@ export function scanGround(b: Blobs, cell = SCAN_CELL): Shape {
     if (b.opacity[i] < SOLID) continue
     const x = Math.floor((b.center[i * 3] - lo[0]) / cell), z = Math.floor((b.center[i * 3 + 2] - lo[2]) / cell)
     const k = z * nx + x
-    if (b.center[i * 3 + 1] > top[k]) top[k] = b.center[i * 3 + 1]
+    const y = b.center[i * 3 + 1] + (reach && reach * upward(b, i))
+    if (y > top[k]) top[k] = y
   }
   let most = 0
   for (const t of top) if (t > most) most = t
@@ -64,6 +66,15 @@ export function scanGround(b: Blobs, cell = SCAN_CELL): Shape {
     min: [lo[0], -0.01, lo[2]] as Vec3,
     max: [hi[0], most + 0.01, hi[2]] as Vec3,
   }
+}
+
+/** How far blob `i` reaches up from its middle, in standard deviations: its spread along y. */
+function upward(b: Blobs, i: number): number {
+  const [x, y, z, w] = b.quat.subarray(i * 4, i * 4 + 4)
+  // the row of the rotation that gives each of its own axes' y
+  const r0 = 2 * (x * y + w * z), r1 = 1 - 2 * (x * x + z * z), r2 = 2 * (y * z - w * x)
+  const s = b.scale.subarray(i * 3, i * 3 + 3)
+  return Math.hypot(r0 * s[0], r1 * s[1], r2 * s[2])
 }
 
 /**

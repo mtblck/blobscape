@@ -34,7 +34,7 @@ import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, st
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { forgetKept, isModel, keepModel, keptModels, modelClip, modelId, modelJob, modelOf, modelSize, poseModel, type ModelProp } from './creator/models.ts'
 import { readModel, scanModel } from './creator/openModel.ts'
-import { scanGround, scanProject, scanTall } from './creator/scanLand.ts'
+import { SCAN_CELL, scanGround, scanProject, scanTall } from './creator/scanLand.ts'
 import { takeScan } from './handoff.ts'
 import { ImportError } from '../splat-core/importer.ts'
 import { MeshFileError } from '../splat-engine/meshFile.ts'
@@ -253,6 +253,15 @@ export function SceneCreatorNext() {
       // the project as one description, its lamps and fires lit or out as the hour has them, under that hour's sky
       const doc = composeScene({ ...project, light: undefined }, libraryProp), dark = projectDark(project.light)
       whole = described('creator', dark === undefined ? doc : litFor(doc, dark, project.light?.lit ?? doc.lamps), project.name)
+      // a scan for a land (#381) has no shapes for the weather to land on: snow lies on the top of its blobs as they are
+      // drawn (a surfel reaches about 2.1 standard deviations), or a table of blobs standing on edge hides it
+      const scan = isModel(project.land) ? modelOf(project.land as string) : undefined
+      if (scan?.kind === 'splats') {
+        const top = scanGround(unpack(scan.rest).blobs, SCAN_CELL, 2.1)
+        const under = (x: number, z: number, high: number, low: number) =>
+          x < top.min[0] || x > top.max[0] || z < top.min[2] || z > top.max[2] ? low : Math.min(high, Math.max(low, -top.sdf(x, 0, z)))
+        whole = { ...whole, ground: under, lying: (x, z, high, low) => ({ y: under(x, z, high, low), bone: 0 }) }
+      }
       const h = air.current.hour
       if (h !== undefined) {
         const day = daylight(h), [top, low] = liveSkyColors(day)
@@ -553,8 +562,10 @@ export function SceneCreatorNext() {
     const timer = setTimeout(async () => {
       // the id is taken before anything is awaited, so a second save while the first is under way keeps the same one
       const id = savedId ?? (keptId.current ??= newId())
-      let picture: string | undefined
-      try { const st = stage.current; if (st && canvas.current) picture = pictureOf(st, canvas.current, 240).toDataURL('image/jpeg', 0.7) } catch { /* no picture */ }
+      let picture: string | undefined = savedList.find((s) => s.id === id)?.picture
+      // a picture only once this project is drawn (a scan opened as a land is kept before it is cut): it is kept again with one when its cut arrives
+      const drawn = !waiting && on.current?.project.land === project.land && on.current.project.props.length === project.props.length
+      try { const st = stage.current; if (st && canvas.current && drawn) picture = pictureOf(st, canvas.current, 240).toDataURL('image/jpeg', 0.7) } catch { /* no picture */ }
       try {
         await shelf.put({ id, updated: Date.now(), project, picture, look })
         await shelf.setLast(id)
@@ -569,7 +580,7 @@ export function SceneCreatorNext() {
     }, AUTOSAVE_MS)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, shelf, look])
+  }, [project, shelf, look, waiting])
   /** A splat scan opened as the land of a new scene (#381): leveled and cleaned, its scanned light taken out so the scene's own lights it (#463). */
   const openScanLand = async (f: File, sh: Shelf | null | undefined = shelf) => {
     setExportNote(`Opening ${f.name}: leveling and cleaning it…`)
