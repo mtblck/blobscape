@@ -14,7 +14,7 @@ test('an enclosed scene with an opening is sheltered: weather outside it only', 
   const room = exposureOf({ setting: 'enclosed', outdoors: { at: [0, 0], half: 1, top: 2 } })
   assert.equal(room.kind, 'sheltered')
   assert.equal(room.falls, 'outdoors')
-  assert.ok(room.weather && room.time && room.windPicked)
+  assert.ok(room.weather && room.time && room.windPicked && room.skyEffects)
   assert.ok(!room.wind && !room.clouds && !room.answers)
   const shut = exposureOf({ setting: 'enclosed' })
   assert.equal(shut.kind, 'enclosed')

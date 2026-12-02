@@ -73,7 +73,13 @@ export interface PlayerOptions {
 }
 
 /** What a step is told: the moment's wind as it carries what falls, its level, the cloud over the scene (0 to 1) and the frame's own facts. */
-export interface StepFacts { wind: readonly [number, number]; level: number; cover: number; frame: PlayerFrame }
+export interface StepFacts {
+  wind: readonly [number, number]; level: number; cover: number; frame: PlayerFrame
+  /** The wind out of doors, where it differs from the wind on the scene: seen from a room, what stands outside its opening is blown though nothing indoors is. */
+  gust: { wind: readonly [number, number]; level: number }
+  /** Whether a spot on the ground is out of doors: everywhere under the open sky, a room's square of outdoors, nowhere where no weather reaches. */
+  outside(x: number, z: number): boolean
+}
 
 /** Steps a page or an experiment adds to the routine. */
 export interface PlayerSteps {
@@ -132,6 +138,7 @@ export class ScenePlayer {
   private readonly own: number
   private readonly opts: { floats: boolean; pokes: boolean; lights: boolean; steps?: PlayerSteps }
   private pileClock = 0
+  private readonly outdoor: number[]
   private fireClock = 0
   private out = 0
 
@@ -168,6 +175,9 @@ export class ScenePlayer {
     }
     // the shared moon, sun and stars, which cloud cover puts out
     this.heavens = heavenBones(built.skeleton.bones.map((b) => b.name))
+    // the bones that stand in a room's square of outdoors: the wind outside blows them and nothing else
+    const sq = scene.outdoors
+    this.outdoor = sq ? built.skeleton.bones.flatMap((b, i) => (Math.abs(b.head[0] - sq.at[0]) <= sq.half && Math.abs(b.head[2] - sq.at[1]) <= sq.half ? [i] : [])) : []
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
@@ -202,10 +212,28 @@ export class ScenePlayer {
     if (pond) { pond.rain = reach.answers ? now.rain : 0; pond.waves = reach.answers ? now.wind : 0 }
     // the scene's own rain, snow and leaves are blown by the same wind, and its sails turn by it (in a calm too, so
     // they carry on from where the wind left them)
-    const wind: readonly [number, number] = reach.wind ? windAt(now, t, d.loop) : [0, 0], level = reach.wind ? now.wind : 0
-    if (posing) d.blow?.(sk, t, wind, undefined, level)
+    const blowing = windAt(now, t, d.loop)
+    const wind: readonly [number, number] = reach.wind ? blowing : [0, 0], level = reach.wind ? now.wind : 0
+    // seen from a room, the wind still blows what stands outside its opening
+    const out = this.scene.outdoors, gust = reach.falls === 'outdoors' ? { wind: blowing, level: now.wind } : { wind, level }
+    const outside = (x: number, z: number) => (reach.falls === 'everywhere' ? true : reach.falls === 'outdoors' && !!out && Math.abs(x - out.at[0]) <= out.half && Math.abs(z - out.at[1]) <= out.half)
+    if (posing && d.blow) {
+      if (reach.falls === 'outdoors' && gust.level > 0 && this.outdoor.length) {
+        // blown once by the wind outside, for the bones that stand out there, and once in the room's calm for the rest
+        const r = sk.rotation.slice(), o = sk.offset.slice(), z = sk.size.slice()
+        d.blow(sk, t, gust.wind, undefined, gust.level)
+        const br = sk.rotation.slice(), bo = sk.offset.slice(), bz = sk.size.slice()
+        sk.rotation.set(r); sk.offset.set(o); sk.size.set(z)
+        d.blow(sk, t, wind, undefined, level)
+        for (const b of this.outdoor) {
+          for (let k = 0; k < 4; k++) sk.rotation[b * 4 + k] = br[b * 4 + k]
+          for (let k = 0; k < 3; k++) sk.offset[b * 3 + k] = bo[b * 3 + k]
+          sk.size[b] = bz[b]
+        }
+      } else d.blow(sk, t, wind, undefined, level)
+    }
     const cover = Math.max(now.clouds, this.own)
-    const facts: StepFacts = { wind, level, cover, frame: f }
+    const facts: StepFacts = { wind, level, cover, frame: f, gust, outside }
     showHeavens(sk.size, this.heavens, cover)
     // the sky effect is out at night under a clear enough sky, and goes with the stars as cloud comes over
     this.out = effect ? effectOut(nightOf(d.skyAt?.(t) ?? [d.sky[0], d.sky[1]]), cover) : 0

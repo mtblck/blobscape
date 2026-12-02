@@ -9,7 +9,7 @@ import type { SceneFire } from './sceneFire.ts'
 import type { SceneWater } from './sceneWater.ts'
 import { SceneWeather } from './sceneWeather.ts'
 import { auroraLight, effectSpacing, skyEffectDoc, type SkyEffectId } from './skyEffects.ts'
-import { hazeUnder, lightningAt, lightUnder, skyUnder, type SkyState } from './skyRecipes.ts'
+import { hazeUnder, lightningAt, lightUnder, seaUnder, skyUnder, type SkyState } from './skyRecipes.ts'
 import type { SceneBeams } from './sunbeams.ts'
 import { buildVoxels } from './voxel.ts'
 
@@ -81,6 +81,8 @@ const linear = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) 
  */
 export function underSky<T extends PlayedScene>(d: T, sky: () => SkyState, calm = false): T {
   const flash = (t: number, s: SkyState) => (s.lightning > 0 && !calm ? lightningAt(t, d.loop) : 0)
+  // what is behind a scene under water is the water, which a storm over the surface darkens but does not gray
+  const backdrop = d.exposure?.kind === 'underwater' ? seaUnder : skyUnder
   return {
     ...d,
     ambientAt: (t: number) => {
@@ -90,13 +92,13 @@ export function underSky<T extends PlayedScene>(d: T, sky: () => SkyState, calm 
     },
     skyAt: (t: number) => {
       const s = sky(), [top, low] = d.skyAt?.(t) ?? d.sky, f = flash(t, s)
-      return [skyUnder(top, s, f), skyUnder(low, s, f)]
+      return [backdrop(top, s, f), backdrop(low, s, f)]
     },
     hazeAt: (distance: number) => {
       const s = sky(), h = hazeUnder(s, distance)
       if (!h) return d.haze
       // the air is the color of the sky low down, so what is far fades into it
-      const low = skyUnder((d.skyAt?.(0) ?? d.sky)[1], s).map((v) => linear(v / 255)) as [number, number, number]
+      const low = backdrop((d.skyAt?.(0) ?? d.sky)[1], s).map((v) => linear(v / 255)) as [number, number, number]
       return { color: low, from: Math.min(h.from, d.haze?.from ?? Infinity), to: Math.min(h.to, d.haze?.to ?? Infinity) }
     },
   }

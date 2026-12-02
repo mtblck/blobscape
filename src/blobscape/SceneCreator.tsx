@@ -602,7 +602,9 @@ export function SceneCreator() {
                 poser = new PlacedPoser(own ?? p.c, p.prop.foot, cut.at, placed.still)
                 L.posers.set(key, poser)
               }
-              poser.pose(b.skeleton, t, undefined, gust, level)
+              // a prop standing outside a room's opening is blown by the wind out there, though nothing indoors is
+              const blown = level > 0 || !facts.outside(now.at[0], now.at[2]) ? { wind: gust, level } : { wind: facts.gust.level > 0 ? facts.gust.wind : undefined, level: facts.gust.level }
+              poser.pose(b.skeleton, t, undefined, blown.wind, blown.level)
               // a model's blend shapes, as its clip weighs them, reshape its blobs, which go up again only when they change
               const m = isModel(placed.prop) && !placed.still ? modelOf(placed.prop) : undefined
               if (m?.kind === 'splats' && m.morphs && m.rest.count + 1 === b.blobs.count) {

@@ -274,6 +274,18 @@ export function skyUnder(c: readonly number[], s: SkyState, flash = 0): Rgb {
 }
 
 /**
+ * A color of the water seen from under it, under a sky: weather over the surface darkens it and dulls it a little, but
+ * it stays the water's own blue (grayed as a sky is, a sea bed under a storm stood in front of plain gray: Matt, 2026-12-02).
+ */
+export function seaUnder(c: readonly number[], s: SkyState, flash = 0): Rgb {
+  const l = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2], f = flash * s.lightning * 0.2
+  return [0, 1, 2].map((k) => {
+    const v = mix(c[k], l, 0.25 * s.gray) * (1 - 0.6 * s.dark) * (1 - 0.3 * s.gray)
+    return Math.round(Math.min(255, Math.max(0, mix(v, FLASH_SKY[k], f))))
+  }) as Rgb
+}
+
+/**
  * The haze a sky lays on a scene seen from `distance`, in units past the view's target as a scene's own haze is
  * (`from` where it starts, `to` where it would be total), or none where the sky brings none. Thin for rain, a wall for fog.
  */

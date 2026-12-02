@@ -79,3 +79,22 @@ test('the sky reaches a scene by its setting: nothing falls on the sea bed or in
   // a room with a window keeps weather, outside the window only
   assert.equal(DIORAMAS.find((x) => x.id === 'living-room')!.exposure!.falls, 'outdoors')
 })
+
+test('seen from a room with a window, the wind blows only what stands outside it, and a sky effect is over it as over any scene', () => {
+  const d = DIORAMAS.find((x) => x.id === 'living-room')!, gale = skyState('thunderstorm', undefined, 'gale'), sq = d.outdoors!
+  const built = d.make(0.12)
+  const p = new ScenePlayer(d, built, { weather: true, skyEffect: 'aurora' })
+  assert.ok(p.weather && p.effect)
+  const { h } = host(), sk = built.skeleton
+  p.frame(sk, 2, frame({ sky: gale, target: gale }), h)
+  const blown = { r: sk.rotation.slice(), o: sk.offset.slice() }
+  p.frame(sk, 2, frame(), h)
+  let indoors = 0
+  sk.bones.forEach((b, i) => {
+    if (Math.abs(b.head[0] - sq.at[0]) <= sq.half && Math.abs(b.head[2] - sq.at[1]) <= sq.half) return
+    indoors++
+    for (let k = 0; k < 4; k++) if (Math.abs(sk.rotation[i * 4 + k] - blown.r[i * 4 + k]) > 1e-6) assert.fail(`${b.name}, indoors, is turned by the wind`)
+    for (let k = 0; k < 3; k++) if (Math.abs(sk.offset[i * 3 + k] - blown.o[i * 3 + k]) > 1e-6) assert.fail(`${b.name}, indoors, is moved by the wind`)
+  })
+  assert.ok(indoors > 5)
+})
