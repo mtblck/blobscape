@@ -37,8 +37,7 @@ import type { CutJob } from './creator/cut.ts'
 import { unpack, type PackedCut } from './creator/pack.ts'
 import { writeRiggedGlb } from '../splat-engine/glb.ts'
 import type { Built } from '../splat-engine/body.ts'
-import { MAX_STOPS, pathAt, pathSeconds } from './cameraPath.ts'
-import type { Orbit } from '../splat-core/orbit.ts'
+import { PathControls } from './diorama/PathControls.tsx'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
 import { START_LANDS, START_SCENES, nameFor, slug, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
 
@@ -551,10 +550,12 @@ export function SceneCreatorNext() {
     open({ kind: 'project', from: { saved: id }, project: read.project })
     setExportNote(`Opened ${read.project.name}.`)
   }
+  // every file this page saves is named `scene-` and the project's name (Diorama's start `diorama-`)
+  const fileBase = slug(project?.name ?? nameFor(opened))
   const saveFrame = async () => {
     const st = stage.current
     if (!st || !canvas.current) return
-    try { download(await frameOf(st, canvas.current, st.time, choice.side), exportName(slug(nameFor(opened)), style, 'frame', 'png'), 'image/png'); setExportNote('Saved this frame.') } catch (e) { setExportNote(`Not saved: ${(e as Error).message}`) }
+    try { download(await frameOf(st, canvas.current, st.time, choice.side), exportName(fileBase, style, 'frame', 'png', 'scene'), 'image/png'); setExportNote('Saved this frame.') } catch (e) { setExportNote(`Not saved: ${(e as Error).message}`) }
   }
   const saveLoop = async () => {
     const st = stage.current
@@ -564,51 +565,23 @@ export function SceneCreatorNext() {
     st.pause(); setExporting(0); setExportNote('')
     try {
       const bytes = await loopOf(st, canvas.current, shown.loop, choice, (share) => { setExporting(share); return !stopExport.current })
-      if (bytes) { download(bytes, exportName(slug(nameFor(opened)), style, 'loop', choice.kind), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the loop: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
+      if (bytes) { download(bytes, exportName(fileBase, style, 'loop', choice.kind, 'scene'), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the loop: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
     } catch (e) { setExportNote(`The loop could not be exported: ${(e as Error).message}.${choice.kind === 'mp4' ? ' An animated PNG may work where a video does not.' : ''}`) }
     setExporting(undefined)
     st.frame(at)
     if (!offscreen) st.play()
   }
 
-  // --- a camera path: views kept as stops, flown through smoothly (cameraPath.ts) ---
-  const [stops, setStops] = useState<Orbit[]>([])
-  const [leg, setLeg] = useState(3)
-  const [flying, setFlying] = useState(false)
-  const pathLength = pathSeconds(stops.length, leg)
-  // the stage's view is a zoom on an orthographic camera; a stop keeps it as a distance, so a zoom on the path feels even
-  const orbitNow = (): Orbit | undefined => {
+  // --- a camera path: views kept as stops, flown through smoothly (diorama/PathControls.tsx) ---
+  const savePath = async (seconds: number, fly: (u: number) => void) => {
     const st = stage.current
-    if (!st) return undefined
-    const v = st.view
-    return { target: [...v.target] as Vec3, azimuth: v.azimuth, elevation: v.elevation, distance: shown.orbit.distance / v.zoom }
-  }
-  const showOrbit = (o: Orbit) => stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, zoom: shown.orbit.distance / o.distance })
-  useEffect(() => setStops([]), [opened])
-  useEffect(() => {
-    if (!flying || stops.length < 2) return
-    const start = performance.now()
-    let raf = 0
-    const tick = () => {
-      const u = (performance.now() - start) / 1000 / pathLength
-      showOrbit(pathAt(stops, Math.min(1, u)))
-      if (u >= 1) { setFlying(false); return }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flying, stops, pathLength])
-  const savePath = async () => {
-    const st = stage.current
-    if (!st || !canvas.current || exporting !== undefined || stops.length < 2) return
+    if (!st || !canvas.current || exporting !== undefined) return
     const at = st.time, view = st.view
-    setFlying(false)
     stopExport.current = false
     st.pause(); setExporting(0); setExportNote('')
     try {
-      const bytes = await flightOf(st, canvas.current, pathLength, at, choice, (u) => showOrbit(pathAt(stops, u)), (share) => { setExporting(share); return !stopExport.current })
-      if (bytes) { download(bytes, exportName(slug(nameFor(opened)), style, 'path', choice.kind), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the flight: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
+      const bytes = await flightOf(st, canvas.current, seconds, at, choice, fly, (share) => { setExporting(share); return !stopExport.current })
+      if (bytes) { download(bytes, exportName(fileBase, style, 'path', choice.kind, 'scene'), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the flight: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
     } catch (e) { setExportNote(`The flight could not be exported: ${(e as Error).message}.${choice.kind === 'mp4' ? ' An animated PNG may work where a video does not.' : ''}`) }
     setExporting(undefined)
     st.setView(view)
@@ -659,8 +632,8 @@ export function SceneCreatorNext() {
       }
       const name = project.name
       const rig = sceneRig(name, pieces.map((b, i) => ({ name: i ? shown.items[i]?.name ?? 'prop' : 'land', blobs: b.blobs, skin: b.skin, skeleton: b.skeleton })), cp.loop, pose)
-      download(writeRiggedGlb(rig), `${slug(name)}.glb`, 'model/gltf-binary')
-      setExportNote(`Saved ${slug(name)}.glb: ${rig.blobs.count.toLocaleString('en-US')} blobs on ${rig.skeleton.count} bones, with its ${cp.loop}-second loop.`)
+      download(writeRiggedGlb(rig), `scene-${slug(name)}.glb`, 'model/gltf-binary')
+      setExportNote(`Saved scene-${slug(name)}.glb: ${rig.blobs.count.toLocaleString('en-US')} blobs on ${rig.skeleton.count} bones, with its ${cp.loop}-second loop.`)
     } catch (e) {
       setExportNote(e instanceof RangeError ? e.message : `The scene could not be saved for the engine: ${(e as Error).message}`)
       if (!(e instanceof RangeError)) console.warn(e)
@@ -1154,26 +1127,7 @@ export function SceneCreatorNext() {
                     <Button small onClick={saveFrame} disabled={exporting !== undefined || !on.current}>Save this frame</Button>
                   </div>
                 </div>
-                <div className="grid gap-2" data-testid="creator-next-path">
-                  <h2 className="text-sm font-semibold text-ink">Camera path</h2>
-                  <p className="text-xs text-ink-faint">Keep views as stops; the camera flies smoothly from one to the next while the scene plays.</p>
-                  {stops.length > 0 && (
-                    <ol className="flex flex-wrap gap-1.5" data-testid="creator-next-stops">
-                      {stops.map((o, i) => (
-                        <li key={i} className="flex items-center gap-1">
-                          <Chip small onClick={() => { setFlying(false); showOrbit(o) }}>Stop {i + 1}</Chip>
-                          <Button small aria-label={`Remove stop ${i + 1}`} title={`Remove stop ${i + 1}`} disabled={exporting !== undefined} onClick={() => setStops((all) => all.filter((_, k) => k !== i))}>×</Button>
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    <Button small disabled={stops.length >= MAX_STOPS || exporting !== undefined || !on.current} onClick={() => { const o = orbitNow(); if (o) setStops((all) => [...all, o]) }} data-testid="creator-next-add-stop">Add this view</Button>
-                    <Button small disabled={stops.length < 2 || exporting !== undefined} onClick={() => setFlying((f) => !f)} data-testid="creator-next-play-path">{flying ? 'Stop' : 'Play the path'}</Button>
-                    <Button small disabled={stops.length < 2 || exporting !== undefined || !on.current} onClick={() => void savePath()} data-testid="creator-next-save-path">Export the path</Button>
-                  </div>
-                  {stops.length >= 2 && <Slider label="Between stops" value={leg} min={1} max={8} step={0.5} format={(v) => `${v} s`} hint={`The whole path takes ${pathLength} seconds.`} onChange={setLeg} />}
-                </div>
+                <PathControls stage={() => stage.current} distance={shown.orbit.distance} ready={!!on.current} busy={exporting !== undefined} resetKey={opened} prefix="creator-next" onExport={(seconds, fly) => void savePath(seconds, fly)} />
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">For the engine</h2>
                   <div><Button small disabled={!project || rigging} onClick={() => void saveForEngine()} data-testid="creator-next-engine">{rigging ? 'Saving…' : 'Save for the engine'}</Button></div>

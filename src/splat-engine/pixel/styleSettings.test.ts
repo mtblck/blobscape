@@ -36,3 +36,22 @@ test('a value is laid on the style where its setting says, and the style itself 
   assert.equal((styleWith(halftone, { 'look.screen.dot': 99 }).look!.screen as { dot: number }).dot, 10)
   assert.equal(styleWith(halftone, { 'look.screen.dot': 'big' }), halftone)
 })
+
+test('a color in a list is changed alone, and the list stays a list', () => {
+  const riso = pixelStyle('riso'), before = JSON.stringify(riso)
+  const at = pixelStyleSettings(riso).map((s) => s.at)
+  assert.ok(at.includes('look.screen.inks.0') && at.includes('look.screen.inks.2'))
+  const out = styleWith(riso, { 'look.screen.inks.1': [0, 1, 0] })
+  const inks = (out.look!.screen as unknown as { inks: readonly number[][] }).inks
+  assert.ok(Array.isArray(inks))
+  assert.deepEqual(inks[1], [0, 1, 0])
+  assert.deepEqual(inks[0], (riso.look!.screen as unknown as { inks: readonly number[][] }).inks[0])
+  assert.equal(inks.length, 3)
+  assert.equal(JSON.stringify(riso), before)
+  const knit = pixelStyleSettings(pixelStyle('knit')).map((s) => s.at)
+  assert.ok(knit.includes('look.screen.yarns.0') && knit.includes('look.screen.yarns.2'))
+  // Inked names its one ink; plain pixel art does not
+  assert.ok(pixelStyleSettings(pixelStyle('inked')).some((s) => s.at === 'look.lines.ink'))
+  assert.ok(!pixelStyleSettings(pixelStyle('pixel')).some((s) => s.at === 'look.lines.ink'))
+  assert.deepEqual(styleWith(pixelStyle('inked'), { 'look.lines.ink': [1, 0, 0] }).look!.lines!.ink, [1, 0, 0])
+})

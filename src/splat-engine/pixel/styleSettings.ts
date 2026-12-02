@@ -46,20 +46,20 @@ const SCREEN: Record<string, PixelSetting[]> = {
   blueprint: [px('look.screen.grid', 'Grid', 6, 30), share('look.screen.fill', 'Light and dark wash'), color('look.screen.paper', 'Paper'), color('look.screen.ink', 'Lines')],
   wash: [px('look.screen.bleed', 'Edges run', 0, 8, 0.5), share('look.screen.edges', 'Dark edges'), share('look.screen.grain', 'Paper grain'), share('look.screen.strength', 'Paint strength'), share('look.screen.pencil', 'Pen line'), color('look.screen.paper', 'Paper'), color('look.screen.line', 'Line')],
   neon: [px('look.screen.reach', 'Light reaches', 3, 20), share('look.screen.glow', 'Glow', 2), share('look.screen.body', 'Bodies', 0.6), count('look.screen.pace', 'Light runs', 0, 3, 0.25, 'How fast the brightness runs along the tubes; 0 holds it still.'), color('look.screen.ground', 'Behind')],
-  knit: [px('look.screen.stitch', 'Stitch size', 4, 14), toggle('look.screen.snow', 'Snow dots')],
+  knit: [px('look.screen.stitch', 'Stitch size', 4, 14), toggle('look.screen.snow', 'Snow dots'), color('look.screen.yarns.0', 'Body yarn'), color('look.screen.yarns.1', 'Pattern yarn'), color('look.screen.yarns.2', 'Second pattern yarn')],
   glitch: [share('look.screen.bursts', 'Bursts'), share('look.screen.strength', 'Strength'), px('look.screen.split', 'Color split', 0, 3, 0.25), share('look.screen.blocks', 'Broken blocks'), count('look.screen.pace', 'Steps a second', 2, 16, 1)],
   anaglyph: [
     px('look.screen.depth', 'Depth', 0, 24), share('look.screen.pop', 'Comes out of the screen'),
     { at: 'look.screen.colors', label: 'Colors', kind: 'choice', options: [{ id: 'balanced', label: 'Balanced' }, { id: 'full', label: 'Full color' }, { id: 'half', label: 'Half color' }, { id: 'gray', label: 'Gray' }] },
   ],
-  riso: [share('look.screen.grain', 'Grain'), share('look.screen.shift', 'Off register', 3), share('look.screen.strength', 'Ink strength'), color('look.screen.paper', 'Paper')],
+  riso: [share('look.screen.grain', 'Grain'), share('look.screen.shift', 'Off register', 3), share('look.screen.strength', 'Ink strength'), color('look.screen.inks.0', 'First ink'), color('look.screen.inks.1', 'Second ink'), color('look.screen.inks.2', 'Third ink'), color('look.screen.paper', 'Paper')],
   lino: [share('look.screen.cut', 'How much is cut away'), px('look.screen.gouge', 'Gouge width', 2, 12), share('look.screen.chatter', 'Flecks left'), color('look.screen.ink', 'Ink'), color('look.screen.paper', 'Paper')],
   pencil: [px('look.screen.spacing', 'Line spacing', 2, 10), share('look.screen.soft', 'Smudged'), share('look.screen.lines', 'Outlines'), share('look.screen.color', 'Their own colors'), color('look.screen.lead', 'Lead'), color('look.screen.paper', 'Paper')],
   crossstitch: [px('look.screen.stitch', 'Stitch size', 4, 14), count('look.screen.shades', 'Shades a color', 2, 8), toggle('look.screen.fill', 'Stitch the sky too'), color('look.screen.cloth', 'Cloth')],
   chalk: [px('look.screen.width', 'Chalk width', 0.5, 4, 0.25), share('look.screen.fill', 'Rubbed in'), share('look.screen.color', 'Colored chalk'), color('look.screen.board', 'Board')],
 }
 
-/** Where a path leads in a style, over what a stage starts with (a style only says what it changes). */
+/** Where a path leads in a style, over what a stage starts with (a style only says what it changes). A name that is a number picks from a list (`look.screen.inks.0`). */
 function read(style: PixelStyle, at: string): unknown {
   const [top, ...rest] = at.split('.')
   let v: unknown = top === 'light' ? { ...DEFAULT_LIGHT, ...(style.light ?? {}) } : { ...DEFAULT_LOOK, ...(style.look ?? {}) }
@@ -91,7 +91,11 @@ export function pixelStyleSettings(style: PixelStyle): PixelSetting[] {
     if (s.kind === 'lino' && s.under > 0) out.push(share('look.screen.under', 'Second block'), color('look.screen.underInk', 'Second ink'))
   }
   // lines, wherever the style draws through the shared line system and no screen draws its own
-  if (!look.cutout && !(s && s.kind !== 'crt' && s.kind !== 'glitch')) out.push(...LINES)
+  if (!look.cutout && !(s && s.kind !== 'crt' && s.kind !== 'glitch')) {
+    out.push(...LINES)
+    // one ink for every line, where the style names one (Inked); otherwise lines are a darker shade of what they are on
+    if (read(style, 'look.lines.ink') !== undefined) out.push(color('look.lines.ink', 'Line ink'))
+  }
   if ((look.halo ?? DEFAULT_LOOK.halo) > 0) out.push(GLOW)
   return out
 }
@@ -129,7 +133,8 @@ export function styleWith(style: PixelStyle, values: PixelStyleValues | undefine
     for (let i = 1; i < path.length - 1; i++) {
       // a branch the style leaves to the stage's defaults (the lines of plain pixel art) starts from those
       const from = o[path[i]] ?? (read(style, path.slice(0, i + 1).join('.')) as object | undefined) ?? {}
-      o = o[path[i]] = { ...(from as object) } as Record<string, unknown>
+      // a list (a screen's inks or yarns) is copied as a list, so one of its colors can be changed
+      o = o[path[i]] = (Array.isArray(from) ? [...from] : { ...(from as object) }) as Record<string, unknown>
     }
     o[path[path.length - 1]] = v
   }

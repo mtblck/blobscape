@@ -8,7 +8,8 @@ import { href } from './routes.ts'
 import { ScenePicker } from './diorama/ScenePicker.tsx'
 import { stepped } from './diorama/pick.ts'
 import { ShareDialog } from './diorama/ShareDialog.tsx'
-import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
+import { download, flightOf, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
+import { PathControls } from './diorama/PathControls.tsx'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { PALETTES } from './diorama/scene.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
@@ -123,7 +124,7 @@ export function DioramaNext() {
   const [zoom, setZoom] = useState(() => (askedView.current ? Math.max(0.5, Math.min(4, askedView.current[2])) : 1))
   const [sharing, setSharing] = useState<string>()
   const [choice, setChoice] = useState<NextExportChoice>({ kind: 'mp4', fps: 24, side: 1080 })
-  const [exporting, setExporting] = useState<{ share: number } | undefined>()
+  const [exporting, setExporting] = useState<{ share: number; what?: 'path' } | undefined>()
   const [exportNote, setExportNote] = useState('')
   const stopExport = useRef(false)
   const [drag, setDrag] = useState<'pan' | 'turn'>('turn')
@@ -499,6 +500,25 @@ export function DioramaNext() {
     if (was && !offscreen) st.play()
   }
 
+  // a flight along the camera path (diorama/PathControls.tsx), the scene playing on as the camera flies
+  const savePath = async (seconds: number, fly: (u: number) => void) => {
+    const st = stage.current
+    if (!st || !canvas.current || exporting) return
+    const was = playing, at = st.time, view = st.view
+    stopExport.current = false
+    st.pause(); setExporting({ share: 0, what: 'path' }); setExportNote('')
+    try {
+      const bytes = await flightOf(st, canvas.current, seconds, at, { ...choice, side: exportSide || 1 }, fly, (share) => { setExporting({ share, what: 'path' }); return !stopExport.current })
+      if (bytes) { download(bytes, exportName(which, styleId, 'path', choice.kind), choice.kind === 'mp4' ? 'video/mp4' : 'image/png'); setExportNote(`Saved the flight: ${(bytes.length / 1e6).toFixed(1)} MB.`) } else setExportNote('Stopped.')
+    } catch (e) {
+      setExportNote(`The flight could not be exported: ${(e as Error).message}.${choice.kind === 'mp4' ? ' An animated PNG may work where a video does not.' : ''}`)
+    }
+    setExporting(undefined)
+    st.setView(view)
+    st.frame(at)
+    if (was && !offscreen) st.play()
+  }
+
   const lit = style.light !== null
   const base = { ...DEFAULT_LIGHT, ...(style.light ?? {}) }
   const sunFrom = turned((timeNow && timeOf(timeNow).sunWay) || diorama.sun || [-0.45, 0.75, 0.5])
@@ -557,7 +577,7 @@ export function DioramaNext() {
                 <Button small onClick={saveFrame} disabled={!!exporting || !shownId}>Save this frame</Button>
                 <Button small onClick={share}>Share</Button>
               </div>
-              <p role="status" className="text-xs text-ink-faint empty:hidden">{exporting ? `Drawing the loop: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
+              <p role="status" className="text-xs text-ink-faint empty:hidden">{exporting ? `${exporting.what === 'path' ? 'Drawing the flight' : 'Drawing the loop'}: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
             </div>
           </ViewPopup>
         }
@@ -629,14 +649,14 @@ export function DioramaNext() {
                     <Select testId="diorama-next-styles" value={styleId} onChange={setStyleId} options={GROUPS.map((g) => ({ label: g.label, options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i]).map((x) => ({ id: x.id, label: x.label })) }))} />
                   </Field>
                   <p className="text-xs text-ink-faint">{style.about}</p>
+                  <Field label="Pixel size">
+                    <Select value={String(size)} onChange={(p) => setSize(Number(p))} options={[1, 2, 3, 4].map((p) => ({ id: String(p), label: `${p}×` }))} />
+                  </Field>
                 </div>
                 <div className="grid gap-2" data-testid="diorama-next-settings">
                   {pixelStyleSettings(plain).map((s) => <SettingControl key={`${styleId} ${s.at}`} setting={s} value={mine?.[s.at] ?? pixelSettingStart(plain, s)} onChange={(v) => setOne(s.at, v)} />)}
                   {mine && Object.keys(mine).length > 0 && <div><Button small onClick={() => setStyleValues((all) => ({ ...all, [styleId]: {} }))}>Back to how {plain.label} starts</Button></div>}
                 </div>
-                <Field label="Pixel size">
-                  <Select value={String(size)} onChange={(p) => setSize(Number(p))} options={[1, 2, 3, 4].map((p) => ({ id: String(p), label: `${p}×` }))} />
-                </Field>
                 <div className="grid gap-2">
                   <Field label="Palette">
                     <Select testId="diorama-next-palette" value={theme} onChange={setTheme} options={[{ id: 'none', label: 'Full color' }, ...PALETTES.filter((x) => x.id !== 'none' && x.colors.length).map((x) => ({ id: x.id, label: x.label }))]} />
@@ -674,8 +694,9 @@ export function DioramaNext() {
                       ? <Button small onClick={() => { stopExport.current = true }}>Stop</Button>
                       : <Button small primary onClick={saveLoop} disabled={!shownId} data-testid="diorama-next-save-loop">Export the loop</Button>}
                   </div>
-                  <p className="text-xs text-ink-faint" role="status" data-testid="diorama-next-export-note">{exporting ? `Drawing the loop: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
+                  <p className="text-xs text-ink-faint" role="status" data-testid="diorama-next-export-note">{exporting ? `${exporting.what === 'path' ? 'Drawing the flight' : 'Drawing the loop'}: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
                 </div>
+                <PathControls stage={() => stage.current} distance={diorama.views[0].orbit.distance} ready={!!shownId} busy={!!exporting} resetKey={shownId} prefix="diorama-next" onExport={(seconds, fly) => void savePath(seconds, fly)} />
                 <div className="grid gap-2">
                   <Field label="As a 3D model">
                     <Select value={model.shape} onChange={(v) => setModel({ ...model, shape: v as typeof model.shape })} options={[{ id: 'blocks', label: 'Blocks' }, { id: 'smooth', label: 'Smooth' }]} />
