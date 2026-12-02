@@ -490,7 +490,10 @@ uniform vec3 uHazeRange;
 uniform int uWindows;
 uniform vec4 uWinAt[4], uWinHalf[4];
 uniform vec3 uWinColor[4];
-uniform sampler2D uSim;
+uniform sampler2D uSim, uBase;
+uniform float uHasBase;
+// the water's height in a cell: what the stage stepped itself, over what the scene's own water was worked out to be
+float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
 uniform vec4 uWaterGrid;
 uniform vec2 uWaterCells;
 uniform float uWaterLevel, uCaustics, uRipple;
@@ -652,8 +655,8 @@ void main() {
       vec2 at = (w.xz + uSunWay.xz * ((uWaterLevel - w.y) / uSunWay.y) - uWaterGrid.xy) / uWaterGrid.z;
       if (all(greaterThan(at, vec2(1.))) && all(lessThan(at, uWaterCells - 1.))) {
         vec2 uv = at / uWaterCells, e = 1. / uWaterCells;
-        float h = texture(uSim, uv).r;
-        float curve = texture(uSim, uv + vec2(e.x, 0.)).r + texture(uSim, uv - vec2(e.x, 0.)).r + texture(uSim, uv + vec2(0., e.y)).r + texture(uSim, uv - vec2(0., e.y)).r - 4. * h;
+        float h = waterH(uv);
+        float curve = waterH(uv + vec2(e.x, 0.)) + waterH(uv - vec2(e.x, 0.)) + waterH(uv + vec2(0., e.y)) + waterH(uv - vec2(0., e.y)) - 4. * h;
         sun *= clamp(1. - curve * uRipple * uCaustics / uWaterGrid.z, 0.35, 3.);
       }
     }
@@ -753,7 +756,9 @@ const WATER_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
-uniform sampler2D uLit, uDepthMap, uSim, uWet;
+uniform sampler2D uLit, uDepthMap, uSim, uWet, uBase;
+uniform float uHasBase;
+float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
 uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
 uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
 uniform vec2 uHalf, uWaterCells;
@@ -805,8 +810,8 @@ void main() {
     return;
   }
   vec2 uv = g / uWaterCells, e = 1. / uWaterCells;
-  float h = texture(uSim, uv).r;
-  float hx = texture(uSim, uv + vec2(e.x, 0.)).r - texture(uSim, uv - vec2(e.x, 0.)).r, hz = texture(uSim, uv + vec2(0., e.y)).r - texture(uSim, uv - vec2(0., e.y)).r;
+  float h = waterH(uv);
+  float hx = waterH(uv + vec2(e.x, 0.)) - waterH(uv - vec2(e.x, 0.)), hz = waterH(uv + vec2(0., e.y)) - waterH(uv - vec2(0., e.y));
   vec3 n = normalize(vec3(-hx, 2. * uWaterGrid.z / uRipple, -hz));
   float through = min(bed - top, 4.);
   // what is under, read a whole number of pixels aside by the ripple's slope and the water's depth
@@ -836,6 +841,15 @@ void main() {
     float deep = (bed - top) * -uFwd.y;
     float edge = 1. - smoothstep(0., uFoam * (1. + clamp(h / max(uFoam, 1e-4) * 4., -0.6, 1.5)), deep);
     c = mix(c, vec3(0.86, 0.92, 0.94), edge * 0.7);
+  }
+  // foam the scene's own water gathered where waves break on what stands in it: laid in lace, not as a flat white
+  if (uHasBase > 0.) {
+    float froth = texture(uBase, uv).g;
+    if (froth > 0.01) {
+      vec2 cellAt = g * 3.;
+      float lace = fract(sin(dot(floor(cellAt), vec2(12.9898, 78.233))) * 43758.5453);
+      c = mix(c, vec3(0.9, 0.95, 0.96), clamp(froth * (0.55 + 0.9 * lace), 0., 0.92));
+    }
   }
   // what glows under the water is seen through it: little of its halo comes up
   color = vec4(toDisplay(c), lit.a * keep * 0.25);
@@ -1162,6 +1176,10 @@ export class SurfelView {
   private readonly still: WebGLTexture
   private looseCount = 0
   private mark_: WebGLSync | null = null
+  private base!: WebGLTexture
+  private hasBase = false
+  private baseData = new Float32Array(0)
+  private baseSize = [0, 0]
   private waited = 0
   private looseRows = 0
   private readonly cut: WebGLProgram
@@ -1230,6 +1248,8 @@ export class SurfelView {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, 2, 0, gl.RGBA, gl.FLOAT, new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
     this.cut = program(gl, FULL_VERT, CUT_FRAG)
     this.wet = this.texture()
+    this.base = this.texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array(2))
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
     this.vao = gl.createVertexArray()!
     gl.bindVertexArray(this.vao)
@@ -1377,8 +1397,31 @@ export class SurfelView {
   setWindows(w: WindowBeam[]) { this.windows = w.slice(0, 4) }
 
   /** Takes the scene's water, or none. Its surface starts flat. */
+  /**
+   * The scene's own water at this moment, worked out elsewhere (`SceneWater`: its swells, the wind's waves, the rain's
+   * rings, what swims in it), a height a cell and how much foam lies there: the surface drawn is this plus whatever the
+   * stage stepped itself (a tap's ring). `undefined` for none. The grid must be the water's own.
+   */
+  setWaterBase(heights?: Float32Array, foam?: Float32Array) {
+    const gl = this.gl, w = this.water
+    this.hasBase = !!(heights && w && heights.length === w.nx * w.nz)
+    if (!this.hasBase || !w || !heights) return
+    const n = w.nx * w.nz
+    if (this.baseData.length !== n * 2) this.baseData = new Float32Array(n * 2)
+    const d = this.baseData
+    for (let i = 0; i < n; i++) { d[i * 2] = heights[i]; d[i * 2 + 1] = foam ? foam[i] : 0 }
+    gl.bindTexture(gl.TEXTURE_2D, this.base)
+    // half floats can be read smoothly between cells everywhere, which whole floats cannot
+    if (this.baseSize[0] !== w.nx || this.baseSize[1] !== w.nz) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, w.nx, w.nz, 0, gl.RG, gl.FLOAT, d)
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+      this.baseSize = [w.nx, w.nz]
+    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w.nx, w.nz, gl.RG, gl.FLOAT, d)
+  }
+
   setWater(w?: WaterInfo) {
     const gl = this.gl
+    this.hasBase = false
     for (const t of this.simAt) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo) }
     this.simAt = []
     this.water = w
@@ -1627,6 +1670,10 @@ export class SurfelView {
     gl.activeTexture(gl.TEXTURE6)
     gl.bindTexture(gl.TEXTURE_2D, this.simAt[0]?.tex ?? this.wet)
     gl.uniform1i(this.u(p, 'uSim'), 6)
+    gl.activeTexture(gl.TEXTURE14)
+    gl.bindTexture(gl.TEXTURE_2D, this.base)
+    gl.uniform1i(this.u(p, 'uBase'), 14)
+    gl.uniform1f(this.u(p, 'uHasBase'), this.hasBase ? 1 : 0)
     gl.uniform1f(this.u(p, 'uCaustics'), w && look && this.simAt.length ? look.caustics : 0)
     if (w) {
       gl.uniform4f(this.u(p, 'uWaterGrid'), w.x0, w.z0, w.cell, 0)
@@ -1815,7 +1862,7 @@ export class SurfelView {
       const to = other()
       gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
       gl.useProgram(wp)
-      for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth], [2, 'uSim', this.simAt[0]?.tex ?? this.wet], [3, 'uWet', this.wet]] as const) {
+      for (const [i, name, t] of [[0, 'uLit', lit.tex], [1, 'uDepthMap', this.art.depth], [2, 'uSim', this.simAt[0]?.tex ?? this.wet], [3, 'uWet', this.wet], [7, 'uBase', this.base]] as const) {
         gl.activeTexture(gl.TEXTURE0 + i)
         gl.bindTexture(gl.TEXTURE_2D, t)
         gl.uniform1i(this.u(wp, name), i)
@@ -1837,6 +1884,7 @@ export class SurfelView {
       gl.uniform1f(this.u(wp, 'uMurk'), look.murk)
       gl.uniform1f(this.u(wp, 'uMirror'), look.mirror)
       gl.uniform1f(this.u(wp, 'uFoam'), look.foam)
+      gl.uniform1f(this.u(wp, 'uHasBase'), this.hasBase ? 1 : 0)
       gl.uniform3fv(this.u(wp, 'uBody'), w.body)
       gl.uniform3fv(this.u(wp, 'uSkyUp'), w.sky)
       gl.uniform3fv(this.u(wp, 'uSkyLow'), w.horizon)

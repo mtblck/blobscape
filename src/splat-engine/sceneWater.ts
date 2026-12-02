@@ -390,6 +390,15 @@ export class SceneWater {
    * and colored for that eye. `mirror` is a picture of what the water mirrors (`SplatMirror`), `lights` the lamps
    * whose glints it catches. Hand `surface` to `SplatWorld.reshape` (or `Stage.reshape`) afterward.
    */
+  /**
+   * The water at a moment for a renderer that draws the surface itself (the pixel renderer): its heights (`water.h`)
+   * and foam (`foam`) are set and its spray thrown, and the surface's own blobs are left alone.
+   */
+  at(t: number) {
+    this.set(t)
+    if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, this.plan.level)
+  }
+
   show(t: number, eye: ArrayLike<number>, { mirror = null, lights = [] }: { mirror?: MirrorImage | null; lights?: readonly PointLight[] } = {}) {
     const p = this.plan
     this.set(t)

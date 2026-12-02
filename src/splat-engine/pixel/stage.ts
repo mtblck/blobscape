@@ -204,6 +204,7 @@ export class PixelStage {
   private changed = new Set<LooseActor>()
   private looseTick = 0
   private last = 0
+  private field: { heights: Float32Array; foam?: Float32Array } | undefined
   private swing = 0
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
@@ -245,6 +246,8 @@ export class PixelStage {
     this.hostDim = [1, 1, 1]
     // loose things belong to the scene that was on show: another scene starts with none until its player hands its own over
     if (!keepView) { this.extras = []; this.loose = new Float32Array(0) }
+    // and so does the water handed in: the next scene's player hands its own
+    this.field = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
@@ -345,6 +348,18 @@ export class PixelStage {
     // set every frame by what plays a scene: only a change asks for another frame
     if (was === haze || (was && haze && was.from === haze.from && was.to === haze.to && was.color.every((c, i) => c === haze.color[i]))) return
     this.haze = haze
+    this.dirty = true
+  }
+
+  /**
+   * The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open
+   * sea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's
+   * grid, and how much foam lies there. The stage draws its surface from this, with a tap's rings stepped over it, and
+   * no longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones
+   * may be handed in every frame as they change. `undefined` goes back to the stage's own water.
+   */
+  setWaterField(field: { heights: Float32Array; foam?: Float32Array } | undefined) {
+    this.field = field
     this.dirty = true
   }
 
@@ -531,10 +546,13 @@ export class PixelStage {
     if (wi && at === undefined && this.playing) {
       const dt = Math.min(0.1, (now - this.lastDrawn) / 1000)
       // rain rings the water: drops a second over the whole of it, landing on wet cells
-      for (let n = (fall?.kind === 'rain' ? fall.amount * RINGS : 0) * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) this.drops.push(d) }
-      v.stepWater(dt, sk ? pressing(wi, sk) : [], this.drops.splice(0))
+      // with the scene's own water handed in (`setWaterField`), that has the rain's rings and what swims already: the stage steps only a tap's ring over it
+      const own = !this.field
+      if (own) for (let n = (fall?.kind === 'rain' ? fall.amount * RINGS : 0) * dt + Math.random(); n >= 1; n--) { const d = rainDrop(wi, Math.random); if (d) this.drops.push(d) }
+      v.stepWater(dt, own && sk ? pressing(wi, sk) : [], this.drops.splice(0))
     }
     this.lastDrawn = now
+    v.setWaterBase(this.field?.heights, this.field?.foam)
     v.draw(w, h, s.origin, b, unit, {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes, clay: o.clay ? { ...o.clay, frame: o.hold > 0 ? Math.round(t * o.hold) : 0 } : undefined,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,

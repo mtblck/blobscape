@@ -53,6 +53,11 @@ export interface PlayerOptions {
   weather?: boolean | SceneWeather | null
   /** Whether clouds stand over the scene (true when left out) or only what falls is drawn. */
   overhead?: boolean
+  /**
+   * False where the host draws the water's surface itself from the water's own heights (the pixel renderer): the
+   * surface's blobs are then not among the extras, and `wet` sets the heights, the foam and the spray without shading them.
+   */
+  surface?: boolean
   /** The sky effect behind the scene, if any. */
   skyEffect?: SkyEffectId
   /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
@@ -138,13 +143,15 @@ export class ScenePlayer {
   private readonly own: number
   private readonly opts: { floats: boolean; pokes: boolean; lights: boolean; steps?: PlayerSteps }
   private pileClock = 0
+  private readonly drawsSurface: boolean
   private readonly outdoor: number[]
   private fireClock = 0
   private out = 0
 
   /** `built` is the scene's cut, of which only its bones are asked. */
-  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, beams, clouds, floats = true, pokes = true, lights = true, steps }: PlayerOptions = {}) {
+  constructor(scene: PlayedScene, built: Pick<Built, 'skeleton'>, { dressed = scene, weather = false, overhead = true, skyEffect, water, fire, beams, clouds, floats = true, pokes = true, lights = true, surface = true, steps }: PlayerOptions = {}) {
     this.opts = { floats, pokes, lights, steps }
+    this.drawsSurface = surface
     this.scene = scene
     this.dressed = dressed
     // a scene's water is drawn by blobs of its own, in the same world: they move with the water, not with a bone
@@ -181,7 +188,7 @@ export class ScenePlayer {
     this.own = clouds ?? ownClouds(scene)
     this.pokes = new Pokes(built.skeleton)
     const w = this.water
-    this.extras = [...(w ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []), ...(this.effect ? [this.effect.actor] : [])]
+    this.extras = [...(w && surface ? [w.surface] : []), ...(w?.spray ? [w.spray] : []), ...(this.fire ? [this.fire.actor] : []), ...(this.beams ? [this.beams.actor] : []), ...(this.weather?.actors ?? []), ...(this.effect ? [this.effect.actor] : [])]
   }
 
   /**
@@ -276,8 +283,8 @@ export class ScenePlayer {
   wet(t: number, eye: readonly [number, number, number], host: PlayerHost, mirror: MirrorImage | null = null) {
     const pond = this.water
     if (!pond) return
-    pond.show(t, eye as [number, number, number], { mirror })
-    host.reshape(pond.surface)
+    if (!this.drawsSurface) pond.at(t)
+    else { pond.show(t, eye as [number, number, number], { mirror }); host.reshape(pond.surface) }
     if (pond.spray) host.reshape(pond.spray)
   }
 }
