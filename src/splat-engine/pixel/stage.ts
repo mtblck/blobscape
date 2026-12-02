@@ -204,6 +204,9 @@ export class PixelStage {
   private changed = new Set<LooseActor>()
   private looseTick = 0
   private last = 0
+  private swing = 0
+  private haze: { color: Vec3; from: number; to: number } | undefined
+  private hazeAt = 0
   private loose = new Float32Array(0)
   private hostLights: Lamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
@@ -324,6 +327,27 @@ export class PixelStage {
     this.dirty = true
   }
 
+  /**
+   * Rocks the view `degrees` to either side of where it stands, once every loop (0 holds it still). Fine detail lands
+   * on new pixels at every angle, so a rocking view shimmers where a still one does not: a page offers it, never forces it.
+   */
+  setSwing(degrees: number) {
+    this.swing = degrees
+    this.dirty = true
+  }
+
+  /**
+   * Haze: what lies far off fades into `color` (linear, 0 to 1), from `from` to `to` units past the view's target along
+   * the way it looks (negative for nearer than the target). `undefined` for clear air. Fog is this, brought close.
+   */
+  setHaze(haze: { color: Vec3; from: number; to: number } | undefined) {
+    const was = this.haze
+    // set every frame by what plays a scene: only a change asks for another frame
+    if (was === haze || (was && haze && was.from === haze.from && was.to === haze.to && was.color.every((c, i) => c === haze.color[i]))) return
+    this.haze = haze
+    this.dirty = true
+  }
+
   /** Slides the view by CSS pixels across and down the picture, as a drag does. */
   pan(dx: number, dy: number) {
     const px = this.pixel()
@@ -428,6 +452,7 @@ export class PixelStage {
       lamps: l.lamps > 0 ? (this.hostLights ?? p.lights?.(t) ?? []).map((x) => ({ ...x, color: x.color.map((c) => c * l.lamps) })) : [],
       glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
+      haze: this.haze ? { ...this.haze, at: this.hazeAt } : undefined,
     }
   }
 
@@ -438,12 +463,15 @@ export class PixelStage {
     const px = this.pixel()
     const w = Math.ceil(el.clientWidth / px) + 2, h = Math.ceil(el.clientHeight / px) + 2
     const unit = p.view.height / (el.clientHeight / px) / this.at.zoom
-    const iso: IsoView = { target: this.at.target, azimuth: this.at.azimuth, elevation: this.at.elevation, unit }
-    const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
     const sk = this.skeleton, now = performance.now()
     // paused, the scene holds the moment it was last drawn at
     const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : this.last)
     this.last = live
+    // the view rocks to either side once a loop, where it is asked to: by the scene's own time, so a loop still joins
+    const rocked = this.at.azimuth + (this.swing ? Math.sin((live / p.loop) * Math.PI * 2) * this.swing : 0)
+    const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit }
+    const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
+    this.hazeAt = this.at.target[0] * b.fwd[0] + this.at.target[1] * b.fwd[1] + this.at.target[2] * b.fwd[2]
     // stop motion holds the scene on whole frames
     const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
     if (sk) {

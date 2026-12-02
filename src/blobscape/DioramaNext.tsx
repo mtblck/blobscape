@@ -2,7 +2,7 @@ import { OPEN } from '../splat-engine/setting.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Chip, Field, Slider, Toggle } from '../shared/ui.tsx'
-import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
+import { TAB_SECTIONS, ViewPopup, Workbench } from '../shared/Workbench.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import { ScenePicker } from './diorama/ScenePicker.tsx'
@@ -12,7 +12,7 @@ import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './d
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { PALETTES } from './diorama/scene.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
-import { OPENED, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
+import { OPENED, meshScene, type OpenedMesh, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
 import { TransitionOverlay } from './diorama/transitionOverlay.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
 import type { SceneDoc } from '../splat-engine/sceneDoc.ts'
@@ -84,10 +84,12 @@ export function DioramaNext() {
   const offscreen = params.get('offscreen') === '1'
   const [which, setWhich] = useState(() => DIORAMAS.find((d) => d.id === params.get('scene'))?.id ?? DIORAMAS[0].id)
   // a scene opened from a file (a description as .json): it stays in the page, never in the address
-  const [opened, setOpened] = useState<{ doc: SceneDoc; scene: Diorama }>()
+  const [opened, setOpened] = useState<{ doc?: SceneDoc; mesh?: OpenedMesh; scene: Diorama }>()
   const scenes = useMemo(() => (opened ? [...DIORAMAS, opened.scene] : DIORAMAS), [opened])
   const diorama = scenes.find((d) => d.id === which) ?? DIORAMAS[0]
-  const openDoc = which === OPENED ? opened?.doc : undefined
+  const openDoc = which === OPENED ? opened?.doc : undefined, openMesh = which === OPENED ? opened?.mesh : undefined
+  // the view rocks to either side once a loop, where the scene asks for it and the visitor turns it on
+  const [rock, setRock] = useState(() => params.get('rock') === '1')
   const [openNote, setOpenNote] = useState('')
   // how one scene gives way to the next (splat-core/transition.ts), or a plain cut; never under reduced motion
   const [transition, setTransition] = useState<TransitionKind | 'cut'>(() => { const q = params.get('transition'); return q === 'cut' ? 'cut' : TRANSITIONS.find((t) => t.id === q)?.id ?? TRANSITIONS[0].id })
@@ -179,7 +181,7 @@ export function DioramaNext() {
   // the cut, in a worker: the newest job's answer is the one kept
   useEffect(() => {
     const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
-    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, spacing: FINEST / by, time: timeNow, lamps: lampsOn }
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing: FINEST / by, time: timeNow, lamps: lampsOn }
     const began = performance.now()
     setFailed(undefined)
     setCutting({ seconds: 0 })
@@ -214,7 +216,7 @@ export function DioramaNext() {
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
-  }, [which, openDoc, by, timeNow, lampsOn])
+  }, [which, openDoc, openMesh, by, timeNow, lampsOn])
 
   // the sky eases to the weather asked for (at once as the page opens, off screen and under reduced motion)
   const begun = useRef(false)
@@ -245,6 +247,8 @@ export function DioramaNext() {
         // the backdrop is the sky of the moment
         const now = dressed.skyAt?.(t) ?? dressed.sky
         pixel.sky = [srgb(now[0]), srgb(now[1])]
+        // and the air: a scene's own haze, or the weather's, measured from the view's target so it stays put on the scene
+        st.setHaze(dressed.hazeAt ? dressed.hazeAt(pixel.view.distance) : dressed.haze)
       },
     }
     // the same cut, played anew: the view stays
@@ -278,6 +282,7 @@ export function DioramaNext() {
   }, [style, size, sun, timeNow, which, shownId])
   useEffect(() => { stage.current?.setPalette(PALETTES.find((x) => x.id === theme)?.colors as [number, number, number][] | undefined, themeBy) }, [theme, themeBy])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, shownId])
+  useEffect(() => { stage.current?.setSwing(rock && !calm ? diorama.swing : 0) }, [rock, diorama, shownId])
   useEffect(() => { if (!offscreen) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing, shownId])
 
   // The picture on show is kept over the view while the next scene is cut, and gives way to it by the rule picked
@@ -375,9 +380,24 @@ export function DioramaNext() {
   useEffect(() => () => { overlay.current?.dispose(); overlay.current = null }, [])
 
   // Open a file: a scene description (.json), checked as the old page checks one, then cut like any scene
-  const openFile = async (f: File | undefined) => {
+  const openFile = async (files: FileList | null) => {
+    const all = [...(files ?? [])], f = all.find((x) => /\.(obj|glb|json)$/i.test(x.name)) ?? all[0]
     if (!f) return
     try {
+      // a 3D model (.obj, with its .mtl if picked with it, or .glb): a scene of its own, turning on a plinth
+      if (!/\.json$/i.test(f.name)) {
+        setOpenNote(`Reading ${f.name}…`)
+        const { readMeshFile } = await import('../splat-engine/meshFile.ts')
+        const bytes = new Uint8Array(await f.arrayBuffer()), mtl = await all.find((x) => /\.mtl$/i.test(x.name))?.text()
+        const file = readMeshFile(f.name, bytes, mtl)
+        const images = await Promise.all(file.images.map((im) => decodeImage(im.bytes, im.mime).catch(() => ({ width: 1, height: 1, data: new Uint8ClampedArray([255, 255, 255, 255]) }))))
+        const mesh: OpenedMesh = { name: f.name, bytes, mtl, images }
+        const scene = meshScene(mesh)
+        setOpened({ mesh, scene })
+        setOpenNote(`Opened ${f.name}: ${(file.mesh.indices.length / 3).toLocaleString('en-US')} triangles. It stays on this device.`)
+        show(OPENED, [...DIORAMAS, scene])
+        return
+      }
       const { readScene, MOST_BYTES } = await import('./diorama/review.ts')
       const read = f.size > MOST_BYTES ? { doc: undefined, problems: [`file: over ${MOST_BYTES / 1000} KB, which no scene needs`] } : readScene(await f.text())
       if (!read.doc) { setOpenNote(`Not opened. ${read.problems.slice(0, 4).join('; ')}${read.problems.length > 4 ? `; and ${read.problems.length - 4} more` : ''}.`); return }
@@ -403,7 +423,7 @@ export function DioramaNext() {
     }
     // a model is made from a cut a little coarser than the old Finest whatever the detail on show, in cubes two cells
     // across: at Finest itself the bee came to 300,000 triangles and 26 MB, more than a file wants
-    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, spacing: FINEST * 1.5, time: timeNow, lamps: lampsOn, model: { shape: model.shape, cell: FINEST * 3 } }
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing: FINEST * 1.5, time: timeNow, lamps: lampsOn, model: { shape: model.shape, cell: FINEST * 3 } }
     worker.postMessage(job)
   }
 
@@ -452,7 +472,7 @@ export function DioramaNext() {
         <h1 ref={h1} tabIndex={-1} className="font-display text-4xl outline-none sm:text-5xl">Diorama</h1>
         <p className="max-w-xl text-lg text-ink-muted">
           Small scenes made of blobs, drawn sharp on the new pixel renderer. This page is being moved onto it:
-          opening a 3D model as a scene and the full screen export are still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
+          tap to poke is still on <a className="underline" href={href({ page: 'diorama' })}>today's Diorama</a>.
         </p>
       </header>
       <Workbench
@@ -482,6 +502,25 @@ export function DioramaNext() {
         }
         status={<span role="status" data-testid="diorama-next-status">{failed ? `Could not draw: ${failed}` : cutting ? waiting : note}</span>}
         tabsLabel="Options"
+        fullTools={
+          <ViewPopup label="Export" title="Export" testId="diorama-next-full-export">
+            <div className="grid gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                <Chip small active={choice.kind === 'mp4'} onClick={() => setChoice({ ...choice, kind: 'mp4' })}>Video (MP4)</Chip>
+                <Chip small active={choice.kind === 'png'} onClick={() => setChoice({ ...choice, kind: 'png', side: Math.min(choice.side, 720) })}>Animated PNG</Chip>
+                {EXPORT_RATES.map((f) => <Chip key={f} small active={choice.fps === f} onClick={() => setChoice({ ...choice, fps: f })}>{f} a second</Chip>)}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {exporting
+                  ? <Button small onClick={() => { stopExport.current = true }}>Stop</Button>
+                  : <Button small primary onClick={saveLoop} disabled={!shownId}>Export the loop</Button>}
+                <Button small onClick={saveFrame} disabled={!!exporting || !shownId}>Save this frame</Button>
+                <Button small onClick={share}>Share</Button>
+              </div>
+              <p role="status" className="text-xs text-ink-faint empty:hidden">{exporting ? `Drawing the loop: ${Math.round(exporting.share * 100)}%` : exportNote}</p>
+            </div>
+          </ViewPopup>
+        }
         footer={tour === undefined
           ? <div className="flex flex-wrap items-center gap-3"><Button small onClick={() => setTour(0)} data-testid="diorama-next-tour">How it's made</Button><span className="text-xs text-ink-faint">Five steps, shown on this scene.</span></div>
           : (
@@ -508,9 +547,9 @@ export function DioramaNext() {
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="cursor-pointer rounded border border-rule px-3 py-1 text-xs hover:border-ink-faint hover:bg-paper-sunk">
                       Open a file
-                      <input type="file" accept=".json,application/json" className="sr-only" data-testid="diorama-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
+                      <input type="file" multiple accept=".json,.obj,.mtl,.glb,application/json,model/gltf-binary" className="sr-only" data-testid="diorama-next-open" onChange={(e) => { void openFile(e.target.files).then(() => { e.target.value = '' }) }} />
                     </label>
-                    <span className="text-xs text-ink-faint" role="status" data-testid="diorama-next-open-note">{openNote || 'A scene description (.json), as docs/scene-descriptions.md says how to write.'}</span>
+                    <span className="text-xs text-ink-faint" role="status" data-testid="diorama-next-open-note">{openNote || 'A scene description (.json), or a 3D model (.glb, or .obj with its .mtl) to stand on a plinth.'}</span>
                   </div>
                 </div>
                 <>
@@ -652,6 +691,10 @@ export function DioramaNext() {
                   <p className="text-xs text-ink-faint">Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
                 </div>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
+                <div className="grid gap-1.5">
+                  <Toggle label="Rock the view" checked={rock && !calm && diorama.swing > 0} onChange={setRock} disabled={calm || !(diorama.swing > 0)} />
+                  <p className="text-xs text-ink-faint">{calm ? 'Your device asks for less motion, so the view holds still.' : diorama.swing > 0 ? 'The view rocks to either side once a loop, as the scene asks. Fine detail shimmers while it does: every surface lands on new pixels at each angle.' : 'This scene does not ask for a rocking view.'}</p>
+                </div>
               </div>
             ),
           },
@@ -682,5 +725,15 @@ function SettingControl({ setting: s, value, onChange }: { setting: PixelSetting
     )
     case 'text': return <Field label={s.label}><input type="text" maxLength={s.most} className="w-full rounded border border-rule bg-paper px-2 py-1 text-sm" value={value as string} onChange={(e) => onChange(e.target.value)} /></Field>
   }
+}
+
+/** A picture from a model file, decoded to its pixels (a worker can't decode one everywhere, so the page does and hands them over). */
+async function decodeImage(bytes: Uint8Array, mime: string): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
+  const bitmap = await createImageBitmap(new Blob([bytes as BlobPart], { type: mime }))
+  const c = new OffscreenCanvas(bitmap.width, bitmap.height), g = c.getContext('2d')!
+  g.drawImage(bitmap, 0, 0)
+  const { data, width, height } = g.getImageData(0, 0, bitmap.width, bitmap.height)
+  bitmap.close()
+  return { width, height, data }
 }
 

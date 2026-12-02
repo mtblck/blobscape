@@ -91,6 +91,8 @@ export interface Lighting {
   /** Ground mist: how thick (0 for none), and the height of its top. */
   mist: number
   mistTop: number
+  /** Haze: what lies far off fades into its color (linear), from `from` to `to` units past the plane through `at` (a depth along the way the view looks). */
+  haze?: { color: Vec3; from: number; to: number; at: number }
 }
 
 /** A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen. */
@@ -483,6 +485,8 @@ uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
 uniform vec3 uTop, uBottom;
 uniform float uSteps, uStepDither, uShift, uShafts, uAirReach, uMist, uMistTop;
+uniform vec4 uHaze;
+uniform vec3 uHazeRange;
 uniform int uWindows;
 uniform vec4 uWinAt[4], uWinHalf[4];
 uniform vec3 uWinColor[4];
@@ -699,6 +703,8 @@ void main() {
   lit += beams;
   // mist takes the color of the light it stands in
   if (uMist > 0.) lit = mix(lit, (uAmbient + uSunColor * 0.25) * 0.85, 1. - exp(-uMist * mistAlong(eye, reach)));
+  // haze: what is far off fades into the air's color, by how far past the view's target it lies (never what glows)
+  if (uHaze.a > 0. && depth < 1.) lit = mix(lit, uHaze.rgb, uHaze.a * smoothstep(uHazeRange.x, uHazeRange.y, dot(eye, uFwd) + reach - uHazeRange.z) * (1. - paint.a));
   color = vec4(toDisplay(rolledOff(lit)) * line, paint.a);
 }`
 
@@ -1642,6 +1648,9 @@ export class SurfelView {
     gl.uniform1f(this.u(p, 'uShafts'), lighting?.shafts ?? 0)
     gl.uniform1f(this.u(p, 'uMist'), lighting?.mist ?? 0)
     gl.uniform1f(this.u(p, 'uMistTop'), lighting?.mistTop ?? 0)
+    const hz = lighting?.haze
+    gl.uniform4f(this.u(p, 'uHaze'), hz?.color[0] ?? 0, hz?.color[1] ?? 0, hz?.color[2] ?? 0, hz && hz.to > hz.from ? 1 : 0)
+    gl.uniform3f(this.u(p, 'uHazeRange'), hz?.from ?? 0, hz?.to ?? 1, hz?.at ?? 0)
     gl.uniform1i(this.u(p, 'uWindows'), this.windows.length)
     if (this.windows.length) {
       gl.uniform4fv(this.u(p, 'uWinAt'), this.windows.flatMap((x) => [x.at[0], x.at[1], x.at[2], x.facing === 'x' ? 1 : 0]))
