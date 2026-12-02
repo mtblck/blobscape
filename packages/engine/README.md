@@ -8,6 +8,8 @@ It is the engine behind [blobscape.dev](https://blobscape.dev/engine/): Splat Cr
 
 Guides: the [Build with the engine](https://blobscape.dev/lessons/first-creature/) lessons (a creature on bones, a scene written as data, pixel art), and the sections below. Every export: the [docs](https://blobscape.dev/engine/docs/).
 
+Writing your own scenes and props (for a person or a coding agent): [AGENTS.md](AGENTS.md), shipped in the package.
+
 ## Install
 
 ```sh
@@ -84,7 +86,7 @@ stage.setPoser((sk, t) => { set(sk, 'tail', X, 0.4 * Math.sin(t * 3)); sk.update
 ```ts
 import { Stage, compileScene, buildVoxels, type SceneDoc } from '@blobscape/engine'
 
-const doc: SceneDoc = { /* how to write one: github.com/mtblck/blobscape/blob/main/docs/scene-descriptions.md */ }
+const doc: SceneDoc = { /* how to write one: AGENTS.md in this package */ }
 const scene = compileScene(doc)              // checks it, then makes bones, poses and lights
 const stage = await Stage.start(canvas, { lights: true })
 stage.setActor(buildVoxels(scene.spec(0.02)))
