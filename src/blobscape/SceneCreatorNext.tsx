@@ -6,9 +6,16 @@ import { useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import { SCENE_DETAIL } from '../splat-engine/styles/detail.ts'
 import { placer, type Placement } from '../splat-engine/place.ts'
-import { axisAngle, mulQ, rotate, type Skeleton } from '../splat-engine/rig.ts'
+import { Skeleton, axisAngle, mulQ, rotate } from '../splat-engine/rig.ts'
+import { compileScene } from '../splat-engine/sceneDoc.ts'
+import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
+import { underSky } from '../splat-engine/playedScene.ts'
+import { OPEN } from '../splat-engine/setting.ts'
+import { SkyEase, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
+import { WeatherControls } from './styles/SceneControls.tsx'
+import type { Diorama } from './diorama/scenes.ts'
 import { SIZE_RANGE, type SceneProject } from '../splat-engine/project.ts'
-import { PIXEL_STYLES, PixelStage, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { added, cardsFound, groundOf, heightAt, liftOn } from './creator/adding.ts'
 import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
 import { creatureSize, isCreature } from './creator/library.ts'
@@ -100,6 +107,24 @@ export function SceneCreatorNext() {
   const live = useRef({ project, shown, spacing, picked })
   live.current = { project, shown, spacing, picked }
   const ground = useMemo(() => (cp ? groundOf(cp, spacing) : []), [cp, spacing])
+  // the weather over the scene: the shared recipes, eased from one to the next
+  const calm = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
+  const [weather, setWeather] = useState<WeatherId>()
+  const [clouds, setClouds] = useState<CloudId>()
+  const [wind, setWind] = useState<WindId>()
+  const [overhead, setOverhead] = useState(true)
+  const reach = shown.exposure ?? OPEN
+  const sky = useMemo(() => (!reach.weather ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind])
+  const weathered = !isClear(sky)
+  const ease = useRef(new SkyEase())
+  const begun = useRef(false)
+  useEffect(() => {
+    ease.current.set(sky, begun.current && !offscreen && !calm ? performance.now() / 1000 : Infinity)
+    begun.current = true
+    stage.current?.invalidate()
+  }, [sky, offscreen, calm])
+  const air = useRef({ weathered, overhead })
+  air.current = { weathered, overhead }
 
   const edit = (next: SceneProject) => setHist((h) => (h ? did(h, next) : h))
 
@@ -128,25 +153,70 @@ export function SceneCreatorNext() {
       joined = joinPixelScenes(have.map((h, k) => (h!.placed || k === 0 ? h!.scene : placePixelScene(h!.scene, placer(cp.props[k - 1].prop.foot, cp.props[k - 1].placed)))))
     } catch (e) { setNote((e as Error).message); return }
     const o = shown.orbit
+    const view = { target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, distance: o.distance, height: 2 * o.distance * Math.tan(HALF_FOV) }
+    // The whole project as one scene (the land and every prop where it stands) is what the engine's scene player plays:
+    // its water, fires, weather, moon and stars. It is posed on bones of its own, and each frame its pose is copied
+    // onto the joined cut's bones, found by name (a composed scene names a prop's bones `<prop><n>/<bone>`).
+    let whole: Diorama | undefined, own: Skeleton | undefined, into: Int32Array | undefined
+    try {
+      whole = shown.weatherScene()
+      if (whole.doc) {
+        own = new Skeleton(compileScene(whole.doc).bones)
+        const at = new Map(joined.scene.bones.map((b, i) => [b.name, i]))
+        into = Int32Array.from(own.bones, (b) => {
+          const m = /^.*?(\d+)\/(.*)$/.exec(b.name)
+          return at.get(m ? `${+m[1] + 1}/${m[2]}` : b.name) ?? -1
+        })
+      }
+    } catch (e) { console.warn(e); whole = undefined }
+    const { weathered, overhead } = air.current
+    const played = whole && own && into ? { whole, own, into } : undefined
+    const bare = (d: Diorama): Diorama => ({ ...d, cutAway: undefined })
+    const dressed = played && weathered ? underSky(played.whole, () => ease.current.at(offscreen ? Infinity : performance.now() / 1000), calm && !offscreen) : played?.whole
+    const pond0 = played?.whole.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
+    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, surface: molten, beams: null }) : undefined
     const pixel: PixelPlayer = {
       loop: shown.loop,
       sky: [srgb(shown.sky[0]), srgb(shown.sky[1])],
       lights: (t) => shown.lights(t, false),
-      view: { target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation, distance: o.distance, height: 2 * o.distance * Math.tan(HALF_FOV) },
+      view,
+      // a room's near walls are the land's own bones, which come first in the joined cut as they do in the land's
+      cutAway: (sk, eye) => cp.land.c.cutAway(sk, eye, st.view.target),
       pose: (sk, t) => {
-        // the land's bones come first, so its own pose finds them where it expects them
-        shown.poseLand(sk, t)
-        joined.pieces.forEach((piece, k) => {
-          if (k === 0) return
-          const p = cp.props[k - 1]
-          if (describedRef(p.placed.prop)) p.poser.pose(sk, t, Array.from({ length: piece.bones }, (_, j) => piece.bone + j))
-          const pv = preview.current
-          if (pv && pv.i === k - 1) redrawnIn(sk, piece.bone, piece.bones, p.placed, pv.at)
-        })
+        if (player && played && dressed) {
+          const wall = performance.now() / 1000, v = st.view
+          const eye = eyeOf({ target: v.target, azimuth: v.azimuth, elevation: v.elevation, unit: st.info.unit }, view.distance)
+          player.frame(played.own, t, { sky: ease.current.at(offscreen ? Infinity : wall), target: ease.current.target, eye, wall, glow: played.whole.finish.glow, offscreen }, st)
+          const now = dressed.skyAt?.(t) ?? dressed.sky
+          pixel.sky = [srgb(now[0]), srgb(now[1])]
+          st.setHaze(dressed.hazeAt ? dressed.hazeAt(view.distance) : dressed.haze)
+          if (player.water) {
+            player.wet(t, eye, st)
+            if (!molten) st.setWaterField({ heights: player.water.water.h, foam: player.water.foam })
+          }
+          const from = played.own, map = played.into
+          sk.reset()
+          for (let i = 0; i < map.length; i++) {
+            const j = map[i]
+            if (j < 0) continue
+            sk.setRotation(j, from.rotation.subarray(i * 4, i * 4 + 4))
+            sk.offset.set(from.offset.subarray(i * 3, i * 3 + 3), j * 3)
+            sk.size[j] = from.size[i]
+          }
+        } else {
+          // no whole scene to play (a creature or a model among the props): the land's pose, then each prop's
+          shown.poseLand(sk, t)
+          joined.pieces.forEach((piece, k) => {
+            if (k > 0 && describedRef(cp.props[k - 1].placed.prop)) cp.props[k - 1].poser.pose(sk, t, Array.from({ length: piece.bones }, (_, j) => piece.bone + j))
+          })
+        }
+        const pv = preview.current
+        if (pv) { const piece = joined.pieces[pv.i + 1]; if (piece) redrawnIn(sk, piece.bone, piece.bones, cp.props[pv.i].placed, pv.at) }
       },
     }
     const keep = !!on.current && on.current.opened === openedRef.current
     try { st.setScene(joined.scene, pixel, keep) } catch (e) { setFailed((e as Error).message); return }
+    st.setExtras(player ? player.extras : [])
     on.current = { joined, project, opened: openedRef.current }
     preview.current = undefined
     setNote('')
@@ -189,6 +259,9 @@ export function SceneCreatorNext() {
     assemble()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project, spacing])
+
+  // other weather, played over the cuts on show
+  useEffect(() => { if (on.current) assemble() }, [weathered, overhead]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style and the pixel size
   useEffect(() => {
@@ -402,6 +475,16 @@ export function SceneCreatorNext() {
                     </div>
                   </div>
                 )}
+              </div>
+            ),
+          },
+          {
+            id: 'light', label: 'Light', content: (
+              <div className={TAB_SECTIONS}>
+                <WeatherControls weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={(key, id) => {
+                  if (key === 'wind') setWind(id as WindId | undefined)
+                  else { setWeather(key === 'weather' ? (id as WeatherId | undefined) : undefined); setClouds(key === 'clouds' ? (id as CloudId | undefined) : undefined); setWind(undefined) }
+                }} onOverhead={setOverhead} calm={calm} prefix="creator-next" exposure={reach} />
               </div>
             ),
           },
