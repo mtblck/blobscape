@@ -1,4 +1,5 @@
 import type { PropDoc, SceneProject } from '../../splat-engine/project.ts'
+import type { MaterialDoc } from '../../splat-engine/materials.ts'
 import type { MadeProp } from './garden.ts'
 
 /**
@@ -8,6 +9,24 @@ import type { MadeProp } from './garden.ts'
  * are one pine set down at seven sizes. The moon and stars are the shared recipes'.
  * Data only, as a scene description is: see docs/scene-descriptions.md.
  */
+
+/**
+ * What the camp is made of (named materials, docs/scene-descriptions.md rule 18), shared by the props that use them. Each
+ * paint is as it was; `ramp` is the shade and full-light color the new pixel renderer leans it to, kept cool for a scene
+ * by night. The logs in the fire (with their embers), the toadstools and the mossy rocks have none: a ramp takes one hue.
+ */
+const GREEN_RAMP: [string, string] = ['#0e2e34', '#8aac5a']
+const WOOD_RAMP: [string, string] = ['#3a1a2c', '#c88a58']
+const STONE_RAMP: [string, string] = ['#24243e', '#c4b8ac']
+const TURF: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'patches', size: 0.35, colors: ['#1b3a2a', '#2c5a38', '#2c5a38', '#4a8048'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#4a3020', '#2a1c16', '#6e4a2e'] } }, ramp: GREEN_RAMP }
+const BUSH: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' }, ramp: GREEN_RAMP }
+const HEARTH: MaterialDoc = { paint: { kind: 'speckle', size: 0.05, colors: ['#6e4a2e', '#4a3020', '#9a6d43'] }, ramp: WOOD_RAMP }
+const FIRE_STONE: MaterialDoc = { paint: { kind: 'faces', top: '#8a8898', side: '#5d5c6c', under: '#3a3a48' }, ramp: STONE_RAMP }
+const PALE_WOOD: MaterialDoc = { paint: '#c79a63', ramp: WOOD_RAMP }
+const LOG_BARK: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'bands', axis: 'x', size: 0.05, colors: ['#6e4a2e', '#4a3020'] }, side: '#4a3020', under: '#2a1c16' }, ramp: WOOD_RAMP }
+const PINE_BARK: MaterialDoc = { paint: { kind: 'bands', axis: 'y', size: 0.08, colors: ['#4a3020', '#2a1c16'] }, ramp: WOOD_RAMP }
+const PINE_NEEDLES: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'speckle', size: 0.05, colors: ['#2c5a38', '#2c5a38', '#4a8048'] }, side: '#1b3a2a', under: '#10241c' }, ramp: GREEN_RAMP }
+const TENT_CANVAS: MaterialDoc = { paint: { kind: 'split', axis: 'x', at: -0.4, below: { kind: 'bands', axis: 'x', size: 0.14, colors: ['#b9485a', '#7b2f45'] }, above: '#141c36' }, ramp: ['#4a1838', '#f08a6a'] }
 
 /** A round clearing of turf with rocks, bushes and toadstools, under the night sky. */
 export const PINE_CLEARING: PropDoc = {
@@ -42,17 +61,18 @@ export const PINE_CLEARING: PropDoc = {
       { name: '~star10', at: [0.4687, 2.6365, -1.5116] },
       { name: '~star11', at: [-1.959, 3.0384, -1.6793] },
     ],
+    materials: { turf: TURF, bush: BUSH },
     parts: [
-      { shape: { kind: 'rough', shape: { kind: 'cylinder', at: [0, -0.3, 0], height: 0.3, r: 1.75 }, by: 0.03, scale: 0.6 }, paint: { kind: 'faces', top: { kind: 'patches', size: 0.35, colors: ['#1b3a2a', '#2c5a38', '#2c5a38', '#4a8048'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#4a3020', '#2a1c16', '#6e4a2e'] } } },
+      { shape: { kind: 'rough', shape: { kind: 'cylinder', at: [0, -0.3, 0], height: 0.3, r: 1.75 }, by: 0.03, scale: 0.6 }, material: 'turf' },
       { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.9, 0.08, -0.35], r: [0.24, 0.18, 0.2] }, by: 0.025, scale: 0.2 }, paint: { kind: 'faces', top: { kind: 'patches', size: 0.12, colors: ['#8a8898', '#4a8048', '#8a8898'] }, side: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#5d5c6c', '#3a3a48'] } } },
       { shape: { kind: 'rough', shape: { kind: 'ball', at: [-1.1, 0.06, 0.75], r: [0.2, 0.14, 0.17] }, by: 0.025, scale: 0.2 }, paint: { kind: 'faces', top: { kind: 'patches', size: 0.12, colors: ['#8a8898', '#4a8048', '#8a8898'] }, side: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#5d5c6c', '#3a3a48'] } } },
       { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.55, 0.04, 1.15], r: [0.13, 0.09, 0.11] }, by: 0.025, scale: 0.2 }, paint: { kind: 'faces', top: { kind: 'patches', size: 0.12, colors: ['#8a8898', '#4a8048', '#8a8898'] }, side: { kind: 'bands', axis: 'y', size: 0.06, colors: ['#5d5c6c', '#3a3a48'] } } },
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.2, 0.07, -0.95], r: [0.13, 0.104, 0.13] }, by: 0.02, scale: 0.1 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' } },
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.65, 0.06, -0.85], r: [0.11, 0.088, 0.11] }, by: 0.02, scale: 0.1 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' } },
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-1.2, 0.06, -0.3], r: [0.1, 0.08, 0.1] }, by: 0.02, scale: 0.1 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' } },
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [1.25, 0.06, 0.3], r: [0.11, 0.088, 0.11] }, by: 0.02, scale: 0.1 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' } },
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.75, 0.05, 1.1], r: [0.09, 0.072, 0.09] }, by: 0.02, scale: 0.1 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' } },
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.1, 0.05, 1.3], r: [0.08, 0.064, 0.08] }, by: 0.02, scale: 0.1 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38', '#79a85a'] }, side: '#1b3a2a' } },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.2, 0.07, -0.95], r: [0.13, 0.104, 0.13] }, by: 0.02, scale: 0.1 }, material: 'bush' },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.65, 0.06, -0.85], r: [0.11, 0.088, 0.11] }, by: 0.02, scale: 0.1 }, material: 'bush' },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-1.2, 0.06, -0.3], r: [0.1, 0.08, 0.1] }, by: 0.02, scale: 0.1 }, material: 'bush' },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [1.25, 0.06, 0.3], r: [0.11, 0.088, 0.11] }, by: 0.02, scale: 0.1 }, material: 'bush' },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.75, 0.05, 1.1], r: [0.09, 0.072, 0.09] }, by: 0.02, scale: 0.1 }, material: 'bush' },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [0.1, 0.05, 1.3], r: [0.08, 0.064, 0.08] }, by: 0.02, scale: 0.1 }, material: 'bush' },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0.75, 0, 0.2], height: 0.05, r: 0.014 }, { kind: 'ball', at: [0.75, 0.06, 0.2], r: [0.04, 0.026, 0.04] }] }, paint: { kind: 'split', axis: 'y', at: 0.045, below: '#e8dcc0', above: '#b9485a' } },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [0.82, 0, 0.28], height: 0.05, r: 0.014 }, { kind: 'ball', at: [0.82, 0.06, 0.28], r: [0.04, 0.026, 0.04] }] }, paint: { kind: 'split', axis: 'y', at: 0.045, below: '#e8dcc0', above: '#b9485a' } },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-0.55, 0, 0.95], height: 0.05, r: 0.014 }, { kind: 'ball', at: [-0.55, 0.06, 0.95], r: [0.04, 0.026, 0.04] }] }, paint: { kind: 'split', axis: 'y', at: 0.045, below: '#e8dcc0', above: '#b9485a' } },
@@ -93,9 +113,10 @@ export const CAMPFIRE_FIRE: PropDoc = {
     sky: ['#0a0f1e', '#1f2d55'],
     look: { dither: 0.5, glow: 1.75, outline: true, edges: true, bands: 2, heat: 1 },
     camera: { target: [0, 1, 0], distance: 5.2, azimuth: 18, elevation: 13 },
+    materials: { hearth: HEARTH, fireStone: FIRE_STONE },
     parts: [
-      { shape: { kind: 'cylinder', at: [0.1, -0.03, 0.25], height: 0.055, r: 0.5 }, paint: { kind: 'speckle', size: 0.05, colors: ['#6e4a2e', '#4a3020', '#9a6d43'] } },
-      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.32, 0.03, 0.25], r: 0.065 }, { kind: 'sphere', at: [0.269, 0.03, 0.391], r: 0.055 }, { kind: 'sphere', at: [0.138, 0.03, 0.467], r: 0.065 }, { kind: 'sphere', at: [-0.01, 0.03, 0.441], r: 0.055 }, { kind: 'sphere', at: [-0.107, 0.03, 0.325], r: 0.065 }, { kind: 'sphere', at: [-0.107, 0.03, 0.175], r: 0.055 }, { kind: 'sphere', at: [-0.01, 0.03, 0.059], r: 0.065 }, { kind: 'sphere', at: [0.138, 0.03, 0.033], r: 0.055 }, { kind: 'sphere', at: [0.269, 0.03, 0.109], r: 0.065 }] }, by: 0.012, scale: 0.12 }, paint: { kind: 'faces', top: '#8a8898', side: '#5d5c6c', under: '#3a3a48' } },
+      { shape: { kind: 'cylinder', at: [0.1, -0.03, 0.25], height: 0.055, r: 0.5 }, material: 'hearth' },
+      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.32, 0.03, 0.25], r: 0.065 }, { kind: 'sphere', at: [0.269, 0.03, 0.391], r: 0.055 }, { kind: 'sphere', at: [0.138, 0.03, 0.467], r: 0.065 }, { kind: 'sphere', at: [-0.01, 0.03, 0.441], r: 0.055 }, { kind: 'sphere', at: [-0.107, 0.03, 0.325], r: 0.065 }, { kind: 'sphere', at: [-0.107, 0.03, 0.175], r: 0.055 }, { kind: 'sphere', at: [-0.01, 0.03, 0.059], r: 0.065 }, { kind: 'sphere', at: [0.138, 0.03, 0.033], r: 0.055 }, { kind: 'sphere', at: [0.269, 0.03, 0.109], r: 0.065 }] }, by: 0.012, scale: 0.12 }, material: 'fireStone' },
       { shape: { kind: 'cone', from: [-0.05, 0.03, 0.2], to: [0.24, 0.1, 0.3], r: 0.032 }, paint: { kind: 'speckle', size: 0.04, colors: ['#4a3020', '#2a1c16', '#d9541e'] } },
       { shape: { kind: 'cone', from: [0.22, 0.03, 0.14], to: [0.02, 0.1, 0.34], r: 0.032 }, paint: { kind: 'speckle', size: 0.04, colors: ['#4a3020', '#2a1c16', '#d9541e'] } },
       { shape: { kind: 'cone', from: [0.1, 0.03, 0.4], to: [0.1, 0.11, 0.12], r: 0.032 }, paint: { kind: 'speckle', size: 0.04, colors: ['#4a3020', '#2a1c16', '#d9541e'] } },
@@ -173,8 +194,9 @@ export const TENT: PropDoc = {
     sky: ['#0a0f1e', '#1f2d55'],
     look: { dither: 0.5, glow: 1.75, outline: true, edges: true, bands: 2, heat: 1 },
     camera: { target: [0, 1, 0], distance: 5.2, azimuth: 18, elevation: 13 },
+    materials: { tentCanvas: TENT_CANVAS },
     parts: [
-      { shape: { kind: 'cut', shape: { kind: 'roof', at: [-0.8, 0, -0.15], half: [0.42, 0.36], height: 0.52 }, hole: { kind: 'roof', at: [-0.55, -0.02, -0.15], half: [0.3, 0.25], height: 0.38 } }, paint: { kind: 'split', axis: 'x', at: -0.4, below: { kind: 'bands', axis: 'x', size: 0.14, colors: ['#b9485a', '#7b2f45'] }, above: '#141c36' } },
+      { shape: { kind: 'cut', shape: { kind: 'roof', at: [-0.8, 0, -0.15], half: [0.42, 0.36], height: 0.52 }, hole: { kind: 'roof', at: [-0.55, -0.02, -0.15], half: [0.3, 0.25], height: 0.38 } }, material: 'tentCanvas' },
       { shape: { kind: 'box', at: [-1, 0.012, -0.15], half: [0.2, 0.012, 0.2] }, paint: '#2f477d' },
       { shape: { kind: 'cone', from: [-0.36, 0, -0.15], to: [-0.36, 0.56, -0.15], r: 0.015 }, paint: '#9a6d43' },
     ],
@@ -226,9 +248,10 @@ export const PACK: PropDoc = {
     sky: ['#0a0f1e', '#1f2d55'],
     look: { dither: 0.5, glow: 1.75, outline: true, edges: true, bands: 2, heat: 1 },
     camera: { target: [0, 1, 0], distance: 5.2, azimuth: 18, elevation: 13 },
+    materials: { paleWood: PALE_WOOD },
     parts: [
       { shape: { kind: 'box', at: [-0.38, 0.1, 0.42], half: [0.08, 0.1, 0.06], round: 0.03 }, paint: { kind: 'split', axis: 'y', at: 0.13, below: '#2f477d', above: '#4a6fae' } },
-      { shape: { kind: 'box', at: [-0.38, 0.07, 0.49], half: [0.05, 0.04, 0.02], round: 0.01 }, paint: '#c79a63' },
+      { shape: { kind: 'box', at: [-0.38, 0.07, 0.49], half: [0.05, 0.04, 0.02], round: 0.01 }, material: 'paleWood' },
     ],
   },
 }
@@ -250,9 +273,10 @@ export const LOG_SEAT: PropDoc = {
     sky: ['#0a0f1e', '#1f2d55'],
     look: { dither: 0.5, glow: 1.75, outline: true, edges: true, bands: 2, heat: 1 },
     camera: { target: [0, 1, 0], distance: 5.2, azimuth: 18, elevation: 13 },
+    materials: { logBark: LOG_BARK, paleWood: PALE_WOOD },
     parts: [
-      { shape: { kind: 'cone', from: [0.55, 0.075, 0.78], to: [1.02, 0.075, 0.55], r: 0.075 }, paint: { kind: 'faces', top: { kind: 'bands', axis: 'x', size: 0.05, colors: ['#6e4a2e', '#4a3020'] }, side: '#4a3020', under: '#2a1c16' } },
-      { shape: { kind: 'cone', from: [1.02, 0.075, 0.55], to: [1.035, 0.075, 0.543], r: 0.06 }, paint: '#c79a63' },
+      { shape: { kind: 'cone', from: [0.55, 0.075, 0.78], to: [1.02, 0.075, 0.55], r: 0.075 }, material: 'logBark' },
+      { shape: { kind: 'cone', from: [1.02, 0.075, 0.55], to: [1.035, 0.075, 0.543], r: 0.06 }, material: 'paleWood' },
     ],
   },
 }
@@ -277,9 +301,10 @@ export const CAMP_PINE: PropDoc = {
     bones: [
       { name: 'pine0', at: [-1.25, 0, -0.85] },
     ],
+    materials: { pineBark: PINE_BARK, pineNeedles: PINE_NEEDLES },
     parts: [
-      { shape: { kind: 'cylinder', at: [-1.25, 0, -0.85], height: 0.6, r: 0.048 }, paint: { kind: 'bands', axis: 'y', size: 0.08, colors: ['#4a3020', '#2a1c16'] }, bone: 'pine0' },
-      { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-1.25, 0.33, -0.85], height: 0.405, r: 0.405, rTop: 0.081 }, { kind: 'cylinder', at: [-1.25, 0.615, -0.85], height: 0.405, r: 0.323, rTop: 0.065 }, { kind: 'cylinder', at: [-1.25, 0.9, -0.85], height: 0.405, r: 0.24, rTop: 0.048 }, { kind: 'cylinder', at: [-1.25, 1.185, -0.85], height: 0.405, r: 0.158, rTop: 0.032 }] }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.05, colors: ['#2c5a38', '#2c5a38', '#4a8048'] }, side: '#1b3a2a', under: '#10241c' }, bone: 'pine0' },
+      { shape: { kind: 'cylinder', at: [-1.25, 0, -0.85], height: 0.6, r: 0.048 }, material: 'pineBark', bone: 'pine0' },
+      { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-1.25, 0.33, -0.85], height: 0.405, r: 0.405, rTop: 0.081 }, { kind: 'cylinder', at: [-1.25, 0.615, -0.85], height: 0.405, r: 0.323, rTop: 0.065 }, { kind: 'cylinder', at: [-1.25, 0.9, -0.85], height: 0.405, r: 0.24, rTop: 0.048 }, { kind: 'cylinder', at: [-1.25, 1.185, -0.85], height: 0.405, r: 0.158, rTop: 0.032 }] }, material: 'pineNeedles', bone: 'pine0' },
     ],
     moves: [
       { kind: 'sway', bone: 'pine0', axis: 'z', degrees: 1.6, times: 3, phase: 0, wind: 3 },

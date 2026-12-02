@@ -64,7 +64,7 @@ export const PIXEL_STYLES: PixelStyle[] = [
   {
     id: 'blocks', label: 'Blocks', about: 'The scene built of cubes on a grid, each in one flat color, lit in a few hard steps with a line along every edge.',
     light: { steps: 3, stepDither: 0, shift: 0.35, corners: 0.8 },
-    look: { blocks: { size: 8 }, dither: 0, levels: 256, lines: { outline: 0.6, creases: 0.55, parts: 0, shadows: 0 } },
+    look: { blocks: { size: 4 }, dither: 0, levels: 256, lines: { outline: 0.6, creases: 0.55, parts: 0, shadows: 0 } },
   },
   {
     id: 'inked', label: 'Inked', about: 'The pixel art picture drawn over in one dark ink: outlines, creases, where things meet and the edges of shadows.',

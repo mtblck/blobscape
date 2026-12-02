@@ -1,4 +1,5 @@
 import type { PropDoc, SceneProject } from '../../../splat-engine/project.ts'
+import type { MaterialDoc } from '../../../splat-engine/materials.ts'
 
 /**
  * The koi pond in a moss garden, made from props (Matt, 2026-11-21): the land is the pond itself (its banks, its
@@ -10,6 +11,12 @@ import type { PropDoc, SceneProject } from '../../../splat-engine/project.ts'
  * water where they land; any other weather, or none, can be picked instead.
  * Data only (it would read the same as a .json file): see docs/scenes-from-props.md.
  */
+
+/**
+ * The pond's mossy banks as a named material (docs/scene-descriptions.md rule 18): the paint as it was, with the shade and
+ * full-light color the new pixel renderer leans it to, soft for an overcast day.
+ */
+const MOSSY_BANK: MaterialDoc = { paint: { kind: 'split', axis: 'y', at: -0.03, below: '#184650', above: { kind: 'faces', top: { kind: 'patches', size: 0.15, colors: ['#3c6838', '#284a2e', '#3c6838', '#5a8a44'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#34261e', '#343c42', '#58402e'] } } }, ramp: ['#173c38', '#a8bc6a'] }
 
 /** The pond and its koi: a bank of moss and stone round two joined hollows of water, with five koi leaving wakes. Petals from the cherry tree drift down over it. */
 export const KOI_POND: PropDoc = {
@@ -61,8 +68,9 @@ export const KOI_POND: PropDoc = {
       { name: 'koi4', at: [-0.5, -0.081, 0.15] },
       { name: 'tail4', at: [-0.3, -0.081, 0.246], parent: 'koi4' },
     ],
+    materials: { mossyBank: MOSSY_BANK },
     parts: [
-      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, -0.34, 0], height: 0.34, r: 1.6 }, hole: { kind: 'join', blend: 'smooth', by: 0.08, shapes: [{ kind: 'ball', at: [-0.2, 0, 0.2], r: [0.98, 0.26, 0.72] }, { kind: 'ball', at: [0.55, 0, 0.05], r: [0.62, 0.22, 0.55] }] } }, paint: { kind: 'split', axis: 'y', at: -0.03, below: '#184650', above: { kind: 'faces', top: { kind: 'patches', size: 0.15, colors: ['#3c6838', '#284a2e', '#3c6838', '#5a8a44'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#34261e', '#343c42', '#58402e'] } } }, ink: { kind: 'tufts', amount: 0.25 } },
+      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, -0.34, 0], height: 0.34, r: 1.6 }, hole: { kind: 'join', blend: 'smooth', by: 0.08, shapes: [{ kind: 'ball', at: [-0.2, 0, 0.2], r: [0.98, 0.26, 0.72] }, { kind: 'ball', at: [0.55, 0, 0.05], r: [0.62, 0.22, 0.55] }] } }, material: 'mossyBank', ink: { kind: 'tufts', amount: 0.25 } },
       { shape: { kind: 'ball', at: [-0.03, -0.09, 0.05], r: [0.06, 0.054, 0.165] }, paint: { kind: 'patches', size: 0.105, colors: ['#ec8038', '#f0e8d6', '#d24c2a'] }, bone: 'koi0', glow: true, keeps: true, noShadow: true, bare: true },
       { shape: { kind: 'cone', from: [-0.03, -0.09, 0.185], to: [-0.03, -0.09, 0.38], r: 0.039, rTo: 0.018 }, paint: '#ec8038', bone: 'tail0', glow: true, keeps: true, noShadow: true, bare: true },
       { shape: { kind: 'ball', at: [-0.03, -0.09, 0.425], r: [0.068, 0.015, 0.053] }, paint: '#f0e8d6', bone: 'tail0', glow: true, keeps: true, noShadow: true, bare: true },

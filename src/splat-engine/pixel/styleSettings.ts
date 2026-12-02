@@ -75,7 +75,7 @@ export function pixelStyleSettings(style: PixelStyle): PixelSetting[] {
   // the art itself: its steps of color and the pattern between them, wherever the style leaves them on
   if ((look.levels ?? DEFAULT_LOOK.levels) < 256) out.push(count('look.levels', 'Steps a color', 4, 64, 4, 'How many steps each of red, green and blue is rounded to.'), share('look.dither', 'Dither'))
   if (lit && (style.light?.steps ?? 0) > 0) out.push(TONES)
-  if (look.blocks) out.push(count('look.blocks.size', 'Block size', 3, 20, 1, 'How many cells of the cut a cube is across.'))
+  if (look.blocks) out.push(count('look.blocks.size', 'Block size', 2, 20, 1, 'How many cells of the cut a cube is across.'))
   if (look.clay) out.push(share('look.clay.prints', 'Thumbprints'), px('look.clay.size', 'Print size', 4, 20), share('look.clay.boil', 'Boil', 1, 'How much the prints shift from frame to frame.'), count('look.hold', 'Frames a second', 6, 24, 2))
   if (look.cutout) out.push(px('look.cutout.shadow', 'Shadow length', 0, 12), share('look.cutout.strength', 'Shadow strength'), share('look.cutout.soft', 'Soft shadows'), { at: 'look.cutout.from', label: 'Light from', kind: 'range', min: 0, max: 345, step: 15, unit: 'degrees' }, share('look.cutout.grain', 'Paper grain'))
   if (look.strokes) {
