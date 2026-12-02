@@ -3,7 +3,7 @@ import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } fr
 import { gradeLut, type Rgb } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type ClayLook, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import { SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
+import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import type { PixelStyle } from './styles.ts'
 
@@ -404,6 +404,54 @@ export class PixelStage {
     const from = [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit)
     const t = (w.level - from[1]) / b.fwd[1]
     this.drops.push({ x: from[0] + b.fwd[0] * t, z: from[2] + b.fwd[2] * t, r: w.splash.r * 1.6, depth: w.splash.depth * 2 })
+  }
+
+  /**
+   * The line of sight under a point of the page (client coordinates): a point on it at the view's target's depth and
+   * the way the view looks. The view has no perspective, so every pixel's line runs the same way.
+   */
+  rayAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | undefined {
+    const el = this.canvas.parentElement
+    if (!el || !this.player) return undefined
+    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
+    const across = (clientX - r.left - r.width / 2) / px, up = -(clientY - r.top - r.height / 2) / px
+    return { origin: [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit) as Vec3, dir: [...b.fwd] as Vec3 }
+  }
+
+  /** Where a point of the world is on the page (client coordinates), for things a page lays over the picture. */
+  screenAt(p: readonly number[]): { x: number; y: number } | undefined {
+    const el = this.canvas.parentElement
+    if (!el || !this.player) return undefined
+    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
+    const d = [0, 1, 2].map((i) => p[i] - this.at.target[i])
+    const dot = (v: readonly number[]) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
+    return { x: r.left + r.width / 2 + (dot(b.right) / this.state.unit) * px, y: r.top + r.height / 2 - (dot(b.up) / this.state.unit) * px }
+  }
+
+  /**
+   * What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through,
+   * as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,
+   * `joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.
+   */
+  pick(clientX: number, clientY: number): { part: number; bone: number; at: Vec3 } | undefined {
+    const ray = this.rayAt(clientX, clientY), scene = this.scene, sk = this.skeleton
+    if (!ray || !scene || !sk) return undefined
+    const { origin: o, dir: f } = ray, d = scene.data, m = sk.matrix, reach = this.look.reach
+    let best = Infinity, hit: { part: number; bone: number; at: Vec3 } | undefined
+    for (let k = 0; k < scene.solid; k++) {
+      const s = k * SURFEL_FLOATS, bone = d[s + 3] % 256, b = bone * 16
+      const x = d[s], y = d[s + 1], z = d[s + 2]
+      const cx = m[b] * x + m[b + 4] * y + m[b + 8] * z + m[b + 12] - o[0], cy = m[b + 1] * x + m[b + 5] * y + m[b + 9] * z + m[b + 13] - o[1], cz = m[b + 2] * x + m[b + 6] * y + m[b + 10] * z + m[b + 14] - o[2]
+      const along = cx * f[0] + cy * f[1] + cz * f[2]
+      if (along >= best) continue
+      const px = cx - f[0] * along, py = cy - f[1] * along, pz = cz - f[2] * along
+      // as far as its longer axis reaches where its bone has sized it (a bone sized to nothing hides its surfels)
+      const size = Math.hypot(m[b], m[b + 1], m[b + 2]), r = Math.hypot(d[s + 4], d[s + 5], d[s + 6]) * size * reach
+      if (px * px + py * py + pz * pz > r * r) continue
+      best = along
+      hit = { part: d[s + 11] % MAX_IDS, bone, at: [cx + o[0], cy + o[1], cz + o[2]] }
+    }
+    return hit
   }
 
   /** Starts the stage drawing by itself: every frame while the scene plays, and after any change. */
