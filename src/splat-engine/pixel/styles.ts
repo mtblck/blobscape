@@ -186,3 +186,6 @@ export const PIXEL_STYLES: PixelStyle[] = [
 
 /** The style called `id`, or the first. */
 export const pixelStyle = (id: string | null | undefined): PixelStyle => PIXEL_STYLES.find((s) => s.id === id) ?? PIXEL_STYLES[0]
+
+/** Styles kept out of pickers for now (an address or a kept scene naming one still draws it): claymation, whose thumbprints are not right yet. */
+export const HIDDEN_PIXEL_STYLES: readonly string[] = ['clay']

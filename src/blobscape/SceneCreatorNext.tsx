@@ -26,7 +26,7 @@ import { isLink, linkFor, readLink } from './creator/link.ts'
 import { PACKS, packAdded } from './creator/packs.ts'
 import { clock, lampAdded, lampChanged, lampLights, lampRemoved, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
 import { MAX_PROJECT_LAMPS, PlacedPoser, SIZE_RANGE, compileProject, projectDark, type ProjectLight, type SceneProject } from '../splat-engine/project.ts'
-import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { HIDDEN_PIXEL_STYLES, PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { CARDS, added, cardsFound, groundOf, heightAt, joinedRoom, landSwapped, liftOn, spanOf, whyNot } from './creator/adding.ts'
 import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, stepFor, turned, undo, wrapTurn, type History } from './creator/arrange.ts'
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
@@ -1160,7 +1160,7 @@ export function SceneCreatorNext() {
                 <div>
                   <h2 className="mb-2 text-sm font-semibold text-ink">Drawn as</h2>
                   <div className="flex max-h-64 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-styles">
-                    {PIXEL_STYLES.map((s) => <Chip key={s.id} small active={style === s.id} onClick={() => setStyle(s.id)}>{s.label}</Chip>)}
+                    {PIXEL_STYLES.filter((s) => !HIDDEN_PIXEL_STYLES.includes(s.id) || s.id === style).map((s) => <Chip key={s.id} small active={style === s.id} onClick={() => setStyle(s.id)}>{s.label}</Chip>)}
                   </div>
                 </div>
                 <Slider label="Pixel size" value={size} min={1} max={6} step={1} format={(v) => `${v}`} onChange={setSize} />

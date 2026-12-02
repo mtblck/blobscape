@@ -69,11 +69,13 @@ const HALF_FOV = (20 * Math.PI) / 180
 /** The styles in the order the tab lists them, under a heading each. */
 const GROUPS: { label: string; ids: string[] }[] = [
   { label: 'Pixel art', ids: ['pixel', 'inked', 'crt', 'glitch'] },
-  { label: 'Drawn and painted', ids: ['cel', 'cutout', 'clay', 'oil', 'gouache', 'watercolor', 'inkwash', 'pencil', 'colorpencil', 'charcoal', 'chalk'] },
+  { label: 'Drawn and painted', ids: ['cel', 'cutout', 'oil', 'gouache', 'watercolor', 'inkwash', 'pencil', 'colorpencil', 'charcoal', 'chalk'] },
   { label: 'Printed', ids: ['engraving', 'woodcut', 'stipple', 'linocut', 'linocut2', 'halftone', 'newsprint', 'riso', 'blueprint'] },
   { label: 'Made of things', ids: ['text', 'words', 'typewriter', 'braille', 'boxart', 'mosaic', 'knit', 'crossstitch'] },
   { label: 'Seen through something', ids: ['neon', 'thermal', 'anaglyph'] },
 ]
+/** Frames a second a scene may be held on, as stop motion; 0 is smooth. */
+const MOTIONS = [0, 12, 8, 6]
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 /** A way toward the sun as a turn round the upright and a height, in degrees. */
 const turned = ([x, y, z]: readonly number[]) => ({ turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI })
@@ -111,6 +113,8 @@ export function DioramaNext() {
   })
   const [detail, setDetail] = useState(() => one(DETAILS, params.get('detail')) ?? (coarse ? 'standard' : 'fine'))
   const [size, setSize] = useState(() => { const v = Number(params.get('px')); return v >= 1 && v <= 4 ? Math.round(v) : 2 })
+  // stop motion: the scene held on this many frames a second in any style (0 plays it smoothly)
+  const [motion, setMotion] = useState(() => { const v = Number(params.get('motion')); return MOTIONS.includes(v) ? v : 0 })
   const [time, setTime] = useState<TimeId | undefined>(() => one(TIMES, params.get('time')))
   const [weather, setWeather] = useState<WeatherId | undefined>(() => (params.get('weather') === 'none' ? undefined : one(WEATHERS, params.get('weather')) ?? (params.has('clouds') ? undefined : diorama.weather)))
   const [clouds, setClouds] = useState<CloudId | undefined>(() => one(CLOUD_COVERS, params.get('clouds')))
@@ -160,7 +164,7 @@ export function DioramaNext() {
   // the address follows what is picked
   useEffect(() => {
     const url = new URL(location.href), put = (k: string, v: string | undefined) => { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
-    put('scene', which === OPENED ? undefined : which); put('transition', transition === TRANSITIONS[0].id ? undefined : transition); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timed ? time : undefined)
+    put('scene', which === OPENED ? undefined : which); put('transition', transition === TRANSITIONS[0].id ? undefined : transition); put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('time', timed ? time : undefined); put('motion', motion ? String(motion) : undefined)
     put('weather', weather ?? (diorama.weather && !clouds ? 'none' : undefined)); put('clouds', clouds); put('wind', wind)
     url.searchParams.delete('view')
     put('sky', skyEffect ?? (diorama.skyEffect ? 'none' : undefined)); put('palette', theme === 'none' ? undefined : theme)
@@ -168,7 +172,7 @@ export function DioramaNext() {
     const mine = styleValues[styleId] ?? {}
     for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
-  }, [which, styleId, timeNow, weather, clouds, wind, skyEffect, theme, styleValues, transition])
+  }, [which, styleId, timeNow, motion, weather, clouds, wind, skyEffect, theme, styleValues, transition])
 
   // the stage
   useEffect(() => {
@@ -289,7 +293,7 @@ export function DioramaNext() {
     const st = stage.current
     if (!st) return
     st.setStyle(style)
-    st.setLook({ size })
+    st.setLook(motion ? { size, hold: motion } : { size })
     // the scene's own sun (or the time of day's), under what the style and then the visitor say
     const way = (timeNow && timeOf(timeNow).sunWay) || diorama.sun || [-0.45, 0.75, 0.5]
     const from = turned(way), shade = Math.min(diorama.shade ?? 0.35, 0.45)
@@ -299,7 +303,7 @@ export function DioramaNext() {
       shadows: sun.shadows ?? l.shadows, lamps: sun.lamps ?? l.lamps, beams: sun.beams ?? l.beams,
     })
     if (calm) { const s = style.look?.screen; st.setLook({ hold: 0, screen: s?.kind === 'crt' ? { ...s, wobble: 0, noise: 0 } : s?.kind === 'glitch' ? { ...s, bursts: 0 } : s?.kind === 'neon' ? { ...s, pace: 0 } : s }) }
-  }, [style, size, sun, timeNow, which, shownId])
+  }, [style, size, motion, sun, timeNow, which, shownId])
   useEffect(() => { stage.current?.setPalette(PALETTES.find((x) => x.id === theme)?.colors as [number, number, number][] | undefined, themeBy) }, [theme, themeBy])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, shownId])
   useEffect(() => { stage.current?.setSwing(rock && !calm ? diorama.swing : 0) }, [rock, diorama, shownId])
@@ -725,6 +729,12 @@ export function DioramaNext() {
                     <Select value={drag} onChange={(v) => setDrag(v as typeof drag)} options={[{ id: 'turn', label: 'Turns it freely' }, { id: 'pan', label: 'Slides the view' }]} />
                   </Field>
                   <p className="text-xs text-ink-faint">Zooming goes toward the cursor or the pinch; Reset view on the picture puts it back. Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
+                </div>
+                <div className="grid gap-1.5">
+                  <Field label="Motion">
+                    <Select testId="diorama-next-motion" disabled={calm} value={String(calm ? 0 : motion)} onChange={(v) => setMotion(Number(v))} options={MOTIONS.map((m) => ({ id: String(m), label: m ? `Stop motion, ${m} frames a second` : 'Smooth' }))} />
+                  </Field>
+                  <p className="text-xs text-ink-faint">{calm ? 'Your device asks for less motion.' : 'Stop motion holds the scene on a few frames a second, in any style.'}</p>
                 </div>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <div className="grid gap-1.5">
