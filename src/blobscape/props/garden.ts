@@ -166,12 +166,12 @@ export const LILY_PAD = made('Lily pad', 0.05, [
 /** A bigger lily pad with a water lily in flower. */
 export const LILY_PAD_FLOWER = made('Lily pad in flower', 0.1, [
       { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, 0.004, 0], height: 0.012, r: 0.1 }, hole: { kind: 'cone', from: [0, 0, 0], to: [0.12, 0, 0.04], r: 0.004, rTo: 0.04 } }, paint: { kind: 'faces', top: '#86ac5a', side: '#284a2e' }, bone: 'pad', noShadow: true, bare: true },
-      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [0.04, 0.07, 0], r: 0.018, rTo: 0.006 }, paint: '#f0e8d6', bone: 'pad', glow: true, noShadow: true },
-      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [0.02, 0.07, 0.035], r: 0.018, rTo: 0.006 }, paint: '#e08ca6', bone: 'pad', glow: true, noShadow: true },
-      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [-0.02, 0.07, 0.035], r: 0.018, rTo: 0.006 }, paint: '#f0e8d6', bone: 'pad', glow: true, noShadow: true },
-      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [-0.04, 0.07, 0], r: 0.018, rTo: 0.006 }, paint: '#e08ca6', bone: 'pad', glow: true, noShadow: true },
-      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [-0.02, 0.07, -0.035], r: 0.018, rTo: 0.006 }, paint: '#f0e8d6', bone: 'pad', glow: true, noShadow: true },
-      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [0.02, 0.07, -0.035], r: 0.018, rTo: 0.006 }, paint: '#e08ca6', bone: 'pad', glow: true, noShadow: true },
+      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [0.04, 0.07, 0], r: 0.018, rTo: 0.006 }, paint: '#f0e8d6', bone: 'pad', glow: true, keeps: true, noShadow: true },
+      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [0.02, 0.07, 0.035], r: 0.018, rTo: 0.006 }, paint: '#e08ca6', bone: 'pad', glow: true, keeps: true, noShadow: true },
+      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [-0.02, 0.07, 0.035], r: 0.018, rTo: 0.006 }, paint: '#f0e8d6', bone: 'pad', glow: true, keeps: true, noShadow: true },
+      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [-0.04, 0.07, 0], r: 0.018, rTo: 0.006 }, paint: '#e08ca6', bone: 'pad', glow: true, keeps: true, noShadow: true },
+      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [-0.02, 0.07, -0.035], r: 0.018, rTo: 0.006 }, paint: '#f0e8d6', bone: 'pad', glow: true, keeps: true, noShadow: true },
+      { shape: { kind: 'cone', from: [0, 0.02, 0], to: [0.02, 0.07, -0.035], r: 0.018, rTo: 0.006 }, paint: '#e08ca6', bone: 'pad', glow: true, keeps: true, noShadow: true },
 ], PAD)
 
 /** A rough stone half sunk in the ground, gray with moss in its hollows. */

@@ -109,6 +109,8 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
   const glass = new Map<number, GlassPart>()
   c?.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3, sdf: p.shape.sdf }) })
   const built = surfaced(() => clearGlass(() => (live ? unlit(() => src.make(spacing)) : src.make(spacing))))
+  // a part whose glow only keeps its color is lit as any surface here, and gives no light
+  if (c && live && built.glow && built.partOf) for (let i = 0; i < built.glow.length; i++) if (c.paints[built.partOf[i]]?.keeps) built.glow[i] = 0
   // paint is worked out a pixel at a time only where the stage lights the scene: baked colors are paint and light together
   const paints = c && live ? paintTable(c.paints) : undefined
   // what rides on each painted surfel: where the cutter dressed it (ink, the scene's cover), its own color differs from

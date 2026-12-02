@@ -474,6 +474,11 @@ export interface PartDoc {
   /** Gives off light and takes none: lamps, fire, stars, anything that must stay bright. */
   glow?: boolean
   /**
+   * With `glow`: it glows only to keep its own color (a white gull, foam, smoke, a flower, a koi), and is no light. The
+   * pixel renderer, which lights every pixel itself, draws it as any surface, with no halo; the blob renderer is unchanged.
+   */
+  keeps?: boolean
+  /**
    * When it is lit, for a part that is a lamp or part of one (a lantern's panes, a lit window, a flame, a star, the
    * sun): 'dark', 'night', 'day' or 'always'. For the rest of the time it is as `unlit` says. Left out, it never changes: right
    * for anything that only keeps its own color (a flower, a bird, foam), wrong for a lamp.
@@ -1342,7 +1347,7 @@ export function checkScene(doc: unknown): string[] {
     }
     if (piecesIn(pt) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
     if (p.bone !== undefined) bone(p.bone, `${at}.bone`)
-    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
+    for (const k of ['glow', 'keeps', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
     litWhen(p.lit, `${at}.lit`)
     if (p.unlit !== undefined) {
       if (p.lit === undefined) bad(`${at}.unlit`, 'is for a part that says when it is lit (lit)')
@@ -1901,7 +1906,7 @@ export interface CompiledScene {
    * or the scene's cover), which only the cutter lays on. `near` answers, for a point of the scene, the first `near`
    * paint in the part's paint: whether the point is within its shape's reach.
    */
-  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean; near?: (p: Vec3) => boolean; ramp?: [string, string] }[]
+  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean; near?: (p: Vec3) => boolean; ramp?: [string, string]; /** Its glow only keeps its color (`PartDoc.keeps`). */ keeps?: boolean }[]
   /** The parts (by their place in the list) that came out with no blobs at all, such as a shape whose hole swallows it: `checkScene` can't see those. */
   empty(built: { partOf: ArrayLike<number> }): number[]
   /** Poses the bones for `t` seconds. */
@@ -2505,7 +2510,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     touching: doc.parts.map((p, i) => (p.touches ? i : -1)).filter((i) => i >= 0),
     paints: doc.parts.map((p, i) => ({
       paint: paintOf(p), back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
-      dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp,
+      dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp, keeps: !!(p.keeps && !p.lit),
       near: (() => {
         const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
         const n = first(paintOf(p))
