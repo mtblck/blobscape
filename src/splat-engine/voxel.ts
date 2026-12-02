@@ -929,6 +929,19 @@ export function clearGlass<T>(make: () => T): T {
   try { return make() } finally { clear = was }
 }
 
+let onto = false
+/**
+ * Runs `make` with every `buildVoxels` inside it setting each disc down on its shape's surface, not at the middle of
+ * its grid cell, which lies up to a cell under it. Discs left at their cells stand in steps along a slanted face: seen
+ * face on they still cover it, but seen at a slant the steps open rows of gaps between them (Matt saw dashes across
+ * pumpkin tops and combed edges in the pixel renderer, zoomed in, 2026-12-02). For a renderer that draws hard discs.
+ */
+export function surfaced<T>(make: () => T): T {
+  const was = onto
+  onto = true
+  try { return make() } finally { onto = was }
+}
+
 let region: { min: Vec3; max: Vec3 } | undefined
 /**
  * Runs `make` with every `buildVoxels` inside it cutting only the grid points within a box (in the spec's own units,
@@ -1229,6 +1242,11 @@ export function buildVoxels(spec: VoxelSpec): Built {
           center = [p[0] + m[0] * shift, p[1] + m[1] * shift, p[2] + m[2] * shift]
           shape = { scale: [Math.max(shape.scale[0], shape.scale[1]), half / SOLID_REACH, shape.scale[2]], quat: quatFromAxes(along, m, n) }
         }
+      }
+      if (onto) {
+        // out along the facing by how deep the cell's middle lies (at most the shell's own depth: a distance may be overstated)
+        const up = Math.min(-d, s * (wide ? 2 : 1))
+        if (up > 0) center = [center[0] + n[0] * up, center[1] + n[1] * up, center[2] + n[2] * up]
       }
       blobs.push({
         // a disc lying on the surface: flat along the normal, which is what live lights read as the way it faces

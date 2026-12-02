@@ -218,8 +218,6 @@ export interface WaterBody { x: number; z: number; r: number; over: number }
 /** A drop landing: where, its half width and its depth. */
 export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
-/** The least a disc seen edge on is drawn across, as a share of its length: thinner, discs seen close leave gaps between them. */
-const EDGE_KEEP = 0.4
 /** The most frames a new frame waits for the card to finish the last. */
 const WAIT_MOST = 30
 /** Surfels a row of the loose things' table. */
@@ -297,13 +295,9 @@ void main() {
     // smaller than a pixel: one pixel
     su = vec2(0.5, 0.); sv = vec2(0., 0.5); zu = 0.; zv = 0.; whole = 1.; ru = vec3(0.); rv = vec3(0.);
   } else {
-    // seen nearly edge on: a line a pixel wide. Seen close, where a disc is many pixels across, a line a pixel wide
-    // leaves the next disc's line several pixels off and the far side shows between them (Matt saw upright slices of
-    // see-through on the lighthouse's flanks and the octopus, 2026-12-02): a disc is never drawn thinner than
-    // EDGE_KEEP of its length, which closes the gaps and is hidden by the discs that face the eye wherever there are any
+    // seen nearly edge on: a line a pixel wide
     vec2 n = vec2(-su.y, su.x) / lu;
-    float least = max(0.5, lu * ${EDGE_KEEP.toFixed(2)});
-    if (abs(dot(sv, n)) < least) { sv = n * least; zv = 0.; rv = vec3(0.); whole = least > 0.5 ? 0. : 1.; }
+    if (abs(dot(sv, n)) < 0.5) { sv = n * 0.5; zv = 0.; rv = vec3(0.); whole = 1.; }
   }
   // it faces along the cross of its axes, and what is seen faces the eye
   vec3 n = normalize(cross(u0, v0));

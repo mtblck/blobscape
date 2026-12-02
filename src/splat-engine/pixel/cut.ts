@@ -1,7 +1,7 @@
 import type { Built } from '../body.ts'
 import { Skeleton, type Bone } from '../rig.ts'
 import type { CompiledScene } from '../sceneDoc.ts'
-import { clearGlass, unlit, type Shape } from '../voxel.ts'
+import { clearGlass, surfaced, unlit, type Shape } from '../voxel.ts'
 import { distanceField, surfelsOf, type DistanceField, type Dressing, type GlassPart, type WaterInfo } from './surfels.ts'
 import type { WindowBeam } from './renderer.ts'
 import { paintTable, type PaintTable } from './paint.ts'
@@ -108,7 +108,7 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
   // glass is drawn see-through by the stage, under either light: its parts keep their own paint, and say which way is out
   const glass = new Map<number, GlassPart>()
   c?.spec(spacing).parts.forEach((p, i) => { if (p.glass) glass.set(i, { see: p.glass.see ?? 0.6, mirror: p.glass.mirror ?? 0.3, sdf: p.shape.sdf }) })
-  const built = clearGlass(() => (live ? unlit(() => src.make(spacing)) : src.make(spacing)))
+  const built = surfaced(() => clearGlass(() => (live ? unlit(() => src.make(spacing)) : src.make(spacing))))
   // paint is worked out a pixel at a time only where the stage lights the scene: baked colors are paint and light together
   const paints = c && live ? paintTable(c.paints) : undefined
   // what rides on each painted surfel: where the cutter dressed it (ink, the scene's cover), its own color differs from
