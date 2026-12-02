@@ -363,6 +363,24 @@ export class PixelStage {
     this.dirty = true
   }
 
+  /**
+   * Zooms to `zoom` keeping what is under a point of the page (client coordinates: a cursor, the middle of a pinch)
+   * where it is, in place of zooming about the picture's middle.
+   */
+  zoomAbout(zoom: number, clientX: number, clientY: number) {
+    const el = this.canvas.parentElement, p = this.player, k = zoom / this.at.zoom
+    if (el && p && k > 0 && Number.isFinite(k)) {
+      const r = el.getBoundingClientRect(), px = this.pixel()
+      const cx = clientX - (r.left + r.width / 2), cy = clientY - (r.top + r.height / 2)
+      // the point's place in the world is its place on the picture times a pixel's size, which the zoom changes: the
+      // target moves toward it by the difference
+      const unit = p.view.height / (el.clientHeight / px) / this.at.zoom
+      this.at.target = panned({ ...this.at, unit }, (cx / px) * (1 - 1 / k), (-cy / px) * (1 - 1 / k)).target
+    }
+    this.at.zoom = zoom
+    this.dirty = true
+  }
+
   /** Slides the view by CSS pixels across and down the picture, as a drag does. */
   pan(dx: number, dy: number) {
     const px = this.pixel()

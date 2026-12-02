@@ -84,6 +84,7 @@ export class SceneWater {
     this.foam = new Float32Array(nx * nz)
     this.foamFrames = plan.foam > 0 ? new Uint8Array(this.count * nx * nz) : null
     this.spray = this.foamFrames ? sprayActor(plan) : null
+    if (this.spray) this.spray.grow = SPRAY_GROW
     if (plan.lava) {
       // lava glows by itself, and is never mirrored or see-through
       this.lava = new LavaHeat({ nx, nz, x0, z0, cell, wet: water.wet }, plan.lava, scene.loop)
@@ -472,6 +473,8 @@ const SPRAY_DROPS = 6, SPRAY_POOL = 240
 const SPRAY_UP = 0.32, SPRAY_FALL = 1.6
 /** A droplet's size, in scene units, at its biggest. */
 const SPRAY_SIZE = 0.007
+/** How many times a droplet's size it is drawn where blobs are hard discs: a soft droplet is seen well past its size. */
+const SPRAY_GROW = 2.5
 /** Spray's color, sRGB: white with a little of the sea in it. */
 const SPRAY_COLOR = [0.9, 0.95, 0.98]
 

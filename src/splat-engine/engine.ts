@@ -89,6 +89,8 @@ export interface Actor {
   weather?: boolean
   /** Lies on the scene's surfaces (snow lying): see the stage's `Actor.lies`. */
   lies?: boolean
+  /** How many times its blobs' own size a renderer that draws blobs as hard discs should draw this actor's (a soft blob is seen well past its size, a hard disc ends at it: sea spray's droplets are under a pixel otherwise). */
+  grow?: number
   /** The side of its cubes while the stage draws blocks, where it was cut on a grid of its own; left out, the look's `cell`. */
   blockCell?: number
   /**

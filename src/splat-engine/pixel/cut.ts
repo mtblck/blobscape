@@ -53,6 +53,8 @@ export interface PixelCutOptions {
 
 /** How far a surfel's color must lie from its part's paint (the largest of the three channels, 0 to 1) to count as dressed at all, and to be kept whole. */
 const DRESS_FROM = 0.03, DRESS_FULL = 0.12
+/** A surfel this much darker than its paint (its brightness as a share of the paint's) is an ink mark, drawn as the paint times `INK_SHADE`. */
+const INK_UNDER = 0.6, INK_SHADE = 0.7
 /** Moments of the loop a bone is looked at to see whether it ever moves. */
 const LOOKS = 12
 const hexLinear = (h: string): [number, number, number] => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as [number, number, number]
@@ -120,6 +122,10 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
       const off = Math.max(Math.abs(own[0] - color[0]), Math.abs(own[1] - color[1]), Math.abs(own[2] - color[2]))
       const t = Math.max(0, Math.min(1, (off - DRESS_FROM) / (DRESS_FULL - DRESS_FROM)))
       dress = t * t * (3 - 2 * t)
+      // an ink mark is the part's own paint much darker in every channel: it rides as a shade of the paint worked out at
+      // each pixel (1 + the shade), not as the cutter's near black
+      const lum = (v: readonly number[]) => 0.3 * v[0] + 0.59 * v[1] + 0.11 * v[2]
+      if (dress > 0.5 && color[0] <= own[0] + 0.02 && color[1] <= own[1] + 0.02 && color[2] <= own[2] + 0.02 && lum(color) < INK_UNDER * lum(own)) dress = 1 + INK_SHADE
     }
     return { dress, near: !!src?.near?.(at) }
   })

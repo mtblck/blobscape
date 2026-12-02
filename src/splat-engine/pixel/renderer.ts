@@ -218,6 +218,8 @@ export interface WaterBody { x: number; z: number; r: number; over: number }
 /** A drop landing: where, its half width and its depth. */
 export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
+/** The least a disc seen edge on is drawn across, as a share of its length: thinner, discs seen close leave gaps between them. */
+const EDGE_KEEP = 0.4
 /** The most frames a new frame waits for the card to finish the last. */
 const WAIT_MOST = 30
 /** Surfels a row of the loose things' table. */
@@ -295,9 +297,13 @@ void main() {
     // smaller than a pixel: one pixel
     su = vec2(0.5, 0.); sv = vec2(0., 0.5); zu = 0.; zv = 0.; whole = 1.; ru = vec3(0.); rv = vec3(0.);
   } else {
-    // seen nearly edge on: a line a pixel wide
+    // seen nearly edge on: a line a pixel wide. Seen close, where a disc is many pixels across, a line a pixel wide
+    // leaves the next disc's line several pixels off and the far side shows between them (Matt saw upright slices of
+    // see-through on the lighthouse's flanks and the octopus, 2026-12-02): a disc is never drawn thinner than
+    // EDGE_KEEP of its length, which closes the gaps and is hidden by the discs that face the eye wherever there are any
     vec2 n = vec2(-su.y, su.x) / lu;
-    if (abs(dot(sv, n)) < 0.5) { sv = n * 0.5; zv = 0.; whole = 1.; rv = vec3(0.); }
+    float least = max(0.5, lu * ${EDGE_KEEP.toFixed(2)});
+    if (abs(dot(sv, n)) < least) { sv = n * least; zv = 0.; rv = vec3(0.); whole = least > 0.5 ? 0. : 1.; }
   }
   // it faces along the cross of its axes, and what is seen faces the eye
   vec3 n = normalize(cross(u0, v0));
@@ -360,6 +366,10 @@ float markAt(vec3 q, vec3 n) {
   }
   return m;
 }
+// A surfel's paint with what the cutter laid over it: its own color kept by its share (the scene's cover: snow, moss),
+// or, past 1, an ink mark, which is the paint found here a shade darker (never the cutter's near black: a mark is a
+// surfel across, and seen close a black one reads as a speck of dirt)
+vec3 dressedPaint(vec3 p) { return vDress.x > 1. ? p * (vDress.x - 1.) : mix(p, vColor.rgb, vDress.x); }
 void main() {
   if (vWhole < 0.5 && dot(vQ, vQ) > 1.) discard;
   // glass is drawn into a layer of its own, and only where nothing solid stands in front of it
@@ -397,17 +407,17 @@ void main() {
     }
   }
   if (uStroke > 0.5 && uPaintCell > 0.) {
-    bool table = vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.;
-    vec3 c = table ? mix(paintAt(vMaterial, at, vRestFacing, vDress.y), vColor.rgb, vDress.x) : vColor.rgb;
+    bool table = vMaterial > 0 && (vDress.x < 0.999 || vDress.x > 1.) && px(vMaterial * 4).x >= 0.;
+    vec3 c = table ? dressedPaint(paintAt(vMaterial, at, vRestFacing, vDress.y)) : vColor.rgb;
     c = clamp(c * tone * vec3(1. + warm, 1., 1. - warm), 0., 1.);
     if (uStroke < 1.5) {
       // matte and a little chalky; under a dry streak, the place's own paint, lighter
       c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * 0.9 + 0.1, 0.14);
-      vec3 under = table ? mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x) : vColor.rgb;
+      vec3 under = table ? dressedPaint(paintAt(vMaterial, vRest, vRestFacing, vDress.y)) : vColor.rgb;
       c = mix(c, min(under * 1.1 + 0.02, 1.), dry * 0.55);
     }
     oPaint.rgb = c;
-  } else if (uPaintCell > 0. && vMaterial > 0 && vDress.x < 0.999 && px(vMaterial * 4).x >= 0.) oPaint.rgb = mix(paintAt(vMaterial, vRest, vRestFacing, vDress.y), vColor.rgb, vDress.x);
+  } else if (uPaintCell > 0. && vMaterial > 0 && (vDress.x < 0.999 || vDress.x > 1.) && px(vMaterial * 4).x >= 0.) oPaint.rgb = dressedPaint(paintAt(vMaterial, vRest, vRestFacing, vDress.y));
   vec3 facing = normalize(vNormal);
   // Clay: thumbprints pressed into every surface, fixed to it in its rest pose. A print is a round dent with a lip, and
   // it tips the surface's facing (toward its middle on the dent's wall, away on the lip), so the light itself falls
@@ -759,6 +769,11 @@ precision highp sampler2D;
 uniform sampler2D uLit, uDepthMap, uSim, uWet, uBase;
 uniform float uHasBase;
 float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
+float foamHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float foamNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(foamHash(i), foamHash(i + vec2(1., 0.)), f.x), mix(foamHash(i + vec2(0., 1.)), foamHash(i + vec2(1., 1.)), f.x), f.y);
+}
 uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
 uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
 uniform vec2 uHalf, uWaterCells;
@@ -846,9 +861,11 @@ void main() {
   if (uHasBase > 0.) {
     float froth = texture(uBase, uv).g;
     if (froth > 0.01) {
-      vec2 cellAt = g * 3.;
-      float lace = fract(sin(dot(floor(cellAt), vec2(12.9898, 78.233))) * 43758.5453);
-      c = mix(c, vec3(0.9, 0.95, 0.96), clamp(froth * (0.55 + 0.9 * lace), 0., 0.92));
+      // lace: smooth noise at two sizes, fixed on the water, thins the foam into strands and holes; its edge is soft,
+      // since the foam itself is known only a cell at a time and a hard edge showed the cells as splotches
+      vec2 q = g * 2.3;
+      float lace = 0.65 * foamNoise(q) + 0.35 * foamNoise(q * 2.7 + 11.);
+      c = mix(c, vec3(0.9, 0.95, 0.96), 0.9 * smoothstep(0.25, 0.85, froth * (0.45 + 1.1 * lace)));
     }
   }
   // what glows under the water is seen through it: little of its halo comes up

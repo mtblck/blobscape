@@ -228,6 +228,8 @@ export interface LooseActor {
   /** Weather (clouds, rain, snow) and what lies on the scene: these glow only to keep their own color, so they give no light. */
   weather?: boolean
   lies?: boolean
+  /** How many times its blobs' own size each is drawn (1 when left out). */
+  grow?: number
 }
 /** Loose blobs fainter than this are not drawn. */
 export const LOOSE_FROM = 0.03
@@ -241,7 +243,7 @@ export const LOOSE_FROM = 0.03
  */
 export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
   const { center, scale, quat, color, opacity } = a.blobs, m = a.skeleton.matrix, { joints, weights } = a.skin
-  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))), grow = a.grow ?? 1
   for (let i = 0; i < a.blobs.count; i++) {
     if (opacity[i] < LOOSE_FROM) continue
     let first = 0
@@ -255,9 +257,9 @@ export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
       [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
       [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
     ]
-    const s = [scale[i * 3], scale[i * 3 + 1], scale[i * 3 + 2]]
+    const s = [scale[i * 3] * grow, scale[i * 3 + 1] * grow, scale[i * 3 + 2] * grow]
     // sized to nothing (snow not lying yet): the renderer would draw anything under a pixel as one whole pixel
-    if (Math.max(s[0], s[1], s[2]) < 1e-6) continue
+    if (Math.max(s[0], s[1], s[2]) < 1e-6 * grow) continue
     const thin = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
     let u = (thin + 1) % 3, v = (thin + 2) % 3
     if (s[v] > s[u]) [u, v] = [v, u]
@@ -272,7 +274,10 @@ export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
     out[o + 11] = 0
     out[o + 12] = packKind(KIND.surface, 0)
     const glow = (a.glow?.[i] ?? 0) / 255
-    out[o + 13] = a.weather || a.lies ? 0 : glow
+    // the light it gives goes by how bright it is itself: a lava pool's dark crust glows to keep its color and lights
+    // nothing, while the cracks in it shine (all of it shining alike, the pool read as bright red water: Matt, 2026-12-02)
+    const bright = Math.min(1, Math.max(color[i * 3], color[i * 3 + 1], color[i * 3 + 2]))
+    out[o + 13] = a.weather || a.lies ? 0 : glow * bright * bright
     out[o + 14] = Math.min(1, opacity[i])
     out[o + 15] = glow
     at++

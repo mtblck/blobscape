@@ -59,6 +59,8 @@ const MADE: { title: string; about: string; style: (s: PixelStyle) => PixelStyle
   { title: 'The finish', about: 'The style you picked: its steps of color, its lines, its marks or its screen. A style is settings on these same passes and nothing more.', style: (s) => s },
 ]
 
+/** A wheel's scroll for one step of zoom, the least time between two steps (ms), and how many times its size a trackpad pinch's scroll counts. */
+const WHEEL_STEP = 100, WHEEL_REST = 160, WHEEL_PINCH = 6
 /** How much further apart (or nearer) two fingers come for one step of zoom. */
 const PINCH_STEP = 1.4
 /** Half the field of view the old page's camera has, so a scene starts framed as it does there. */
@@ -344,7 +346,7 @@ export function DioramaNext() {
       st.pan(now.x - before.x, now.y - before.y)
       // zoom goes in whole steps: one each time the fingers have come that much further apart, or nearer
       const by = now.apart / Math.max(1, held.current.apart)
-      if (by > PINCH_STEP) { zoomBy(1); held.current.apart = now.apart } else if (by < 1 / PINCH_STEP) { zoomBy(-1); held.current.apart = now.apart }
+      if (by > PINCH_STEP) { zoomBy(1, now); held.current.apart = now.apart } else if (by < 1 / PINCH_STEP) { zoomBy(-1, now); held.current.apart = now.apart }
       return
     }
     const dx = e.clientX - was.x, dy = e.clientY - was.y
@@ -357,14 +359,35 @@ export function DioramaNext() {
     if (!fingers.current.delete(e.pointerId)) return
     if (tap && !fingers.current.size && held.current.moved < 5) stage.current?.drop(e.clientX, e.clientY)
   }
-  const zoomBy = (way: 1 | -1) => setZoom((z) => ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0) + way))])
+  // a step of zoom, about a point of the page where one is given (the cursor, the middle of a pinch), else the picture's middle
+  const zoomBy = (way: 1 | -1, about?: { x: number; y: number }) => {
+    const st = stage.current, z = st?.view.zoom ?? zoom
+    const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0) + way))]
+    if (about && st) st.zoomAbout(next, about.x, about.y)
+    setZoom(next)
+  }
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const wheel = (e: WheelEvent) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1) }
+    // A wheel's click is one event of about 100; a trackpad sends dozens of small ones a second, and goes on sending
+    // them as it coasts. So what is scrolled is added up, a step is taken each `WHEEL_STEP` of it, and never two within
+    // `WHEEL_REST` (a trackpad's pinch comes as wheel events with Ctrl held, a few units each: those count for more)
+    let owed = 0, last = 0
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const now = performance.now()
+      owed += e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? WHEEL_PINCH : 1)
+      if (Math.abs(owed) < WHEEL_STEP) return
+      // within the rest after a step, what coasts in is dropped, not saved up for a second step
+      if (now - last < WHEEL_REST) { owed = 0; return }
+      zoomRef.current(owed < 0 ? 1 : -1, { x: e.clientX, y: e.clientY })
+      owed = 0; last = now
+    }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [])
+  const zoomRef = useRef(zoomBy)
+  zoomRef.current = zoomBy
   const reset = () => { const o = diorama.views[0].orbit; stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation }); setZoom(1) }
 
   // the new scene is in the view: the old picture gives way to it
@@ -501,6 +524,7 @@ export function DioramaNext() {
             onContextMenu={(e) => e.preventDefault()}
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={diorama.about} role="img" />
+            <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={reset} className="absolute right-3 bottom-3 z-10 cursor-pointer rounded-full bg-paper/85 px-3 py-1 text-xs text-ink shadow hover:bg-paper max-sm:right-2 max-sm:bottom-2" data-testid="diorama-next-reset">Reset view</button>
             <canvas ref={overlayCanvas} aria-hidden hidden className="pointer-events-none absolute inset-0 h-full w-full" style={{ imageRendering: 'pixelated' }} data-testid="diorama-next-transition" />
             {failed && (
               <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>
@@ -699,7 +723,7 @@ export function DioramaNext() {
                       <Chip small active={drag === 'pan'} onClick={() => setDrag('pan')}>Slides the view</Chip>
                     </div>
                   </Field>
-                  <p className="text-xs text-ink-faint">Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
+                  <p className="text-xs text-ink-faint">Zooming goes toward the cursor or the pinch; Reset view on the picture puts it back. Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
                 </div>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <div className="grid gap-1.5">
