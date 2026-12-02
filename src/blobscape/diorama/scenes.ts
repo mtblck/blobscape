@@ -1,3 +1,4 @@
+import { exposureOf, type Exposure } from '../../splat-engine/setting.ts'
 import type { Orbit } from '../../splat-core/view.ts'
 import type { PixelLook, Rgb } from '../../splat-core/pixel.ts'
 import type { Built } from '../../splat-engine/body.ts'
@@ -24,6 +25,7 @@ import { GROVE, GROVE_PROJECT } from './scenes/grove.ts'
 import { HARVEST, HARVEST_PROJECT } from './scenes/harvest.ts'
 import { CORNUCOPIA_PROJECT } from '../props/cornucopia.ts'
 import { LIVING_ROOM_PROJECT } from '../props/livingroom.ts'
+import { CANAL_PROJECT } from '../props/canal.ts'
 import { MAKER_PROJECT } from '../props/maker.ts'
 import { LAB, LAB_PROJECT } from './scenes/lab.ts'
 import { HUT, HUT_PROJECT } from './scenes/hut.ts'
@@ -72,11 +74,15 @@ export interface Diorama {
    * and stars) is out until a night is picked, while its lamps stay lit as written.
    */
   byDay?: boolean
+  /** The time of day it is set in when none is picked, for a scene that has no good look as written (the lighthouse, whose lamp hardly shows with everything lit): the new page then offers no "Scene's own". */
+  startsAt?: TimeId
   /**
    * True for a scene out in space (its land tagged `space`; the space whales, Matt 2026-11-22) or inside a room (tagged
    * `indoor`; the fireplace): it keeps its own sky or has none, so Diorama offers it no time of day and no weather.
    */
   space?: boolean
+  /** How the sky reaches it (splat-engine/setting.ts): what of time, weather, wind and sky effects a page offers, and what the scene player lets through. */
+  exposure?: Exposure
   /** True for a scene inside a room (its land tagged `indoor`), so the page can say why there is no weather. */
   indoor?: boolean
   /**
@@ -162,6 +168,8 @@ export interface Diorama {
    * a description alone.
    */
   timed?: (time: TimeId, lamps?: 'always') => Diorama
+  /** For a scene `timed` made: the description it is cut from, with its lamps lit or out and what is gone by that time left out (`doc` stays the scene's own). */
+  cutFrom?: SceneDoc
   /** For a scene `timed` made: the scene it is a time of day of. */
   of?: Diorama
   /** For a scene `timed` made: which time of day it is. */
@@ -190,7 +198,7 @@ const OWN_PALETTE = 'Made for it'
 
 /** The lighthouse, the first scene, keeps its own five views and does not rock. */
 const LIGHTHOUSE: Diorama = withOver(
-  () => described('lighthouse', LIGHTHOUSE_DOC, 'A lighthouse and a cottage on a rock in the sea at dusk, with a turning lamp, pines, a jetty, a small boat, gulls and clouds', { project: LIGHTHOUSE_PROJECT }),
+  () => described('lighthouse', LIGHTHOUSE_DOC, 'A lighthouse and a cottage on a rock in the sea at dusk, with a turning lamp, pines, a jetty, a small boat, gulls and clouds', { project: LIGHTHOUSE_PROJECT, startsAt: 'night' }),
   { views: [
     { id: 'shore', label: 'From the shore', orbit: { target: [0.05, 0.84, 0.05], distance: 3.7, azimuth: 28, elevation: 10 } },
     { id: 'above', label: 'From above', orbit: { target: [0, 0.6, 0], distance: 5.2, azimuth: 40, elevation: 38 } },
@@ -213,7 +221,7 @@ const night = (palette: Rgb[]): [Rgb, Rgb] => {
  * A described scene made ready for the page. `sun` is the way toward the sun its windows' beams are worked out for
  * (sunbeams.ts): the description's own light when left out, none for `null` (a time of day with no sun up).
  */
-export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect'> = {}, sun?: readonly number[] | null): Diorama {
+export function described(id: string, doc: SceneDoc, about: string, more: Pick<Diorama, 'project' | 'weather' | 'overhead' | 'byDay' | 'skyEffect' | 'startsAt'> = {}, sun?: readonly number[] | null): Diorama {
   // a scene written as a day keeps its lamps as written but has no moon or stars out ('always' never lights the night's)
   const c = compileScene(more.byDay ? litFor(doc, false, 'always') : doc)
   let pond: SceneWater | undefined
@@ -221,13 +229,16 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
   let rays: SceneBeams | undefined
   const times = new Map<string, Diorama>()
   const landTags = more.project ? (typeof more.project.land === 'string' ? madeTags(more.project.land) : more.project.land.doc.tags) : doc.tags
-  const indoor = !!landTags?.includes('indoor')
-  // a room with a window onto the outdoors keeps its time of day and weather: they are seen through the window
-  const space = (indoor && !doc.outdoors) || !!landTags?.includes('space')
+  // where it is, and so how the sky reaches it (setting.ts): the one table every page and the scene player ask
+  const reach = exposureOf(doc, landTags)
+  const indoor = reach.kind === 'enclosed' || reach.kind === 'sheltered'
+  // nothing of the sky to set: no time of day and no weather (a place shut in, or out in space)
+  const space = !reach.time && !reach.weather
   const self: Diorama = {
     ...more,
     space,
     indoor,
+    exposure: reach,
     outdoors: doc.outdoors,
     id,
     label: c.name,
@@ -283,14 +294,14 @@ export function described(id: string, doc: SceneDoc, about: string, more: Pick<D
         // its clouds keep their own color by night only as the scene was written; set at night they take the night's light
         const clouds = doc.heavens?.clouds
         const heavens = doc.heavens && { ...doc.heavens, clouds: clouds && { ...clouds, glow: clouds.glow && !time.dark } }
-        d = { ...t, doc, heavens, bytes: self.bytes, ambient: time.light, palette: { label: OWN_PALETTE, colors: paletteAt(t.palette.colors, time) }, timed: self.timed, of: self, at: when }
+        d = { ...t, doc, cutFrom: at, heavens, bytes: self.bytes, ambient: time.light, palette: { label: OWN_PALETTE, colors: paletteAt(t.palette.colors, time) }, timed: self.timed, of: self, at: when }
         times.set(key, d)
       }
       return d
     },
   }
   // out in space or inside a room there is no morning or night to set it in
-  if (space) self.timed = undefined
+  if (!reach.time) self.timed = undefined
   return self
 }
 
@@ -340,13 +351,14 @@ export const DIORAMAS: Diorama[] = [
   described('bee', BEE, 'A giant bee hovering at a pink flower in a forest clearing, with fluttering pale wings, little bees, butterflies, mushrooms, ferns and drifting pollen', { project: BEE_PROJECT }),
   described('hand', HAND, 'A giant sandstone hand rising from a desert ruin at dusk, holding a glowing blue crystal that turns and bobs, with slowly curling fingers, broken columns, cacti and drifting fireflies', { project: HAND_PROJECT }),
   described('reef', REEF, 'A giant jellyfish beating slowly over a coral reef, trailing swaying arms, with branching corals, seaweed, circling fish and rising bubbles', { project: REEF_PROJECT }),
-  described('octopus', OCTOPUS, 'A purple octopus riding a bell buoy through a storm at night, holding up a glowing lantern in one arm while its other arms curl and the bell swings, in falling rain', { project: OCTOPUS_PROJECT, weather: 'thunderstorm' }),
+  described('octopus', OCTOPUS, 'A purple octopus riding a bell buoy through a storm at night, holding up a glowing lantern in one arm while its other arms curl and the bell swings, in falling rain', { project: OCTOPUS_PROJECT, weather: 'light-rain', overhead: false }),
   described('owl', OWL, 'A great owl in a starry wizard hat perched on a stump, turning its head to watch a cauldron of glowing pink potion that stirs itself over a fire, among candles, bottles, books and mushrooms', { project: OWL_PROJECT }),
   described('isles', ISLES, 'Snowy islands of rock adrift in a night sky, joined by rope bridges: a cabin with lit windows and a smoking chimney among pines, a frozen waterfall, a crown of glowing ice crystals, a beacon, and falling snow', { project: ISLES_PROJECT, weather: 'snow', overhead: false }),
   described('harvest', HARVEST, 'A pumpkin patch under a huge moon, kept by a scarecrow with a carved pumpkin head and a lantern, with crows on its arm, a wind pump turning behind, corn and drifting leaves.', { project: HARVEST_PROJECT }),
   described('cornucopia', composeScene(CORNUCOPIA_PROJECT, madeProp), 'A giant woven cornucopia on an autumn green on a golden afternoon, spilling pumpkins, squash, gourds, apples, pears and grapes, with wheat and corn standing out of its mouth; a squirrel scurries in to nibble an acorn, a cardinal flutters down to peck the grapes, and a fox trots out to sniff the gourds and nudge one, each looking it over before it goes', { project: CORNUCOPIA_PROJECT, byDay: true }),
   described('living-room', composeScene(LIVING_ROOM_PROJECT, madeProp), 'A cozy log cabin living room seen as a dollhouse, its near walls taken away as the view turns: two bookshelves crowded with books, a stone fireplace with a fire going and candles on its mantel, a rocking chair rocking on its runners, a golden dog asleep on the braided rug, a red sofa and a coffee table set for tea, a blue bird in a brass cage on a stand, framed pictures, and a big curtained window onto pines outside, where the weather falls, with sunbeams through it onto the floor by day', { project: LIVING_ROOM_PROJECT, byDay: true }),
   described('maker', composeScene(MAKER_PROJECT, madeProp), 'A world in the making, seen from above as its maker sees it: a round world floating among the stars, half meadow, lake and village and half bare clay ruled with chalk, where a cottage frame waits for walls, clay trees wait for color, a deer of light gathers out of motes and rocks rise out of the void to the ragged edge; a great paintbrush hangs over the line between, painting grass and flowers as it sways, the river pours off the edge as a waterfall into a cloud of spray, and a brass orrery carries a little sun and moon round it all, their light going round with them', { project: MAKER_PROJECT }),
+  described('canal', composeScene(CANAL_PROJECT, madeProp), 'A canal corner at night: lamplight thrown off the slow-moving water runs in bright moving lines over old stone quays, stained and green below the tide mark, and under a humped footbridge hung with ivy; a tall house rises from the water with flowers and ivy trembling on its balcony, a lit window and smoke curling from its chimney, a shop window glows on the far quay and a rowing boat rocks at its mooring', { project: CANAL_PROJECT }),
   described('lab', LAB, 'A laboratory at night where sprouts grow in three tall jars of glowing liquid, with rising bubbles, a steaming flask, blinking dials, a swaying lamp and a cat keeping watch.', { project: LAB_PROJECT }),
   described('croc', CROC, 'A crocodile basking on a sandbar in a sunny pond, yawning, with flowers growing along its back, a small bird riding on it and butterflies overhead.', { project: CROC_PROJECT }),
   described('grove', GROVE, 'A grove of birches in the snow at night, their faces lit from inside like lanterns, with paper lamps on the branches, a fox asleep below and ribbons of light in the sky.', { project: GROVE_PROJECT, weather: 'snow', overhead: false, skyEffect: 'aurora' }),
@@ -365,11 +377,11 @@ export const DIORAMAS: Diorama[] = [
   described('henge', HENGE, 'A ring of standing stones at night where a magic circle flares to life, sparks gather into a witch in a white robe and a tall white hat, who draws a wand, waves it once and vanishes in a shower of sparks', { project: HENGE_PROJECT }),
   described('christmas-tree', composeScene(TREE_PROJECT, madeProp), 'A Christmas tree on a snowy knoll at night, hung with garlands and baubles, its lights twinkling in turn under a gold star', { project: TREE_PROJECT }),
   described('ornament', composeScene(ORNAMENT_PROJECT, madeProp), 'A big striped Christmas ornament swinging gently from a candy cane hook on a snowy knoll at night', { project: ORNAMENT_PROJECT }),
-  described('presents', composeScene(PRESENTS_PROJECT, madeProp), 'A Christmas tree on a snowy knoll with wrapped presents round its foot, red, green and blue with ribbons and bows, as snow falls', { project: PRESENTS_PROJECT, weather: 'snow' }),
+  described('presents', composeScene(PRESENTS_PROJECT, madeProp), 'A Christmas tree on a snowy knoll with wrapped presents round its foot, red, green and blue with ribbons and bows, as snow falls', { project: PRESENTS_PROJECT, weather: 'snow', overhead: false }),
   described('sleigh', composeScene(SLEIGH_PROJECT, madeProp), 'A red sleigh with a sack of presents on a snowy knoll at night, two reindeer in harness before it nodding and pawing the snow, the leader\'s red nose glowing', { project: SLEIGH_PROJECT }),
-  described('snowflake', composeScene(SNOWFLAKE_PROJECT, madeProp), 'A big six-armed snowflake turning slowly in the air over a snowy knoll at night, as snow falls', { project: SNOWFLAKE_PROJECT, weather: 'snow' }),
+  described('snowflake', composeScene(SNOWFLAKE_PROJECT, madeProp), 'A big six-armed snowflake turning slowly in the air over a snowy knoll at night, as snow falls', { project: SNOWFLAKE_PROJECT, weather: 'snow', overhead: false }),
   described('fireplace', composeScene(FIREPLACE_PROJECT, madeProp), 'A brick fireplace in a cozy room, its fire crackling under a mantel hung with three stockings, candles at either end, a garland and a wreath above', { project: FIREPLACE_PROJECT }),
-  described('snowman', composeScene(SNOWMAN_PROJECT, madeProp), 'A big snowman on a snowy knoll at night in a black top hat with a red band, a carrot nose and a striped scarf, waving a stick arm as snow falls', { project: SNOWMAN_PROJECT, weather: 'snow' }),
+  described('snowman', composeScene(SNOWMAN_PROJECT, madeProp), 'A big snowman on a snowy knoll at night in a black top hat with a red band, a carrot nose and a striped scarf, waving a stick arm as snow falls', { project: SNOWMAN_PROJECT, weather: 'snow', overhead: false }),
   described('santa', composeScene(SANTA_PROJECT, madeProp), 'Santa standing at ease on a snowy knoll at night in his red coat, belt and boots, breathing slowly and looking about, the bobble on his hat nodding', { project: SANTA_PROJECT }),
   FOX_MEADOW,
   SKY_FISHING,

@@ -7,23 +7,29 @@ export default [
     entries: ['src/blobscape/PixelDiorama.tsx', 'src/blobscape/diorama/transitionOverlay.ts', 'src/splat-core/transition.ts'],
     async run({ shots, join, fails, ok, open }) {
       for (const kind of ['wipe', 'cut']) {
-        const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&scene=campfire&detail=chunky&transition=${kind}`, { viewport: { width: 1280, height: 900 } })
+        const d = await open(`/experiments/diorama/?engine=old&offscreen=1&style=pixel&scene=campfire&detail=chunky&transition=${kind}`, { viewport: { width: 1280, height: 900 } })
         const p = d.page
         await p.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
         await p.evaluate(async () => { const s = window.__diorama.stage; window.__stageKept = s; await s.frame(0.5); await s.frame(0.6) })
         const first = await p.evaluate(() => window.__stageKept.time)
         await p.getByTestId('diorama-next').click()
-        // the overlay at each moment: hidden, or how much of its left and right quarters is covered
+        // the overlay at each moment: hidden, or how much of its left and right quarters is covered. It is read before
+        // the stage's clock is moved on: off screen the transition keeps that clock, and the overlay is drawn on the
+        // next animation frame, which may or may not come while a slow frame is drawn. Read after the clock moved, the
+        // first look saw the wipe already begun on some runs and never the view wholly covered.
         const look = () => p.evaluate(async () => {
           const s = window.__stageKept
-          await s.frame(s.time + 0.08)
           const el = document.querySelector('[data-testid=diorama-transition]')
-          if (!el || el.hidden) return null
-          const t = document.createElement('canvas'); t.width = 64; t.height = 48
-          const g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(el, 0, 0, 64, 48)
-          const px = g.getImageData(0, 0, 64, 48).data
-          const share = (x0, x1) => { let n = 0, on = 0; for (let y = 0; y < 48; y++) for (let x = x0; x < x1; x++) { n++; if (px[(y * 64 + x) * 4 + 3] > 128) on++ } return on / n }
-          return { left: share(0, 16), right: share(48, 64) }
+          let o = null
+          if (el && !el.hidden) {
+            const t = document.createElement('canvas'); t.width = 64; t.height = 48
+            const g = t.getContext('2d', { willReadFrequently: true }); g.drawImage(el, 0, 0, 64, 48)
+            const px = g.getImageData(0, 0, 64, 48).data
+            const share = (x0, x1) => { let n = 0, on = 0; for (let y = 0; y < 48; y++) for (let x = x0; x < x1; x++) { n++; if (px[(y * 64 + x) * 4 + 3] > 128) on++ } return on / n }
+            o = { left: share(0, 16), right: share(48, 64) }
+          }
+          await s.frame(s.time + 0.08)
+          return o
         })
         const seen = []
         let ended = false

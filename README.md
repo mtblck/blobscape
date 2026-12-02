@@ -211,7 +211,8 @@ npm run dev          # http://localhost:5173/
 | `npm run preview` | Serve the build with the production headers |
 | `npm run verify` | Real Chromium against `dist` under the production CSP, with axe accessibility checks (all of them; `-- --changed` runs only those a change reaches) |
 | `npm run check` | Unit tests, build, then the browser checks the branch's changes reach: run this before merging ([testing](docs/testing.md)) |
-| `npm run loops` | Record Diorama's gallery loops from the build, several scenes at once (needs ffmpeg) |
+| `npm run capture` | Capture the still picture of every scene and the card of every library entry that has none, from the build (`-- <ids>` or `--all` for others); the Captures workflow runs it on main and opens a pull request |
+| `npm run loops` | Record the engine page's gallery loops from the build, by hand (needs ffmpeg) |
 
 ## How the repo is laid out
 

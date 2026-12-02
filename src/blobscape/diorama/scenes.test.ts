@@ -60,8 +60,9 @@ test('the koi pond is made from props: the library pieces, its own rain gone, an
 
 test('a scene out in space or inside a room (its land tagged space or indoor) keeps its own sky: no time of day to set it in, and no weather', () => {
   const space = DIORAMAS.filter((d) => d.space)
-  assert.deepEqual(space.map((d) => d.id), ['maker', 'whales', 'fireplace'])
-  assert.deepEqual(space.filter((d) => d.indoor).map((d) => d.id), ['fireplace'])
+  // by each scene's setting (splat-engine/setting.ts): out in space, or shut in with no opening (caves, rooms with no window)
+  assert.deepEqual(space.map((d) => d.id), ['dragon', 'maker', 'lab', 'cave', 'whales', 'fireplace'])
+  assert.deepEqual(space.filter((d) => d.indoor).map((d) => d.id), ['dragon', 'lab', 'cave', 'fireplace'])
   for (const d of space) { assert.equal(d.timed, undefined); assert.equal(d.weather, undefined) }
   assert.ok(DIORAMAS.find((d) => d.id === 'windmill')!.timed)
 })

@@ -1,0 +1,126 @@
+name: Captures
+
+# Captures the still pictures of Diorama's scenes (public/loops/<id>.png, each scene's card) and of Scene
+# Creator's library (public/props/<id>.png) from the build, and opens a pull request with them
+# (scripts/capture.mjs: plain pixel art at the finest detail, on the new pixel renderer; creatures on
+# Splat Creatures).
+#
+# It runs by itself only for what is missing: when a push to main leaves a scene or a library entry
+# with no picture (scripts/captures-missing.mjs). A change to something that already has its picture
+# starts nothing: run it by hand then (Actions, Captures, Run workflow) with the ids, `scene:<id>` or
+# `card:<id>` for one of a scene and a prop that share an id, or `all`.
+#
+# The engine page's gallery loops (public/loops/<id>.webp) are not made here: `npm run loops` by hand.
+#
+# Nothing is merged by this workflow. For it to open the pull request, the repository's Settings,
+# Actions, General must have "Allow GitHub Actions to create and approve pull requests" ticked; without
+# it the branch `captures/<run>` is still pushed and the run says so.
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/blobscape/diorama/**
+      - src/blobscape/creator/**
+      - src/blobscape/props/**
+  workflow_dispatch:
+    inputs:
+      ids:
+        description: Ids with spaces between (koi windmill canal-lamp, scene:windmill, card:windmill), or all
+        type: string
+        default: all
+
+concurrency:
+  group: captures
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: Capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: What to capture
+        id: plan
+        env:
+          ASKED: ${{ inputs.ids }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            ids=$(node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/captures-missing.mjs "$GITHUB_SHA")
+          else
+            ids=$ASKED
+          fi
+          # only an id's own characters, so nothing typed into the box reaches a command line as anything else;
+          # capture.mjs then refuses any id it does not know
+          if ! printf '%s' "$ids" | grep -Eq '^[a-z0-9: -]*$'; then echo "ids: lowercase letters, digits, - and : only" >&2; exit 1; fi
+          ids=$(printf '%s' "$ids" | tr -s ' ' | sed 's/^ //; s/ $//')
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+          echo "Capturing: ${ids:-nothing}" >> "$GITHUB_STEP_SUMMARY"
+      - run: npm run build
+        if: steps.plan.outputs.ids != ''
+      - name: Chromium
+        if: steps.plan.outputs.ids != ''
+        run: |
+          # The Chromium the cloud sessions have (Playwright 1.63.0's), as in check.yml
+          npx --yes playwright@1.63.0 install --with-deps chromium
+          echo "CHROME_PATH=$(find "$HOME/.cache/ms-playwright" -path '*/chromium-*' -name chrome -type f | head -1)" >> "$GITHUB_ENV"
+      - name: Capture
+        if: steps.plan.outputs.ids != ''
+        env:
+          IDS: ${{ steps.plan.outputs.ids }}
+        run: |
+          # pictures that failed are named and left as they were; the rest still go in
+          if [ "$IDS" = all ]; then set -- --all; else read -ra list <<< "$IDS"; set -- "${list[@]}"; fi
+          npm run capture -- "$@" --out=captured || echo "CAPTURE_FAILED=1" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.ids != ''
+        with:
+          name: captures
+          path: captured/
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Branch and pull request
+        if: steps.plan.outputs.ids != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IDS: ${{ steps.plan.outputs.ids }}
+        run: |
+          shopt -s nullglob
+          for f in captured/loops/*.png; do cp "$f" public/loops/; done
+          for f in captured/props/*.png; do cp "$f" public/props/; done
+          if [ -z "$(git status --porcelain public/loops public/props)" ]; then
+            echo "The captured pictures are the same as the ones on the site: nothing to open." >> "$GITHUB_STEP_SUMMARY"
+            [ -z "$CAPTURE_FAILED" ] || exit 1
+            exit 0
+          fi
+          names=$(git status --porcelain public/loops public/props | sed 's|.*public/||; s|\.png$||' | sort -u | tr '\n' ' ' | sed 's/ $//')
+          branch="captures/$GITHUB_RUN_ID"
+          # Vercel deploys only commits by the repository's owner
+          git config user.name mtblck
+          git config user.email 105079242+mtblck@users.noreply.github.com
+          git checkout -b "$branch"
+          git add public/loops public/props
+          git commit -m "Capture still pictures ($names)"
+          git push origin "$branch"
+          body="Captured by the Captures workflow ([run $GITHUB_RUN_ID]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)), from main at ${GITHUB_SHA:0:7}: $names.
+
+          Plain pixel art at the finest detail, on the new pixel renderer; creature cards on Splat Creatures. Checks do not run on a pull request a workflow opens, so look at the pictures before merging."
+          [ -z "$CAPTURE_FAILED" ] || body="$body
+
+          Some did not capture (asked for: $IDS); theirs are left as they were. See the run."
+          if ! gh pr create --base main --head "$branch" --title "Captures: $names" --body "$body"; then
+            echo "The pictures are on the branch \`$branch\`, but the pull request could not be opened. Tick \"Allow GitHub Actions to create and approve pull requests\" in Settings, Actions, General, or open it by hand." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          [ -z "$CAPTURE_FAILED" ] || exit 1

@@ -918,6 +918,30 @@ export function unlit<T>(make: () => T): T {
   try { return make() } finally { plain = was }
 }
 
+let clear = false
+/**
+ * Runs `make` with every `buildVoxels` inside it leaving `glass` parts their own paint, with nothing seen through them
+ * or mirrored in them painted on: for a renderer that draws glass see-through itself (the pixel renderer's glass layer).
+ */
+export function clearGlass<T>(make: () => T): T {
+  const was = clear
+  clear = true
+  try { return make() } finally { clear = was }
+}
+
+let onto = false
+/**
+ * Runs `make` with every `buildVoxels` inside it setting each disc down on its shape's surface, not at the middle of
+ * its grid cell, which lies up to a cell under it. Discs left at their cells stand in steps along a slanted face: seen
+ * face on they still cover it, but seen at a slant the steps open rows of gaps between them (Matt saw dashes across
+ * pumpkin tops and combed edges in the pixel renderer, zoomed in, 2026-12-02). For a renderer that draws hard discs.
+ */
+export function surfaced<T>(make: () => T): T {
+  const was = onto
+  onto = true
+  try { return make() } finally { onto = was }
+}
+
 let region: { min: Vec3; max: Vec3 } | undefined
 /**
  * Runs `make` with every `buildVoxels` inside it cutting only the grid points within a box (in the spec's own units,
@@ -1114,6 +1138,16 @@ export function buildVoxels(spec: VoxelSpec): Built {
       if (same.some((q) => boxDistance(q, x, y, z) === 0 && q.sdf(x, y, z) < buried)) return
       const xa = sdf(x + e, y, z), xb = sdf(x - e, y, z), ya = sdf(x, y + e, z), yb = sdf(x, y - e, z), za = sdf(x, y, z + e), zb = sdf(x, y, z - e)
       const g: Vec3 = [xa - xb, ya - yb, za - zb]
+      if (onto) {
+        // In the middle of something thinner than the looks either side (a lily pad, a sheet), both looks come out of
+        // it and cancel, and the facing is whatever the other two ways give: a disc standing on edge. The way out
+        // there is along that axis, one side or the other: the looks' own side that is nearer the surface, upward on a tie
+        const outs: [number, number][] = [[xa, xb], [ya, yb], [za, zb]]
+        for (let a = 0; a < 3; a++) {
+          const [hi, lo] = outs[a]
+          if (hi > 0 && lo > 0) g[a] = hi <= lo ? 2 * (hi - d) : -2 * (lo - d)
+        }
+      }
       // otherwise the cell under a surface that crosses its layer of the grid steeply was left out with the one over it,
       // a hole a cell across straight through a hillside (Matt saw them in Blocks at 1×)
       if (!spec.trueShell && d <= -depth) {
@@ -1164,7 +1198,7 @@ export function buildVoxels(spec: VoxelSpec): Built {
           color = [0, 1, 2].map((i) => Math.min(LIT_MAX, color[i] + base[i] * t[i] * bounce * 0.6)) as Vec3
         }
         if (beams.length) color = inBeams(beams, p, n, base, color)
-        if (part.glass && spec.eye && (!part.glass.top || n[1] > 0.5)) {
+        if (part.glass && spec.eye && !clear && (!part.glass.top || n[1] > 0.5)) {
           const v = norm([spec.eye[0] - x, spec.eye[1] - y, spec.eye[2] - z])
           const cos = Math.max(0, n[0] * v[0] + n[1] * v[1] + n[2] * v[2])
           const mirror = part.glass.mirror ?? 0.3, see = part.glass.see ?? 0.6
@@ -1218,6 +1252,21 @@ export function buildVoxels(spec: VoxelSpec): Built {
           center = [p[0] + m[0] * shift, p[1] + m[1] * shift, p[2] + m[2] * shift]
           shape = { scale: [Math.max(shape.scale[0], shape.scale[1]), half / SOLID_REACH, shape.scale[2]], quat: quatFromAxes(along, m, n) }
         }
+      }
+      if (onto) {
+        // out along the facing by how deep the cell's middle lies (at most the shell's own depth: a distance may be overstated)
+        // By the shape's own distance over how fast it changes here, twice, and kept only where that brought the disc
+        // nearer the surface: a distance may be far from true (a ball squashed flat into a lily pad reads a small
+        // fraction of it over its flat faces, and moved by that the pad's discs went off in rings: Matt saw them)
+        const rate = Math.max(Math.hypot(g[0], g[1], g[2]) / (2 * e), 0.25), most = s * (wide ? 2 : 1)
+        let up = 0, left = d
+        for (let k = 0; k < 2; k++) {
+          const next = Math.max(-most, Math.min(most, up - left / rate))
+          const at = sdf(center[0] + n[0] * next, center[1] + n[1] * next, center[2] + n[2] * next)
+          if (Math.abs(at) >= Math.abs(left)) break
+          up = next; left = at
+        }
+        if (up !== 0) center = [center[0] + n[0] * up, center[1] + n[1] * up, center[2] + n[2] * up]
       }
       blobs.push({
         // a disc lying on the surface: flat along the normal, which is what live lights read as the way it faces

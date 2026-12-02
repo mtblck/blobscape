@@ -1,3 +1,4 @@
+import { SKY_EFFECTS, type SkyEffectId } from './skyEffects.ts'
 import type { Quat, Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { oklab } from '../splat-core/pixel.ts'
@@ -6,6 +7,7 @@ import { Skeleton, mulQ, type Bone } from './rig.ts'
 import { daylight } from './daylight.ts'
 import { checkScene, compileScene, litFor, type CompiledScene, type LightDoc, type MoveDoc, type SceneDoc, type SpeckDoc } from './sceneDoc.ts'
 import { CLOUD_COVERS, WEATHERS, WINDS, falling, type CloudId, type WeatherId, type WindId } from './skyRecipes.ts'
+import { withMaterials } from './materials.ts'
 import { withHeavens } from './heavens.ts'
 import { checkTags, tagged, type Tag } from './tags.ts'
 import { placedPart, placer, type Placement, type Placer } from './place.ts'
@@ -117,6 +119,8 @@ export interface ProjectLight {
    * a wind in place of the weather's own, and whether its clouds float over the scene. Nothing is cut again for it.
    */
   recipe?: ProjectWeather
+  /** Something happening in the sky behind the scene (skyEffects.ts: an aurora, a meteor shower), out at night under a clear enough sky. */
+  skyEffect?: SkyEffectId
 }
 
 /** A project's shared weather (`ProjectLight.recipe`). */
@@ -327,6 +331,10 @@ export class PlacedPoser {
       const o = t.dir(own.offset.subarray(i * 3, i * 3 + 3))
       sk.offset.set(scale(o, t.size), j * 3)
       sk.size[j] = own.size[i]
+      // dissolving (a drift, in units) and rustling (how far, in units, under 0; then its beat) as the prop is sized
+      const g = own.gone[i]
+      sk.gone[j] = g < 0 ? g * t.size : g
+      sk.lift[j] = g > 0 ? own.lift[i] * t.size : own.lift[i]
     }
   }
 
@@ -432,7 +440,7 @@ function refired(l: LightDoc, fires: readonly number[]): LightDoc {
  */
 export function splitScene(given: SceneDoc, picks: PropPick[]): { land: PropDoc; props: PropDoc[]; project: SceneProject } {
   // the shared moon, sun and stars are written out after every other part, so a pick's numbers still name the same parts, and stay with the land
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const taken = new Set<number>()
   const lightsLeft = new Set((doc.lights ?? []).map((_, i) => i))
   const firesLeft = new Set((doc.fires ?? []).map((_, i) => i))
@@ -560,6 +568,7 @@ function checkLight(l: unknown, bad: (at: string, what: string) => void) {
   num(l.glow, 'light.glow', 0, 4)
   num(l.haze, 'light.haze', 0, 16)
   if (l.weather !== undefined && !['rain', 'snow', 'leaves'].includes(l.weather as string)) bad('light.weather', 'must be rain, snow or leaves')
+  if (l.skyEffect !== undefined && !SKY_EFFECTS.some((e) => e.id === l.skyEffect)) bad('light.skyEffect', `must be one of ${SKY_EFFECTS.map((e) => e.id).join(', ')}`)
   if (l.recipe !== undefined) {
     const r = l.recipe
     if (!isObj(r)) bad('light.recipe', 'must be { weather, clouds, wind, overhead }')
@@ -623,7 +632,12 @@ export function compileProject(project: SceneProject, find: (id: string) => Prop
   const landProp = get(project.land, 'land')
   // under a live sun the hour says which lamps are lit: a prop's own setting first, then the project's, then the land's
   const dark = projectDark(project.light), lamps = project.light?.lit ?? landProp.doc.lamps
-  const timed = (doc: SceneDoc, own?: 'dark' | 'always') => (dark === undefined ? doc : litFor(doc, dark, own ?? lamps))
+  const timed = (doc: SceneDoc, own?: 'dark' | 'always') => {
+    if (dark === undefined) return doc
+    const out = litFor(doc, dark, own ?? lamps)
+    // a thing that is all gone at this hour (fireflies by day) is still a prop where it stands: a speck of clear glass holds its place
+    return out.parts.length ? out : { ...out, parts: [{ shape: { kind: 'sphere' as const, at: [0, 0.01, 0] as [number, number, number], r: 0.004 }, paint: '#808080', glass: { see: 1, mirror: 0 }, noShadow: true }] }
+  }
   const land = { prop: landProp, c: compileScene(refit(litLand(timed(landProp.doc), project.light), project.loop)) }
   const props = project.props.map((placed, i) => {
     // a leafy prop drops its own leaves when the weather is falling leaves

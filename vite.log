@@ -1,0 +1,8 @@
+
+  VITE v8.3.7  ready in 313 ms
+
+  ➜  Local:   http://localhost:5199/
+  ➜  Network: use --host to expose
+6:50:02 AM [vite] (client) page reload src/splat-engine/pixel/renderer.ts
+6:50:33 AM [vite] (client) page reload src/splat-engine/pixel/renderer.ts
+6:51:50 AM [vite] (client) hmr update /src/shared/theme.css

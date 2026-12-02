@@ -1,3 +1,7 @@
+import { ScenePlayer } from '../splat-engine/scenePlayer.ts'
+import { eyeOf, swung, type PlayedScene } from '../splat-engine/playedScene.ts'
+import { SKY_EFFECTS, effectColors, type SkyEffectId } from '../splat-engine/skyEffects.ts'
+import type { SceneBeams } from '../splat-engine/sunbeams.ts'
 import { startFailure } from '../shared/stale.tsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Orbit } from '../splat-core/view.ts'
@@ -49,13 +53,12 @@ import { DEFAULT_STYLE, PICKED_STYLES, STYLES, isPixelStyle, styleAsked, styleWo
 import { useDrawnLook, useHeld } from './drawnLook.tsx'
 import { GLITCH_START, glitchLook, type GlitchChoice } from './glitchLooks.ts'
 import { useExport } from './diorama/useExport.tsx'
-import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, hazeUnder, isClear, lightUnder, lightningAt, skyState, skyUnder, windAt, type CloudId, type SkyState, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
+import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, hazeUnder, isClear, lightUnder, lightningAt, skyState, skyUnder, type CloudId, type SkyState, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
 import { SceneWeather, paletteUnder } from './diorama/weather.ts'
 import type { SceneWater } from '../splat-engine/sceneWater.ts'
 import { SceneFire } from '../splat-engine/sceneFire.ts'
 import { levelPlane, type MirrorImage } from '../splat-engine/reflect.ts'
-import { heavenBones, ownClouds, showHeavens } from '../splat-engine/heavens.ts'
-import { pileStep } from '../splat-engine/snowCover.ts'
+import { ownClouds } from '../splat-engine/heavens.ts'
 import { TIMES } from './timeOfDay.ts'
 import { MAX_STOPS, pathAt, pathSeconds } from './cameraPath.ts'
 import { paletteChoices } from './creator/styling.ts'
@@ -86,6 +89,8 @@ const MODES: Mode<CreatorMode>[] = [
   { id: 'export', name: 'Export', note: 'Save a picture, the loop, or a flight along a camera path, in the style on show.', icon: 'M12 3v12M7 10l5 5 5-5M4 19h16' },
 ]
 
+/** The modes in which things are set down, moved or lit: the view holds still in them and a tap is theirs. */
+const ARRANGING: CreatorMode[] = ['props', 'arrange', 'light']
 const modeAsked = (search: string): CreatorMode => MODES.find((m) => m.id === new URLSearchParams(search).get('mode'))?.id ?? 'scene'
 
 /** A piece cut: the packed cut, the placement it was cut at, and how far it reaches from its foot along the ground. */
@@ -440,7 +445,6 @@ export function SceneCreator() {
   const [weathered, setWeathered] = useState(false)
   useEffect(() => { if (!isClear(skyTo)) setWeathered(true) }, [skyTo])
   const skyEase = useRef(new SkyEase())
-  const fireClock = useRef(0)
   /** The wall clock the sky eases by: none off screen and in an export, so it is there at once. */
   const skyClock = useRef<() => number>(() => Infinity)
   // a scene whose land has clouds of its own draws them as the weather's, whatever the weather
@@ -486,6 +490,31 @@ export function SceneCreator() {
     // `waterKey` stands for the scene
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [waterKey])
+  // sunbeams in the air behind the land's windows and through its shafts, as Diorama draws them: made for where
+  // everything stands, a moment after a prop is moved
+  const beamKey = project && (cp?.land.prop.doc.air?.windows?.length || cp?.land.prop.doc.air?.shafts?.length) ? JSON.stringify([project.land, project.props.map((p) => [p.prop, p.at, p.turn, p.size]), project.loop]) : ''
+  const beamsMade = useRef(new Map<string, SceneBeams>())
+  const [rays, setRays] = useState<SceneBeams>()
+  useEffect(() => {
+    if (!beamKey) { setRays(undefined); return }
+    const kept = beamsMade.current.get(beamKey)
+    if (kept) { setRays(kept); return }
+    const scene = shown.weatherScene
+    const id = setTimeout(() => {
+      try {
+        const b = scene().beams?.()
+        if (b) beamsMade.current.set(beamKey, b)
+        setRays(b)
+      } catch (e) { console.warn(e) }
+    }, 250)
+    return () => clearTimeout(id)
+    // `beamKey` stands for the scene
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [beamKey])
+  /** The sky effect behind the scene, kept with the project's light. */
+  const skyEffect: SkyEffectId | undefined = project?.light?.skyEffect
+  /** Taps on the land while nothing is being arranged: a part leans and wobbles, the ground throws sparkles. */
+  const pokes = useRef<{ player: ScenePlayer; land: Built } | undefined>(undefined)
   // the fires burning in the scene (fire.ts, as Diorama plays them): the land's, and each prop's where it has been set
   // down, turned and sized. One loop of each is played once and kept; a prop being dragged takes its fire along when let go
   const flames = useMemo(() => {
@@ -497,41 +526,39 @@ export function SceneCreator() {
   }, [cp])
   // it mirrors what stands round it only with WebGPU, as on Diorama (a second sort and a small draw)
   const mirrored = stage?.backend === 'webgpu' && new URLSearchParams(location.search).get('mirror') !== '0'
-  /** How deep the snow lying is, 0 to 1, and the wall clock it was last moved on by. */
-  const pile = useRef(0)
-  const pileClock = useRef(0)
 
   // --- posing ---------------------------------------------------------------
 
   // what the poser reads each frame, kept current without rebuilding the stage
-  const live = useRef({ shown, chosen, project, preview, light: lightNow, posers: new Map<string, PlacedPoser>(), morphs: new Map<number, PlacedMorphs>(), sky: undefined as ((t: number, s: SkyState) => void) | undefined })
+  const live = useRef({ shown, chosen, project, preview, light: lightNow, skyNow: shown.sky, orbit: shown.orbit, rock: false, posers: new Map<string, PlacedPoser>(), morphs: new Map<number, PlacedMorphs>(), sky: undefined as ((t: number, s: SkyState) => void) | undefined })
   live.current = { ...live.current, shown, chosen, project, preview, light: lightNow }
   /** Where prop `i` stands now: mid-gesture where it is going, else where the project says. */
   const placementOf = (i: number): Placement | undefined => (preview?.i === i ? preview.at : project?.props[i])
 
   // the pieces on show and how they are posed, for saving them as one file for the engine (#387)
   const posing = useRef<{ pieces: Built[]; pose: (t: number) => void }>(undefined)
+  /** The land as the engine's scene player plays it: always the scene on show now, so one object serves every cut (and keeps the snow that lies on it). */
+  const played = useMemo<PlayedScene>(() => ({
+    get loop() { return live.current.shown.loop },
+    // the first view places a sky effect; the sky of the moment says whether it is night enough for one
+    get views() { return [{ orbit: live.current.shown.orbit }] },
+    get sky() { return live.current.skyNow },
+    // a room's walls on the side the view looks in from are taken away, as on Diorama
+    cutAway: (sk, eye) => { const L = live.current; if (L.shown.cp) L.shown.cp.land.c.cutAway(sk, eye, L.shown.orbit.target); else L.shown.weatherScene().cutAway?.(sk, eye) },
+    get finish() { return live.current.shown.finish },
+    get exposure() { return live.current.shown.exposure },
+    swing: 0,
+    pose: (sk, t) => live.current.shown.poseLand(sk, t),
+    // in a calm too: sails the wind turns carry on from where it left them, and leaves it shakes loose stay on the tree
+    blow: (sk, t, wind, _wrap, level = 0) => live.current.shown.blowLand?.(sk, t, level > 0 ? wind : [0, 0], level),
+    lights: () => [],
+  }), [])
   useEffect(() => {
     if (!stage || !built) return
     const [land, ...props] = built
     const from = stage.time
-    stage.setActor(land, undefined, [...props, ...(pond ? [pond.surface] : []), ...(pond?.spray ? [pond.spray] : []), ...(flames ? [flames.actor] : []), ...(fall?.actors ?? [])])
-    // the water as it stands at the stage's time, for the eye as it stands: after a pose, or a new picture in the mirror
-    let seen: MirrorImage | null = null
-    const wet = pond && (() => {
-      const o = stage.orbit, a = (o.azimuth * Math.PI) / 180, e = (o.elevation * Math.PI) / 180
-      const eye = [o.target[0] + o.distance * Math.sin(a) * Math.cos(e), o.target[1] + o.distance * Math.sin(e), o.target[2] + o.distance * Math.cos(a) * Math.cos(e)]
-      pond.show(stage.time, eye, { mirror: seen })
-      stage.reshape(pond.surface)
-      if (pond.spray) stage.reshape(pond.spray)
-    })
-    stage.setMirror(pond && mirrored && !pond.plan.lava && !pond.plan.potion ? { plane: levelPlane(pond.plan.level), lift: pond.plan.cell * 0.75, seen: (image) => { seen = image; wet?.() } } : undefined)
-    // the land's moon, sun and stars, which cloud cover puts out
-    const heavens = heavenBones(land.skeleton.bones.map((b) => b.name))
-    const own = fall ? ownClouds(live.current.shown.weatherScene()) : 0
-    posing.current = { pieces: built, pose: (t) => poseAll(land.skeleton, t) }
-    // the land on show may be a cut made for an older light while the new one is cut (falling leaves add bones): it is
-    // posed by the description only once they match, and holds its last pose until then
+    // The land's cut may be made for an older light while the new one is cut (falling leaves add bones): it is posed by
+    // the description only once they match, and holds its last pose until then
     const fitted = new WeakMap<Shown, boolean>()
     const fits = (s: Shown) => {
       let ok = fitted.get(s)
@@ -542,103 +569,104 @@ export function SceneCreator() {
       }
       return ok
     }
+    // The engine's scene player runs the frame, as on Diorama: the land is its scene, the water, fires and weather made
+    // for where everything stands are handed to it, and the props (actors of their own) and the lights gathered from
+    // every piece are this page's step once the land's bones are worked out
+    const own = fall ? ownClouds(live.current.shown.weatherScene()) : 0
     /** The whole scene's skeleton the snow lying follows, posed beside the pieces. */
     let carrier: { of: ReturnType<Shown['weatherScene']>; sk: Skeleton } | undefined
+    const player = new ScenePlayer(played, land, {
+      water: pond ?? null, fire: flames ?? null, beams: rays ?? null, weather: fall ?? null, clouds: own, skyEffect, floats: false, lights: false,
+      steps: {
+        worked: (_sk, t, facts) => {
+          const L = live.current, now = facts.frame.sky
+          const gust = facts.level > 0 ? facts.wind : undefined, level = facts.level
+          const flash = now.lightning > 0 && !(calm && !offscreen) ? lightningAt(t, L.shown.loop) : 0
+          const under = lightUnder(now, flash)
+          const dim = (a: number | readonly [number, number, number]): [number, number, number] => { const b = typeof a === 'number' ? [a, a, a] : a; return [b[0] * under[0], b[1] * under[1], b[2] * under[2]] }
+          L.sky?.(t, { ...now, lightning: flash })
+          const cpNow = L.shown.cp
+          if (cpNow && L.project) {
+            props.forEach((b, i) => {
+              const cut = L.chosen[i + 1], placed = L.project!.props[i], p = cpNow.props[i]
+              if (!cut || !placed || !p) return
+              const now = L.preview?.i === i ? L.preview.at : placed
+              // posed as it was cut, then drawn where it now stands
+              const key = `${cut.id}|${placed.still ? 1 : 0}|${JSON.stringify(placed.prop)}`
+              let poser = L.posers.get(key)
+              if (!poser) {
+                // a creature plays its own move on its own bones, as it stood before it was placed
+                const model = isModel(placed.prop) ? modelOf(placed.prop) : undefined
+                const own = isCreature(placed.prop) ? creaturePosable(placed.prop, b.skeleton.bones, cut.at, cpNow.loop)
+                  : model?.kind === 'splats' ? modelPosable(model, b.skeleton.bones, cut.at, cpNow.loop) : undefined
+                poser = new PlacedPoser(own ?? p.c, p.prop.foot, cut.at, placed.still)
+                L.posers.set(key, poser)
+              }
+              // a prop standing outside a room's opening is blown by the wind out there, though nothing indoors is
+              const blown = level > 0 || !facts.outside(now.at[0], now.at[2]) ? { wind: gust, level } : { wind: facts.gust.level > 0 ? facts.gust.wind : undefined, level: facts.gust.level }
+              poser.pose(b.skeleton, t, undefined, blown.wind, blown.level)
+              // a model's blend shapes, as its clip weighs them, reshape its blobs, which go up again only when they change
+              const m = isModel(placed.prop) && !placed.still ? modelOf(placed.prop) : undefined
+              if (m?.kind === 'splats' && m.morphs && m.rest.count + 1 === b.blobs.count) {
+                let mo = L.morphs.get(cut.id)
+                if (!mo) { mo = new PlacedMorphs({ ...m, morphs: m.morphs }, cut.at); L.morphs.set(cut.id, mo) }
+                if (mo.update(b.blobs, cpNow.loop, t)) stage.reshape(b)
+              }
+              redrawn(b.skeleton, cut.at, now)
+              b.skeleton.update()
+            })
+            // lights from where everything stands now, the visitor's lamps, and glow as the Glow slider has it
+            const l = L.light
+            const points: PointLight[] = [...cpNow.land.c.lights(t), ...cpNow.props.flatMap((p, i) => {
+              const now = L.preview?.i === i ? L.preview.at : L.project!.props[i]
+              return now ? new PlacedPoser(p.c, p.prop.foot, now, L.project!.props[i].still).lights(t) : []
+            }), ...lampLights(l, t, cpNow.loop), ...player.effectLights()]
+            const own = L.shown.finish.glow
+            const lights: Light[] = castBy(points, glowGain(l?.glow ?? own, own))
+            if (l?.live) {
+              // the sun, the moon and the sky's own light at the hour, the sun casting shadows where the device draws them
+              const sky = liveSky(l.live.hour, stage.backend === 'webgpu')
+              stage.setLights([...sky.lights, ...lights], dim(sky.ambient))
+            } else stage.setLights(lights, dim(1))
+          } else {
+            props.forEach((b, i) => L.shown.poseProp(i, b.skeleton, t))
+            stage.setLights(L.shown.lights(t, stage.backend === 'webgpu'), dim(L.shown.ambient))
+          }
+        },
+      },
+    })
+    stage.setActor(land, undefined, [...props, ...player.extras])
+    // the water as it stands at the stage's time, for the eye as it stands: after a pose, or a new picture in the mirror
+    let seen: MirrorImage | null = null
+    const wet = pond && (() => player.wet(stage.time, eyeOf(stage.orbit), stage, seen))
+    stage.setMirror(pond && mirrored && !pond.plan.lava && !pond.plan.potion ? { plane: levelPlane(pond.plan.level), lift: pond.plan.cell * 0.75, seen: (image) => { seen = image; wet?.() } } : undefined)
     const poseAll = (sk: Skeleton, t: number) => {
       const L = live.current
-      const landFits = fits(L.shown)
-      if (landFits) L.shown.poseLand(sk, t)
-      // the sky of the moment, its wind and its lightning
-      const now = skyEase.current.at(skyClock.current())
-      const gust = now.wind > 0 ? windAt(now, t, L.shown.loop) : undefined
-      // in a calm too: sails the wind turns carry on from where it left them, and leaves it shakes loose stay on the tree
-      const level = now.wind
-      if (landFits) L.shown.blowLand?.(sk, t, gust ?? [0, 0], level)
-      const flash = now.lightning > 0 && !(calm && !offscreen) ? lightningAt(t, L.shown.loop) : 0
-      const under = lightUnder(now, flash)
-      const dim = (a: number | readonly [number, number, number]): [number, number, number] => { const b = typeof a === 'number' ? [a, a, a] : a; return [b[0] * under[0], b[1] * under[1], b[2] * under[2]] }
-      if (fall) {
-        fall.pose(t, now)
-        // snow lying builds while snow falls and melts after, by the wall clock; an export holds it, off screen it is all there
-        const wall = performance.now() / 1000, dt = Math.min(0.25, Math.max(0, wall - pileClock.current))
-        pileClock.current = wall
-        if (!exporting.held.current) pile.current = offscreen ? (now.snow > 0.01 ? 1 : 0) : pileStep(pile.current, now.snow, dt)
-        if (fall.pile(pile.current)) stage.reshape(fall.cover)
-        if (fall.shade(now)) stage.reshape(fall.actors[0])
-        showHeavens(sk.size, heavens, Math.max(now.clouds, own))
+      player.frame(sk, t, {
+        sky: skyEase.current.at(skyClock.current()), target: skyEase.current.target, eye: eyeOf(stage.orbit), wall: performance.now() / 1000, glow: 1,
+        held: !!exporting.held.current, offscreen, pose: fits(L.shown),
         // snow lying rides what it lies on: the weather was laid over the whole scene as one description, so that is
         // posed beside the pieces (its own wind, as the pieces get it) and the snow follows its bones
-        const whole = L.shown.weatherScene()
-        if (whole.bones) {
+        carrier: (facts) => {
+          const whole = L.shown.weatherScene()
+          if (!whole.bones) return undefined
           if (carrier?.of !== whole) carrier = { of: whole, sk: new Skeleton(whole.bones.map((b) => ({ ...b }))) }
           whole.pose(carrier.sk, t)
-          whole.blow?.(carrier.sk, t, gust ?? [0, 0], undefined, level)
+          whole.blow?.(carrier.sk, t, facts.level > 0 ? facts.wind : [0, 0], undefined, facts.level)
           carrier.sk.update()
-          fall.follow(carrier.sk)
-        }
-      }
-      // the wind's turns and the sky's sizes come after the land's pose worked its bones out
-      if (landFits) sk.update()
-      L.sky?.(t, { ...now, lightning: flash })
-      const cpNow = L.shown.cp
-      if (cpNow && L.project) {
-        props.forEach((b, i) => {
-          const cut = L.chosen[i + 1], placed = L.project!.props[i], p = cpNow.props[i]
-          if (!cut || !placed || !p) return
-          const now = L.preview?.i === i ? L.preview.at : placed
-          // posed as it was cut, then drawn where it now stands
-          const key = `${cut.id}|${placed.still ? 1 : 0}|${JSON.stringify(placed.prop)}`
-          let poser = L.posers.get(key)
-          if (!poser) {
-            // a creature plays its own move on its own bones, as it stood before it was placed
-            const model = isModel(placed.prop) ? modelOf(placed.prop) : undefined
-            const own = isCreature(placed.prop) ? creaturePosable(placed.prop, b.skeleton.bones, cut.at, cpNow.loop)
-              : model?.kind === 'splats' ? modelPosable(model, b.skeleton.bones, cut.at, cpNow.loop) : undefined
-            poser = new PlacedPoser(own ?? p.c, p.prop.foot, cut.at, placed.still)
-            L.posers.set(key, poser)
-          }
-          poser.pose(b.skeleton, t, undefined, gust, level)
-          // a model's blend shapes, as its clip weighs them, reshape its blobs, which go up again only when they change
-          const m = isModel(placed.prop) && !placed.still ? modelOf(placed.prop) : undefined
-          if (m?.kind === 'splats' && m.morphs && m.rest.count + 1 === b.blobs.count) {
-            let mo = L.morphs.get(cut.id)
-            if (!mo) { mo = new PlacedMorphs({ ...m, morphs: m.morphs }, cut.at); L.morphs.set(cut.id, mo) }
-            if (mo.update(b.blobs, cpNow.loop, t)) stage.reshape(b)
-          }
-          redrawn(b.skeleton, cut.at, now)
-          b.skeleton.update()
-        })
-        // lights from where everything stands now, the visitor's lamps, and glow as the Glow slider has it
-        const l = L.light
-        const points: PointLight[] = [...cpNow.land.c.lights(t), ...cpNow.props.flatMap((p, i) => {
-          const now = L.preview?.i === i ? L.preview.at : L.project!.props[i]
-          return now ? new PlacedPoser(p.c, p.prop.foot, now, L.project!.props[i].still).lights(t) : []
-        }), ...lampLights(l, t, cpNow.loop)]
-        const own = L.shown.finish.glow
-        const lights: Light[] = castBy(points, glowGain(l?.glow ?? own, own))
-        if (l?.live) {
-          // the sun, the moon and the sky's own light at the hour, the sun casting shadows where the device draws them
-          const sky = liveSky(l.live.hour, stage.backend === 'webgpu')
-          stage.setLights([...sky.lights, ...lights], dim(sky.ambient))
-        } else stage.setLights(lights, dim(1))
-      } else {
-        props.forEach((b, i) => L.shown.poseProp(i, b.skeleton, t))
-        stage.setLights(L.shown.lights(t, stage.backend === 'webgpu'), dim(L.shown.ambient))
-      }
-      // the weather's rain rings the water and its wind roughens it
-      if (pond) { pond.rain = now.rain; pond.waves = now.wind }
+          return carrier.sk
+        },
+      }, stage)
+      // the view rocks gently as the scene plays, about wherever it has been turned to, while nothing is being arranged;
+      // an export holds the view it was started from and rocks about that
+      const about = exporting.held.current ?? L.orbit
+      stage.orbit = L.rock && L.shown.swing ? swung(about, L.shown.swing, L.shown.loop, t) : about
       wet?.()
-      if (flames) {
-        const wall = performance.now() / 1000, dt = Math.min(0.25, Math.max(0, wall - fireClock.current))
-        fireClock.current = wall
-        flames.under(skyEase.current.target, Number.isFinite(skyClock.current()) ? dt : Infinity)
-        const o = stage.orbit, a = (o.azimuth * Math.PI) / 180, e = (o.elevation * Math.PI) / 180
-        flames.show(t, [o.target[0] + o.distance * Math.sin(a) * Math.cos(e), o.target[1] + o.distance * Math.sin(e), o.target[2] + o.distance * Math.cos(a) * Math.cos(e)])
-        stage.reshape(flames.actor)
-      }
     }
+    pokes.current = { player, land }
+    posing.current = { pieces: built, pose: (t) => poseAll(land.skeleton, t) }
     stage.setPoser(poseAll, from)
-  }, [stage, built, fall, pond, flames, mirrored])
+  }, [stage, built, fall, pond, flames, rays, skyEffect, mirrored])
   useEffect(() => { stage?.invalidate() }, [stage, project, preview])
 
   // a live sun paints the sky behind at its hour
@@ -648,6 +676,7 @@ export function SceneCreator() {
     const [top, low] = liveSkyColors(liveSky(liveHour, false).sky)
     return [rgbOf(top), rgbOf(low)]
   }, [liveHour, shown.sky])
+  live.current.skyNow = skyColors
   // under weather the sky grays and darkens: the backdrop and the palette go by the sky asked for, and pixel art's sky
   // follows the sky of the moment as it eases and flashes (`live.sky`)
   const skyShown = useMemo<NonNullable<PixelLook['sky']>>(() => (weathered ? [skyUnder(skyColors[0], skyTo), skyUnder(skyColors[1], skyTo), ...skyColors.slice(2)] as unknown as NonNullable<PixelLook['sky']> : skyColors), [weathered, skyColors, skyTo])
@@ -657,7 +686,7 @@ export function SceneCreator() {
   // the scene's palette, with the colors of any creature in it, which its description can't bring
   const creatureColors = chosen.flatMap((c) => c?.packed.colors ?? []).join(',')
   const palette = useMemo(() => (creatureColors ? joinPalettes([shown.palette.map(hexOf), creatureColors.split(',')]) : shown.palette), [shown.palette, creatureColors])
-  const palettes = useMemo(() => paletteChoices(weathered ? paletteUnder(palette, skyColors, skyTo) : palette), [palette, weathered, skyColors, skyTo])
+  const palettes = useMemo(() => { const own = weathered ? paletteUnder(palette, skyColors, skyTo) : palette; return paletteChoices(skyEffect ? [...own, ...effectColors(skyEffect).map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number])].slice(0, 32) : own) }, [palette, weathered, skyColors, skyTo, skyEffect])
   const colors = (palettes.find((p) => p.id === px.palette) ?? palettes[0]).colors
   const look = useMemo<PixelLook>(() => pixelLookOf({ ...px, glow }, { colors: colors.length ? colors : palettes[1].colors, sky: skyShown, skyForced, finish: shown.finish, sun: shown.sun, start: shown.orbit, loop: shown.loop }, flags),
     [px, glow, colors, skyShown, skyForced, shown, flags])
@@ -772,7 +801,8 @@ export function SceneCreator() {
     if (!keeping) return
     const { hash, why } = await linkFor(keeping)
     if (!hash) { setLinking(why); say(why ?? ''); return }
-    const url = `${location.origin}${location.pathname}${hash}`
+    // this page is the old one (`?engine=old`), and a link opens where it was made
+    const url = `${location.origin}${location.pathname}?engine=old${hash}`
     setLinking(url)
     try {
       await navigator.clipboard.writeText(url)
@@ -987,6 +1017,9 @@ export function SceneCreator() {
     fog.current()
     stage.invalidate()
   }, [stage, orbit, shown.haze, exporting.recording === null])
+  live.current.orbit = orbit
+  // the view rocks only while the scene is being looked at, not while things are set down, moved or lit, nor on a flight along a camera path
+  live.current.rock = px.rock && !calm && !ARRANGING.includes(mode) && !flying && picked === undefined
   /** Sets the haze for the scene, the view and the sky of the moment: measured from the view's target, so it stays put on the scene as the view moves in and out. */
   const fog = useRef(() => {})
   fog.current = () => {
@@ -1646,9 +1679,9 @@ export function SceneCreator() {
                     <div className="space-y-4" data-testid="creator-light">
                       <Field label="Time of day">
                         <div className="flex flex-wrap gap-1.5" data-testid="creator-time">
-                          {TIMES.map((t) => <Chip key={t.id} active={timeIn(lightNow) === t.id} onClick={() => setLight({ live: { hour: t.hour } }, `${t.label}: the sun shines live at ${clock(t.hour)}.`)}>{t.label}</Chip>)}
+                          {TIMES.map((t) => <Chip key={t.id} disabled={shown.exposure?.time === false} active={shown.exposure?.time !== false && timeIn(lightNow) === t.id} onClick={() => setLight({ live: { hour: t.hour } }, `${t.label}: the sun shines live at ${clock(t.hour)}.`)}>{t.label}</Chip>)}
                         </div>
-                        <p className="mt-1.5 text-xs text-ink-faint">Sets the sun live at that hour, with its sky and light. Lamps, lit windows and fires wait for the dark. Move the Time of day slider below to fine tune it.</p>
+                        <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-time-note">{shown.exposure?.time === false ? shown.exposure.why : <>Sets the sun live at that hour, with its sky and light. Lamps, lit windows and fires wait for the dark. Move the Time of day slider below to fine tune it.</>}</p>
                       </Field>
                       <div>
                         <h3 className="mb-2 text-sm font-semibold">Sun</h3>
@@ -1660,8 +1693,8 @@ export function SceneCreator() {
                       {lightNow?.live ? (
                         <>
                         <div {...lightGesture}>
-                          <Slider label="Time of day" value={lightNow.live.hour} min={0} max={24} step={0.25} format={clock} onChange={(v) => draftLight({ live: { hour: v } })}
-                            hint={stage?.backend === 'webgpu' ? 'The sun and moon cross the sky and their shadows move as you drag.' : 'The sun and moon cross the sky as you drag. This browser draws without shadows from them.'} />
+                          <Slider label="Time of day" value={lightNow.live.hour} min={0} max={24} step={0.25} format={clock} onChange={(v) => draftLight({ live: { hour: v } })} disabled={shown.exposure?.time === false}
+                            hint={shown.exposure?.time === false ? shown.exposure.why : stage?.backend === 'webgpu' ? 'The sun and moon cross the sky and their shadows move as you drag.' : 'The sun and moon cross the sky as you drag. This browser draws without shadows from them.'} />
                         </div>
                         <Field label="Lamps and fires">
                           <div className="flex flex-wrap gap-1.5" data-testid="creator-lamps-lit">
@@ -1728,9 +1761,16 @@ export function SceneCreator() {
                       </div>
                       <div>
                         <div className="grid gap-4">
-                          <WeatherControls weather={recipe?.weather} clouds={recipe?.weather ? undefined : recipe?.clouds} wind={recipe?.wind} overhead={overhead} calm={calm} prefix="creator" headed
+                          <WeatherControls weather={recipe?.weather} clouds={recipe?.weather ? undefined : recipe?.clouds} wind={recipe?.wind} overhead={overhead} calm={calm} prefix="creator" headed exposure={shown.exposure}
                             onPick={(key, id) => (key === 'wind' ? setLight({ recipe: windPicked(recipe, id as WindId) }, id && id !== WINDS[0].id ? `${WINDS.find((w) => w.id === id)!.label}.` : 'No wind.') : pickWeather(key, id as WeatherId | CloudId | undefined))}
                             onOverhead={(on) => setLight({ recipe: overheadPicked(recipe, on) }, on ? 'Clouds over the scene.' : 'Clouds left out.')} />
+                          <Field label="Sky effect">
+                            <div className="flex flex-wrap gap-2" role="group" aria-label="Sky effect">
+                              <Chip active={!skyEffect} onClick={() => setLight({ skyEffect: undefined }, 'No sky effect.')}>None</Chip>
+                              {SKY_EFFECTS.map((e) => <Chip key={e.id} disabled={shown.exposure?.skyEffects === false} active={skyEffect === e.id} onClick={() => setLight({ skyEffect: e.id }, `${e.label}.`)}>{e.label}</Chip>)}
+                            </div>
+                            <p className="mt-1.5 text-xs text-ink-faint">{(SKY_EFFECTS.find((e) => e.id === skyEffect)?.about ?? 'Something happening in the sky behind the scene.') + ' Out only at night and under a clear enough sky.'}</p>
+                          </Field>
                         </div>
                       </div>
                     </div>
@@ -1742,7 +1782,7 @@ export function SceneCreator() {
                       ownNote={(n) => `${n} colors from the land and every prop on it.`} drawn={drawing.controls}
                       more={plain && !pixels ? 'The scene is cut again with no light baked in, since this look lights it itself.' : undefined} />
                     <h3 className="text-sm font-semibold">Finish</h3>
-                    <FinishControls style={style} pixel={px} setPixel={setPixel} finish={shown.finish} colors={colors.length} calm={calm} glow={false} rocks={false}
+                    <FinishControls style={style} pixel={px} setPixel={setPixel} finish={shown.finish} colors={colors.length} calm={calm} glow={false} rocks={shown.swing > 0}
                       skyForced={skyForced ? 'The sky set in Light mode is always behind.' : undefined} />
                   </div>
                 )}
@@ -1890,6 +1930,11 @@ export function SceneCreator() {
               grab.current = null; drag.current = null; press.current = null
               if (g?.moved) { if (g.kind === 'lamp') commitLight('Lamp moved.'); else commit(); return }
               if (g?.kind === 'lamp') return
+              // while nothing is being arranged a tap pokes the land, as on Diorama
+              if (was && Math.hypot(p.x - was.x, p.y - was.y) < TAP && !ARRANGING.includes(mode) && !calm && stage?.playing) {
+                const hit = stage.hitAt(p.x, p.y), k = pokes.current
+                if (hit && k) k.player.pokes.add(k.land.skeleton, hit.bone, hit.point, performance.now() / 1000)
+              }
               // a tap picks the prop under it, or lets the picked one go
               if (was && Math.hypot(p.x - was.x, p.y - was.y) < TAP && project) {
                 const hit = hitProp(p.x, p.y)

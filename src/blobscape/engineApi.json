@@ -461,10 +461,10 @@
       },
       {
        "name": "recolor",
-       "doc": "Takes one actor's colors and opacities again after they were changed in place (the one shown or one of its\n`extras`), when nothing moved: a floor that scorches.",
+       "doc": "Takes one actor's colors and opacities again after they were changed in place (the one shown or one of its\n`extras`), when nothing moved: a floor that scorches. Given `from` and `to`, only those of its blobs go up (the\nlight thrown off water, caustics.ts). The shown actor's colors go up through `tint`'s painter while one is on.",
        "signatures": [
         {
-         "code": "recolor(actor: StageActor): void"
+         "code": "recolor(actor: StageActor, from?: number, to?: number): void"
         }
        ]
       },
@@ -958,6 +958,12 @@
        "doc": "Lies on the scene's surfaces (snow lying): see the stage's `Actor.lies`."
       },
       {
+       "name": "grow",
+       "optional": true,
+       "type": "number",
+       "doc": "How many times its blobs' own size a renderer that draws blobs as hard discs should draw this actor's (a soft blob is seen well past its size, a hard disc ends at it: sea spray's droplets are under a pixel otherwise)."
+      },
+      {
        "name": "blockCell",
        "optional": true,
        "type": "number",
@@ -1422,10 +1428,10 @@
       },
       {
        "name": "recolor",
-       "doc": "Takes one actor's colors and opacities again after they were changed in place, when nothing moved\n(a floor that scorches): only the color buffer goes up again.",
+       "doc": "Takes one actor's colors and opacities again after they were changed in place, when nothing moved\n(a floor that scorches): only the color buffer goes up again. Given `from` and `to`, only those of its blobs\n(from its first) are taken, and on WebGPU only that stretch of the buffer goes up.",
        "signatures": [
         {
-         "code": "recolor(actor: Actor): void"
+         "code": "recolor(actor: Actor, from?: number, to?: number): void"
         }
        ]
       },
@@ -1847,13 +1853,13 @@
        "name": "gone",
        "readonly": true,
        "type": "Float32Array",
-       "doc": "Pose: how far each bone's own blobs have dissolved, 0 (whole) to 1 (gone); see dissolve.ts. Children don't inherit it."
+       "doc": "Pose: how far each bone's own blobs have dissolved, 0 (whole) to 1 (gone); see dissolve.ts. Under 0, how far they\nrustle instead, as minus that (rustle.ts). Children don't inherit it."
       },
       {
        "name": "lift",
        "readonly": true,
        "type": "Float32Array",
-       "doc": "Pose: how far each bone's blobs drift up as they dissolve, in world units."
+       "doc": "Pose: how far each bone's blobs drift up as they dissolve, in world units; or, rustling, where in its beat the bone is (0 to 1)."
       },
       {
        "name": "matrix",
@@ -2047,7 +2053,7 @@
     {
      "name": "skinCenters",
      "kind": "function",
-     "doc": "Moves only the centers of many blobs, fast: what the sort needs on the CPU\nwhen the GPU does the rest of the skinning. No allocation per blob.\n\n- `src`: rest centers as vec4s, with each blob's first bone (its actor's\n  offset into `bones`) in w;\n- `skin`: two words per blob, four joint bytes then four weight bytes summing to 255;\n- `bones`: 20 floats per bone, the first 16 its column-major skin matrix, with how far the bone has dissolved\n  and its drift (dissolve.ts) in the matrix's unused slots 7 and 11.\n\nWrites xyz into `out` (3 floats per blob). Matches `skinBlob`'s center, plus a dissolving blob's drift.",
+     "doc": "Moves only the centers of many blobs, fast: what the sort needs on the CPU\nwhen the GPU does the rest of the skinning. No allocation per blob.\n\n- `src`: rest centers as vec4s, with each blob's first bone (its actor's\n  offset into `bones`) in w;\n- `skin`: two words per blob, four joint bytes then four weight bytes summing to 255;\n- `bones`: 20 floats per bone, the first 16 its column-major skin matrix, with how far the bone has dissolved\n  and its drift (dissolve.ts) in the matrix's unused slots 7 and 11, or, under 0, how far it rustles and its beat (rustle.ts).\n\nWrites xyz into `out` (3 floats per blob). Matches `skinBlob`'s center, plus a dissolving blob's drift.",
      "signatures": [
       {
        "code": "skinCenters(src: Float32Array, skin: Uint32Array, bones: Float32Array, count: number, out: Float32Array): void"
@@ -3880,9 +3886,15 @@
        "doc": "Its lamps as a whole: 'always' keeps everything that says `lit: 'dark'` shining at any time of day, as in a cave or\na dungeon, where it is never day. Left out, each goes by its own `lit`."
       },
       {
+       "name": "setting",
+       "optional": true,
+       "type": "SceneSetting",
+       "doc": "Where it is, and so how the sky reaches it (setting.ts): 'open' under the sky (when left out), 'enclosed' for a room\nor a cave (with `outdoors`, weather passes outside its opening; without, there is none), 'underwater' (nothing\nfalls and no wind blows, but the day and the weather over the surface dim the light), 'space' (no sky at all)."
+      },
+      {
        "name": "tags",
        "optional": true,
-       "type": "(\"tree\" | \"crystal\" | \"night\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"space\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
+       "type": "(\"tree\" | \"crystal\" | \"night\" | \"space\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
        "doc": "What its land is, from the fixed list (tags.ts: grassy, rocky, sandy, snowy, sea, pond, night): Scene Creator's search finds the land by these."
       },
       {
@@ -3930,7 +3942,7 @@
        "name": "huge",
        "optional": true,
        "type": "boolean",
-       "doc": "A place far bigger again, to explore on foot (Biome Islands): things may stand up to 20 from the middle and it may\ncarry 230 bones; with its specks it must still stay inside the 255 one byte names. Implies `big`."
+       "doc": "A place far bigger again, to explore on foot (Biome Islands): things may stand up to 40 from the middle and it may\ncarry 230 bones; with its specks it must still stay inside the 255 one byte names. Implies `big`."
       },
       {
        "name": "grid",
@@ -3959,6 +3971,12 @@
        "name": "parts",
        "type": "PartDoc[]",
        "doc": "Everything in the scene, each a shape with its paint."
+      },
+      {
+       "name": "materials",
+       "optional": true,
+       "type": "Record<string, MaterialDoc>",
+       "doc": "What surfaces are made of, by name (materials.ts): a part names one with `material` in place of a paint of its own."
       },
       {
        "name": "moves",
@@ -4118,6 +4136,12 @@
        "optional": true,
        "type": "number",
        "doc": "Foam where the water strikes what stands in it (a post, a rock, a bank): it gathers where the surge against a\nwall runs up fast, spreads a little and fades over a second or two, and the surface is drawn white under it.\n`foam` is how readily it gathers, 0 (none, when left out) to 4; 1 suits swells against posts."
+      },
+      {
+       "name": "caustics",
+       "optional": true,
+       "type": "true | { strength?: number; reach?: number }",
+       "doc": "Caustics (caustics.ts, a shared recipe): the light the scene's lamps throw off the moving water onto what stands\nround it, a net of bright lines that moves with the ripples on walls, posts and the underside of a bridge. `true`\nfor the usual, or `strength` (0 to 3, 1 when left out) times as bright and `reach` (0.1 to 2, 0.7 when left out)\nhow far above the water and out past it blobs take it. Only lamps over the water throw any; drawn on the blobs'\nown colors, so every style but Blocks shows it."
       }
      ]
     },
@@ -4497,8 +4521,8 @@
     {
      "name": "SpeckKind",
      "kind": "type",
-     "doc": "What a swarm does: `dust` hangs and twinkles, `embers` rise and fade, `rain` falls fast as streaks, `snow` falls\nslowly and sways, `leaves` flutter down, `fireflies` wander and blink, `bubbles` rise and wobble.",
-     "type": "\"dust\" | \"embers\" | \"rain\" | \"snow\" | \"leaves\" | \"fireflies\" | \"bubbles\""
+     "doc": "What a swarm does: `dust` hangs and twinkles, `embers` rise and fade, `rain` falls fast as streaks, `snow` falls\nslowly and sways, `leaves` flutter down, `fireflies` wander and blink, `bubbles` rise and wobble, `smoke` rises in a\ncurling column of puffs that swell as they climb and thin away at its top, leaning downwind in a wind.",
+     "type": "\"dust\" | \"embers\" | \"rain\" | \"snow\" | \"leaves\" | \"fireflies\" | \"bubbles\" | \"smoke\""
     },
     {
      "name": "LitWhen",
@@ -4610,7 +4634,7 @@
       {
        "name": "tags",
        "optional": true,
-       "type": "(\"tree\" | \"crystal\" | \"night\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"space\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
+       "type": "(\"tree\" | \"crystal\" | \"night\" | \"space\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
        "doc": "With `prop`, what the prop is and how it behaves, from the fixed list (tags.ts): kinds such as tree, rock or lamp\nfor search, and qualities the shared recipes act on (leafy, evergreen, floats)."
       },
       {
@@ -4649,8 +4673,15 @@
       },
       {
        "name": "paint",
+       "optional": true,
        "type": "PaintDoc",
-       "doc": "Its paint."
+       "doc": "Its paint. May be left out when `material` names one."
+      },
+      {
+       "name": "material",
+       "optional": true,
+       "type": "string",
+       "doc": "One of the scene's `materials`, by name: the part takes its paint, ramp and glass, bar what it says for itself."
       },
       {
        "name": "bone",
@@ -4663,6 +4694,12 @@
        "optional": true,
        "type": "boolean",
        "doc": "Gives off light and takes none: lamps, fire, stars, anything that must stay bright."
+      },
+      {
+       "name": "keeps",
+       "optional": true,
+       "type": "boolean",
+       "doc": "With `glow`: it glows only to keep its own color (a white gull, foam, smoke, a flower, a koi), and is no light. The\npixel renderer, which lights every pixel itself, draws it as any surface, with no halo; the blob renderer is unchanged."
       },
       {
        "name": "lit",
@@ -4725,6 +4762,12 @@
        "doc": "Water, ice or glass: it shows what lies behind it (`see`, 0.6) and mirrors what is over it (`mirror`, 0.3, more\nat a glancing look), painted for the scene's own camera. Its paint tints what shows through, and where the line\nfrom the eye leaves it with nothing met, a darker step of it shows, as the bottom of a pond does. `top` keeps it\nto upturned faces, for a pond cut as one slab with earth sides."
       },
       {
+       "name": "ramp",
+       "optional": true,
+       "type": "[string, string]",
+       "doc": "The part's ramp, for a renderer that lights the scene itself (the pixel renderer): the color its paint leans to in\nshade, then the color it leans to in full light, as a painter picks a darker color of another hue rather than the\nsame color with less light on it. Grass might go to a deep teal in shade and a yellow green in sun. Left out, shade\nleans a little cool and light a little warm. Today's renderer takes no notice."
+      },
+      {
        "name": "strokes",
        "optional": true,
        "type": "number",
@@ -4748,7 +4791,7 @@
      "name": "PaintDoc",
      "kind": "type",
      "doc": "A part's paint: one color, or a pattern of several.",
-     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] }"
+     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] } | { kind: \"weathered\"; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }"
     },
     {
      "name": "During",
@@ -4760,7 +4803,7 @@
      "name": "MoveDoc",
      "kind": "type",
      "doc": "Every move repeats a whole number of `times` in the loop (or in its `during`), so the scene loops.",
-     "type": "{ kind: \"spin\"; bone: string; axis: MoveAxis; times: number; phase?: number; during?: During; wind?: number } | { kind: \"sway\"; bone: string; axis: MoveAxis; degrees: number; times: number; phase?: number; during?: During; wind?: number } | { kind: \"bob\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"drift\"; bone: string; by: Vec3; times: number; grow?: [number, number]; phase?: number; during?: During } | { kind: \"pulse\"; bone: string; size: [number, number]; times: number; phase?: number; during?: During } | { kind: \"sprout\"; bone: string; times: number; phase?: number; during?: During; rise?: number; fall?: number } | { kind: \"pass\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"dissolve\"; bone: string; times: number; by?: number; phase?: number; during?: During; rise?: number; fall?: number }"
+     "type": "{ kind: \"spin\"; bone: string; axis: MoveAxis; times: number; phase?: number; during?: During; wind?: number } | { kind: \"sway\"; bone: string; axis: MoveAxis; degrees: number; times: number; phase?: number; during?: During; wind?: number } | { kind: \"bob\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"drift\"; bone: string; by: Vec3; times: number; grow?: [number, number]; phase?: number; during?: During } | { kind: \"pulse\"; bone: string; size: [number, number]; times: number; phase?: number; during?: During } | { kind: \"sprout\"; bone: string; times: number; phase?: number; during?: During; rise?: number; fall?: number } | { kind: \"pass\"; bone: string; by: Vec3; times: number; phase?: number; during?: During } | { kind: \"dissolve\"; bone: string; times: number; by?: number; phase?: number; during?: During; rise?: number; fall?: number } | { kind: \"rustle\"; bone: string; by: number; times: number; phase?: number; during?: During; wind?: number }"
     },
     {
      "name": "FireDoc",
@@ -4913,6 +4956,16 @@
      ]
     },
     {
+     "name": "stainAt",
+     "kind": "function",
+     "doc": "How much of a weathered paint's stain lies at `q` on a face turned `n` (0 to 1): streaks down from under each\nledge, blotches and a damp line, each a grid `cell` at a time. Pure, for `toPaint` and its test.",
+     "signatures": [
+      {
+       "code": "stainAt(p: { kind: \"weathered\"; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }, q: Vec3, n: Vec3, cell: number): number"
+      }
+     ]
+    },
+    {
      "name": "CompiledScene",
      "kind": "interface",
      "doc": "A scene ready to build and play, from `compileScene`.",
@@ -4961,6 +5014,11 @@
        "name": "touching",
        "type": "number[]",
        "doc": "The parts (by their place in the list) marked `touches`: they meet others by design."
+      },
+      {
+       "name": "paints",
+       "type": "{ paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean; near?: (p: Vec3) => boolean; ramp?: [string, string]; keeps?: boolean }[]",
+       "doc": "Each part's paint as it was written, in the order of the spec's first parts: for a renderer that works paint out\nitself rather than reading it off each blob. `back` takes a point (or with `backDir` a direction) of the scene to\nwhere the paint was written, for a placed part. `dressed` says the blobs carry more than the paint (ink, strokes,\nor the scene's cover), which only the cutter lays on. `near` answers, for a point of the scene, the first `near`\npaint in the part's paint: whether the point is within its shape's reach."
       },
       {
        "name": "haze",
@@ -5203,6 +5261,12 @@
        "doc": "How readily foam gathers where the water strikes something standing in it: 0 for none."
       },
       {
+       "name": "caustics",
+       "optional": true,
+       "type": "{ strength?: number; reach?: number }",
+       "doc": "How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is."
+      },
+      {
        "name": "lava",
        "optional": true,
        "type": "LavaPlan",
@@ -5307,6 +5371,24 @@
      "kind": "const",
      "doc": "How much further than a falling leaf drifts a gale carries a leaf it shakes loose: off and away.",
      "type": "2"
+    },
+    {
+     "name": "SMOKE_CURL",
+     "kind": "const",
+     "doc": "How far a puff of smoke curls out from its column by the top.",
+     "type": "0.05"
+    },
+    {
+     "name": "SMOKE_GROW",
+     "kind": "const",
+     "doc": "A puff of smoke's size at its source and at the top of its climb, as shares of the swarm's `size`.",
+     "type": "[number, number]"
+    },
+    {
+     "name": "SMOKE_LEAN",
+     "kind": "const",
+     "doc": "How far smoke leans downwind: the wind's carry times this, a unit of climb.",
+     "type": "0.8"
     },
     {
      "name": "sprouted",
@@ -5463,6 +5545,303 @@
    ]
   },
   {
+   "id": "materials",
+   "title": "Named materials",
+   "group": "scenes",
+   "doc": "Named materials: a paint, its ramp and whether it is glass, written once in a description and named by its parts.",
+   "entries": [
+    {
+     "name": "MaterialDoc",
+     "kind": "interface",
+     "doc": "Named materials: a scene's description may list materials by name (`materials: { grass: { paint, ramp } }`) and give\na part `material: 'grass'` in place of a paint of its own. One edit to the material then changes every part of it.\nA material holds what a surface is made of: its paint, the colors it leans to in shade and in full light (`ramp`), and\nwhether it is glass. What a part says for itself comes first.",
+     "props": [
+      {
+       "name": "paint",
+       "type": "PaintDoc",
+       "doc": "Its paint."
+      },
+      {
+       "name": "ramp",
+       "optional": true,
+       "type": "[string, string]",
+       "doc": "The color its paint leans to in shade, then in full light: see `PartDoc.ramp`."
+      },
+      {
+       "name": "glass",
+       "optional": true,
+       "type": "{ see?: number; mirror?: number; top?: boolean }",
+       "doc": "Glass: see `PartDoc.glass`."
+      }
+     ]
+    },
+    {
+     "name": "withMaterials",
+     "kind": "function",
+     "doc": "The description with every part's material written out onto the part (paint, ramp, glass; the part's own first) and\nthe names gone, so nothing after this needs to know materials exist: a prop cut out of the scene or set down in\nanother carries its paint with it. The same description comes back when it names no materials.",
+     "signatures": [
+      {
+       "code": "withMaterials(doc: SceneDoc): SceneDoc"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "setting",
+   "title": "Where a scene is",
+   "group": "scenes",
+   "doc": "",
+   "entries": [
+    {
+     "name": "SceneSetting",
+     "kind": "type",
+     "doc": "Where a scene is, and so how the sky reaches it. A description says it once with `setting`; every rule\nthat follows from it is one row of one table here, which the scene player, the weather and a page's controls all\nask, so no page decides for itself whether rain falls in a cave.\n\n- `open`: under the sky. Everything reaches it.\n- `enclosed`: a room or a cave. With no opening nothing of the weather is seen, so there is none; with an opening\n  (`SceneDoc.outdoors`, the square seen through a window or a hole) it is `sheltered`: weather passes outside the\n  opening and never comes indoors.\n- `underwater`: under a surface that is never looked up at. Nothing falls and no wind blows, but the day still comes\n  down from above, and weather dims and grays it.\n- `space`: no sky at all.",
+     "type": "\"open\" | \"enclosed\" | \"underwater\" | \"space\""
+    },
+    {
+     "name": "SCENE_SETTINGS",
+     "kind": "const",
+     "doc": "The settings a description may name.",
+     "type": "readonly SceneSetting[]"
+    },
+    {
+     "name": "Exposure",
+     "kind": "interface",
+     "doc": "How the sky reaches a scene: one row of the table.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "SceneSetting | \"sheltered\"",
+       "doc": "The row: a setting, or `sheltered` for an enclosed scene with an opening."
+      },
+      {
+       "name": "time",
+       "type": "boolean",
+       "doc": "Whether it can be set in a time of day."
+      },
+      {
+       "name": "weather",
+       "type": "boolean",
+       "doc": "Whether a weather can be picked for it at all."
+      },
+      {
+       "name": "falls",
+       "type": "\"none\" | \"everywhere\" | \"outdoors\"",
+       "doc": "Where rain and snow fall and snow lies: everywhere, only in its square of outdoors, or nowhere."
+      },
+      {
+       "name": "clouds",
+       "type": "boolean",
+       "doc": "Whether clouds float over it."
+      },
+      {
+       "name": "wind",
+       "type": "boolean",
+       "doc": "Whether the wind moves the scene's own things wherever they stand (what sways, turns and falls in it). Where it is false and weather still falls outdoors, only what stands in the square of outdoors is blown."
+      },
+      {
+       "name": "windPicked",
+       "type": "boolean",
+       "doc": "Whether a wind can be picked: where weather falls outside an opening it still slants, though nothing indoors stirs."
+      },
+      {
+       "name": "answers",
+       "type": "boolean",
+       "doc": "Whether its fires and its water answer the weather (rain on a pond, a fire put out by a storm)."
+      },
+      {
+       "name": "skyEffects",
+       "type": "boolean",
+       "doc": "Whether a sky effect (an aurora, meteors) can be behind it. A room with an opening has them over it as any scene does: they are high in the sky, and the view never looks up and out through the window (Matt, 2026-12-02)."
+      },
+      {
+       "name": "why",
+       "type": "string",
+       "doc": "One line for a page to say what the visitor will and will not find, where something is missing."
+      }
+     ]
+    },
+    {
+     "name": "Settled",
+     "kind": "interface",
+     "doc": "What a description (or a land) needs for its setting to be read: the setting it names, its tags and its opening.",
+     "props": [
+      {
+       "name": "setting",
+       "optional": true,
+       "type": "SceneSetting",
+       "doc": "The setting it names."
+      },
+      {
+       "name": "tags",
+       "optional": true,
+       "type": "readonly string[]",
+       "doc": "Its tags, whose older `space` and `indoor` still say where it is."
+      },
+      {
+       "name": "outdoors",
+       "optional": true,
+       "type": "unknown",
+       "doc": "Its opening to the sky, if any (`SceneDoc.outdoors`)."
+      }
+     ]
+    },
+    {
+     "name": "exposureOf",
+     "kind": "function",
+     "doc": "How the sky reaches a scene.",
+     "signatures": [
+      {
+       "code": "exposureOf(doc: Settled, tags?: readonly string[]): Exposure"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "sceneChecks",
+   "title": "Scene checks",
+   "group": "scenes",
+   "doc": "Checks a scene can fail without anyone looking at it: its values (does it still read in grayscale) and its loop\n(does anything visible snap from one place to another). Pure, for scene tests; issue #165.",
+   "entries": [
+    {
+     "name": "Values",
+     "kind": "interface",
+     "doc": "A scene's spread of values (`valuesOf`).",
+     "props": [
+      {
+       "name": "dark",
+       "type": "number",
+       "doc": "OKLab lightness of the 5th percentile blob."
+      },
+      {
+       "name": "mid",
+       "type": "number",
+       "doc": "OKLab lightness of the middle blob."
+      },
+      {
+       "name": "light",
+       "type": "number",
+       "doc": "OKLab lightness of the 95th percentile blob."
+      },
+      {
+       "name": "mud",
+       "type": "number",
+       "doc": "Share of blobs that are mid-gray mud: lightness 0.35 to 0.65 with hardly any color."
+      }
+     ]
+    },
+    {
+     "name": "MIN_VALUE_RANGE",
+     "kind": "const",
+     "doc": "The least spread from the 5th to the 95th percentile lightness a scene may have: below it, it reads as one tone.",
+     "type": "0.24"
+    },
+    {
+     "name": "MAX_MUD",
+     "kind": "const",
+     "doc": "The most mid-gray mud a scene may have.",
+     "type": "0.25"
+    },
+    {
+     "name": "valuesOf",
+     "kind": "function",
+     "doc": "A scene's spread of values, from its blobs' baked colors (sRGB).",
+     "signatures": [
+      {
+       "code": "valuesOf(blobs: Blobs): Values"
+      }
+     ]
+    },
+    {
+     "name": "Snap",
+     "kind": "interface",
+     "doc": "A bone that snaps from one place to another while it is seen (`loopSnaps`).",
+     "props": [
+      {
+       "name": "bone",
+       "type": "string",
+       "doc": "The bone's name."
+      },
+      {
+       "name": "at",
+       "type": "number",
+       "doc": "The time the snap ends at, in seconds."
+      },
+      {
+       "name": "by",
+       "type": "number",
+       "doc": "How far the bone's origin went in that one frame."
+      }
+     ]
+    },
+    {
+     "name": "loopSnaps",
+     "kind": "function",
+     "doc": "Bones that snap while seen: in one frame a bone's origin moves far more than in the frames either side (four times,\nplus `slack`), and it is at least a quarter of its biggest size before and after. A fast flap is steady, so it\npasses; a spark sent back to its start shrinks away first, so it passes; a move that doesn't join up, at the loop's\nseam or anywhere, fails.\nBones named with `~` (specks) are skipped. Sampled `perSecond` times a second over one loop, wrapping round.",
+     "signatures": [
+      {
+       "code": "loopSnaps(sk: Skeleton, pose: (sk: Skeleton, t: number) => void, loop: number, perSecond?: number, slack?: number): Snap[]"
+      }
+     ]
+    },
+    {
+     "name": "Clash",
+     "kind": "interface",
+     "doc": "A part that passes through another while the scene plays.",
+     "props": [
+      {
+       "name": "part",
+       "type": "number",
+       "doc": "The part that moves into the other, by its place in the scene's list."
+      },
+      {
+       "name": "into",
+       "type": "number",
+       "doc": "The part it passes through."
+      },
+      {
+       "name": "at",
+       "type": "number",
+       "doc": "The time it is deepest in, in seconds."
+      },
+      {
+       "name": "blobs",
+       "type": "number",
+       "doc": "How many of the moving part's blobs are in the other's surface then."
+      },
+      {
+       "name": "bone",
+       "type": "string",
+       "doc": "The bone that carries the moving part."
+      }
+     ]
+    },
+    {
+     "name": "CLASH_SHARE",
+     "kind": "const",
+     "doc": "A part clashes when this share of its blobs (and at least `CLASH_LEAST`) sit in another part's surface at once.",
+     "type": "0.05"
+    },
+    {
+     "name": "CLASH_LEAST",
+     "kind": "const",
+     "doc": "The fewest blobs in another part's surface that count as a clash, however small the part.",
+     "type": "12"
+    },
+    {
+     "name": "partClashes",
+     "kind": "function",
+     "doc": "Parts that pass through each other as the scene plays: sails through a tower, a tail through a wall. It works from\nthe blobs alone, so it suits anything built, scene or creature. A blob is in another part's surface when, posed, it\nlies within about half a grid cell of one of that part's blobs, the two ride different bones, and at rest it stood\nclear of that part (over two cells from all of it), so a joint, a wheel on its axle and anything that touches by\ndesign never count. A part clashes with another when `CLASH_SHARE` of its blobs (at least `CLASH_LEAST`) are in\nthe other's surface in one frame; each pair is reported once, at its worst frame.\n\n`spacing` is the grid the scene was cut on. Bones named with `~` (specks, which land on things) and bones shrunk\nto under a quarter of their size are skipped, as in `loopSnaps`. Sampled `perSecond` times a second over one loop.",
+     "signatures": [
+      {
+       "code": "partClashes(built: { blobs: Blobs; skin: { joints: ArrayLike<number>; weights: ArrayLike<number> }; skeleton: Skeleton; partOf: ArrayLike<number> }, pose: (sk: Skeleton, t: number) => void, loop: number, spacing: number, perSecond?: number): Clash[]"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "project",
    "title": "Scenes made of a land and props",
    "group": "scenes",
@@ -5491,7 +5870,7 @@
       {
        "name": "tags",
        "optional": true,
-       "type": "(\"tree\" | \"crystal\" | \"night\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"space\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
+       "type": "(\"tree\" | \"crystal\" | \"night\" | \"space\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
        "doc": "What it is and how it behaves, from the fixed list (tags.ts): search finds it by them and the shared recipes act on them."
       },
       {
@@ -5660,6 +6039,12 @@
        "optional": true,
        "type": "ProjectWeather",
        "doc": "A shared weather or cloud cover laid over the scene (skyRecipes.ts: the same recipes every Diorama scene takes),\na wind in place of the weather's own, and whether its clouds float over the scene. Nothing is cut again for it."
+      },
+      {
+       "name": "skyEffect",
+       "optional": true,
+       "type": "SkyEffectId",
+       "doc": "Something happening in the sky behind the scene (skyEffects.ts: an aurora, a meteor shower), out at night under a clear enough sky."
       }
      ]
     },
@@ -5915,7 +6300,7 @@
       {
        "name": "tags",
        "optional": true,
-       "type": "(\"tree\" | \"crystal\" | \"night\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"space\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
+       "type": "(\"tree\" | \"crystal\" | \"night\" | \"space\" | \"plant\" | \"flower\" | \"rock\" | \"building\" | \"wall\" | \"lamp\" | \"farm\" | \"thing\" | \"sign\" | \"boat\" | \"animal\" | \"person\" | \"magic\" | \"grassy\" | \"rocky\" | \"sandy\" | \"snowy\" | \"sea\" | \"pond\" | \"indoor\" | \"leafy\" | \"evergreen\" | \"floats\")[]",
        "doc": "Its tags (tags.ts), which go with the prop."
       }
      ]
@@ -6457,8 +6842,17 @@
        ]
       },
       {
+       "name": "at",
+       "doc": "The water at a moment for a renderer that draws the surface itself (the pixel renderer): its heights (`water.h`)\nand foam (`foam`) are set and its spray thrown, and the surface's own blobs are left alone.",
+       "signatures": [
+        {
+         "code": "at(t: number): void"
+        }
+       ]
+      },
+      {
        "name": "show",
-       "doc": "Makes the surface's blobs ready for the scene at `t` seconds, seen from `eye`: lifted and tilted to the water,\nand colored for that eye. `mirror` is a picture of what the water mirrors (`SplatMirror`), `lights` the lamps\nwhose glints it catches. Hand `surface` to `SplatWorld.reshape` (or `Stage.reshape`) afterward.",
+       "doc": "Shapes and colors the surface for `t` seconds as seen from `eye`, mirroring `mirror` where there is one and glinting by `lights`, and throws the spray.",
        "signatures": [
         {
          "code": "show(t: number, eye: ArrayLike<number>, options?: { mirror?: MirrorImage | null; lights?: readonly PointLight[] }): void"
@@ -7121,6 +7515,16 @@
      ]
     },
     {
+     "name": "lightningWhere",
+     "kind": "function",
+     "doc": "Where in the sky the bolt of the moment is, as a place across the clouds' grid (0 to 1 each way, kept in from its\nedges): each bolt its own, by the same hash as its moment, so a flash lights the clouds from one spot inside them.",
+     "signatures": [
+      {
+       "code": "lightningWhere(t: number, loop: number): [number, number]"
+      }
+     ]
+    },
+    {
      "name": "FLASH_LIGHT",
      "kind": "const",
      "doc": "How much a full flash adds to the light, a channel: bluish white.",
@@ -7153,6 +7557,16 @@
      ]
     },
     {
+     "name": "seaUnder",
+     "kind": "function",
+     "doc": "A color of the water seen from under it, under a sky: weather over the surface darkens it and dulls it a little, but\nit stays the water's own blue (grayed as a sky is, a sea bed under a storm stood in front of plain gray: Matt, 2026-12-02).",
+     "signatures": [
+      {
+       "code": "seaUnder(c: readonly number[], s: SkyState, flash?: number): Rgb"
+      }
+     ]
+    },
+    {
      "name": "hazeUnder",
      "kind": "function",
      "doc": "The haze a sky lays on a scene seen from `distance`, in units past the view's target as a scene's own haze is\n(`from` where it starts, `to` where it would be total), or none where the sky brings none. Thin for rain, a wall for fog.",
@@ -7179,6 +7593,12 @@
      "kind": "const",
      "doc": "How many clouds there are at full cover.",
      "type": "16"
+    },
+    {
+     "name": "CLOUD_COLORS",
+     "kind": "const",
+     "doc": "The clouds' own colors as written, lightest first: their tops, their sides and their undersides.",
+     "type": "string[]"
     },
     {
      "name": "WEATHER_COLORS",
@@ -7213,6 +7633,12 @@
        "code": "aboveView(camera: Orbit & { swing?: number }): number"
       }
      ]
+    },
+    {
+     "name": "FALL_FLOOR",
+     "kind": "const",
+     "doc": "The lowest the box rain and snow fall through reaches: scenes stand on about 0, and a small scene's air ends at -4.",
+     "type": "-3"
     },
     {
      "name": "FallSquare",
@@ -7402,9 +7828,72 @@
      ]
     },
     {
+     "name": "CloudSky",
+     "kind": "interface",
+     "doc": "A sky's simulated clouds at a moment (cloudField.ts), for a host that draws them itself.",
+     "props": [
+      {
+       "name": "cells",
+       "type": "Uint8Array",
+       "doc": "How much cloud stands over each cell of the grid and how tall it heaps there, two bytes a cell, `size` cells a side."
+      },
+      {
+       "name": "size",
+       "type": "number",
+       "doc": "How many cells the grid is along a side."
+      },
+      {
+       "name": "level",
+       "type": "number",
+       "doc": "Cloud stands where a cell is over this (0 to 1), and heaps higher the further over."
+      },
+      {
+       "name": "at",
+       "type": "[number, number]",
+       "doc": "The middle of the grid on the ground (x, z)."
+      },
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half the grid's side, in the scene's units."
+      },
+      {
+       "name": "base",
+       "type": "number",
+       "doc": "The height of the clouds' flat undersides."
+      },
+      {
+       "name": "thick",
+       "type": "number",
+       "doc": "How tall the tallest heap stands over that."
+      },
+      {
+       "name": "under",
+       "type": "[number, number, number]",
+       "doc": "Their color underneath as the sky of the moment leaves it, sRGB 0 to 1."
+      },
+      {
+       "name": "top",
+       "type": "[number, number, number]",
+       "doc": "Their color on top, the same way."
+      },
+      {
+       "name": "share",
+       "type": "number",
+       "doc": "The share of the loop gone by, 0 to 1."
+      },
+      {
+       "name": "flash",
+       "optional": true,
+       "type": "{ at: [number, number]; much: number }",
+       "doc": "Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. Left out with no storm."
+      }
+     ]
+    },
+    {
      "name": "SceneWeather",
      "kind": "class",
-     "doc": "The rain, snow and clouds for one scene: made once (it finds where every drop lands), then posed by time and sky.",
+     "doc": "A scene's weather, made once a scene: the clouds, rain, snow and snow lying as actors of their own laid over it, shown\nby how much of each the sky of the moment has, and the same as moments for a renderer that draws them itself\n(`clouds`, `falling`).",
      "ctor": [
       {
        "code": "new SceneWeather(d: WeatherScene, options?: { overhead?: boolean })"
@@ -7461,6 +7950,24 @@
        "signatures": [
         {
          "code": "shade(s: SkyState): boolean"
+        }
+       ]
+      },
+      {
+       "name": "clouds",
+       "doc": "The clouds (cloudField.ts) as they stand at `t` seconds under a sky, for a host that draws them itself in place of\nthe cloud actor: nothing where the sky has no cloud or none is drawn overhead. Only the weather's or the cover's\nclouds: with no weather picked there are none, whatever clouds the scene was written with (Matt, 2026-12-02).\n`clock` is the wall clock in seconds and whether the loop must join, by which they drift, and whether less motion is\nasked for (no lightning then).",
+       "signatures": [
+        {
+         "code": "clouds(t: number, s: SkyState, clock?: { wall: number; joined?: boolean; calm?: boolean }): CloudSky | undefined"
+        }
+       ]
+      },
+      {
+       "name": "falling",
+       "doc": "What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and\nsnow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its\nfall, along x and z), the square it falls over and the height it comes in at.",
+       "signatures": [
+        {
+         "code": "falling(t: number, s: SkyState): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number }"
         }
        ]
       },
@@ -8860,6 +9367,26 @@
      "signatures": [
       {
        "code": "unlit<T>(make: () => T): T"
+      }
+     ]
+    },
+    {
+     "name": "clearGlass",
+     "kind": "function",
+     "doc": "Runs `make` with every `buildVoxels` inside it leaving `glass` parts their own paint, with nothing seen through them\nor mirrored in them painted on: for a renderer that draws glass see-through itself (the pixel renderer's glass layer).",
+     "signatures": [
+      {
+       "code": "clearGlass<T>(make: () => T): T"
+      }
+     ]
+    },
+    {
+     "name": "surfaced",
+     "kind": "function",
+     "doc": "Runs `make` with every `buildVoxels` inside it setting each disc down on its shape's surface, not at the middle of\nits grid cell, which lies up to a cell under it. Discs left at their cells stand in steps along a slanted face: seen\nface on they still cover it, but seen at a slant the steps open rows of gaps between them (Matt saw dashes across\npumpkin tops and combed edges in the pixel renderer, zoomed in, 2026-12-02). For a renderer that draws hard discs.",
+     "signatures": [
+      {
+       "code": "surfaced<T>(make: () => T): T"
       }
      ]
     },

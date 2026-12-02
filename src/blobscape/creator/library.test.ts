@@ -18,7 +18,7 @@ test('no two library entries share an id or a name, and every one has a sentence
   assert.equal(new Set(LIBRARY.map((e) => e.name.toLowerCase())).size, LIBRARY.length)
   for (const e of LIBRARY) {
     assert.ok(e.about.length > 5, e.id)
-    assert.ok(existsSync(new URL(`../../../public${e.picture}`, import.meta.url)), `${e.id}: no ${e.picture} (npm run props)`)
+    assert.ok(existsSync(new URL(`../../../public${e.picture}`, import.meta.url)), `${e.id}: no ${e.picture} (npm run capture)`)
   }
 })
 

@@ -1,4 +1,5 @@
 import type { PropDoc, SceneProject } from '../../splat-engine/project.ts'
+import type { MaterialDoc } from '../../splat-engine/materials.ts'
 import type { MadeProp } from './garden.ts'
 
 /**
@@ -8,6 +9,26 @@ import type { MadeProp } from './garden.ts'
  * duck pushes through whatever water it is set down in (`PropDoc.water`). The sky and clouds are the shared recipes'.
  * Data only, as a scene description is: see docs/scene-descriptions.md.
  */
+
+/**
+ * What the farm is made of (named materials, docs/scene-descriptions.md rule 18), shared by the props that use them. Each
+ * paint is as it was; `ramp` is the shade and full-light color the new pixel renderer leans it to.
+ * The apple trees' leaves have none: a ramp takes one hue, and their apples would lose their red.
+ */
+const TURF: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'patches', size: 0.4, colors: ['#4a8a3c', '#76b04a', '#76b04a', '#a8d05e'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#8a6242', '#5e4230', '#b98d60'] } }, ramp: ['#1e5048', '#d2dc6a'] }
+const WHEAT: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#e0b648', '#f3d977', '#b88a2e'] }, side: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#b88a2e', '#e0b648'] } }, ramp: ['#8a4a26', '#ffe486'] }
+const HAY: MaterialDoc = { paint: { kind: 'bands', axis: 'x', size: 0.045, colors: ['#e0b648', '#b88a2e', '#f3d977'] }, ramp: ['#8a4a26', '#ffe486'] }
+const WOOD_RAMP: [string, string] = ['#4a2030', '#d0905a']
+const BARK: MaterialDoc = { paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#5e4230', '#3b2a20'] }, ramp: WOOD_RAMP }
+const APPLE_LEAVES: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'speckle', size: 0.06, colors: ['#76b04a', '#76b04a', '#a8d05e', '#c4483a'] }, side: { kind: 'speckle', size: 0.06, colors: ['#4a8a3c', '#4a8a3c', '#2f5d34', '#c4483a'] }, under: '#2f5d34' } }
+const WOOD: MaterialDoc = { paint: '#5e4230', ramp: WOOD_RAMP }
+const DARK_WOOD: MaterialDoc = { paint: '#3b2a20', ramp: WOOD_RAMP }
+const MILL_WALL: MaterialDoc = { paint: { kind: 'split', axis: 'y', at: 0.16, below: { kind: 'bricks', size: [0.16, 0.08], colors: ['#8b8894', '#5a5863'], line: '#22202b' }, above: { kind: 'bricks', size: [0.16, 0.075], colors: ['#fbf7ea', '#fbf7ea', '#ebe8e2'], line: '#bdbac4' } }, ramp: ['#4e4a6e', '#fff0cc'] }
+const ROOF_TILE: MaterialDoc = { paint: { kind: 'bands', axis: 'y', size: 0.055, colors: ['#c4483a', '#8c2f2a'] }, ramp: ['#6a1838', '#f2864a'] }
+const CLOTH_RAMP: [string, string] = ['#56608a', '#fff2d6']
+const SAILCLOTH: MaterialDoc = { paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#fbf7ea', '#bdbac4'] }, ramp: CLOTH_RAMP }
+const SAILCLOTH_ACROSS: MaterialDoc = { paint: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#fbf7ea', '#bdbac4'] }, ramp: CLOTH_RAMP }
+const WOOL: MaterialDoc = { paint: { kind: 'faces', top: '#fbf7ea', side: '#fbf7ea', under: '#bdbac4' }, ramp: CLOTH_RAMP }
 
 /** The green hill the windmill stands on, with its path, fields and pond. */
 export const WINDMILL_HILL: PropDoc = {
@@ -38,33 +59,34 @@ export const WINDMILL_HILL: PropDoc = {
       { name: 'bird1R', at: [0.95, 2.35, -0.25], parent: 'bird1' },
       { name: '~sun', at: [1.75, 2.35, -1.9] },
     ],
+    materials: { turf: TURF, wheat: WHEAT },
     parts: [
-      { shape: { kind: 'cut', shape: { kind: 'rough', shape: { kind: 'cylinder', at: [0, -0.3, 0], height: 0.3, r: 1.8 }, by: 0.03, scale: 0.7 }, hole: { kind: 'cylinder', at: [-1, -0.07, 0.2], height: 0.12, r: 0.35 } }, paint: { kind: 'faces', top: { kind: 'patches', size: 0.4, colors: ['#4a8a3c', '#76b04a', '#76b04a', '#a8d05e'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#8a6242', '#5e4230', '#b98d60'] } } },
-      { shape: { kind: 'rough', shape: { kind: 'box', at: [0.95, 0.05, 0.45], half: [0.5, 0.07, 0.5], round: 0.03 }, by: 0.015, scale: 0.08 }, paint: { kind: 'faces', top: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#e0b648', '#f3d977', '#b88a2e'] }, side: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#b88a2e', '#e0b648'] } } },
+      { shape: { kind: 'cut', shape: { kind: 'rough', shape: { kind: 'cylinder', at: [0, -0.3, 0], height: 0.3, r: 1.8 }, by: 0.03, scale: 0.7 }, hole: { kind: 'cylinder', at: [-1, -0.07, 0.2], height: 0.12, r: 0.35 } }, material: 'turf' },
+      { shape: { kind: 'rough', shape: { kind: 'box', at: [0.95, 0.05, 0.45], half: [0.5, 0.07, 0.5], round: 0.03 }, by: 0.015, scale: 0.08 }, material: 'wheat' },
       { shape: { kind: 'box', at: [-0.25, 0, 0.75], half: [0.11, 0.022, 0.7] }, paint: { kind: 'speckle', size: 0.05, colors: ['#b98d60', '#b98d60', '#8a6242', '#ebe8e2'] } },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-1.45, 0, 0.95], height: 0.2, r: 0.022 }, { kind: 'cylinder', at: [-1.26, 0, 0.95], height: 0.2, r: 0.022 }, { kind: 'cylinder', at: [-1.07, 0, 0.95], height: 0.2, r: 0.022 }, { kind: 'cylinder', at: [-0.88, 0, 0.95], height: 0.2, r: 0.022 }, { kind: 'cylinder', at: [-0.69, 0, 0.95], height: 0.2, r: 0.022 }, { kind: 'cylinder', at: [-0.5, 0, 0.95], height: 0.2, r: 0.022 }, { kind: 'cone', from: [-1.45, 0.08, 0.95], to: [-0.5, 0.08, 0.95], r: 0.014 }, { kind: 'cone', from: [-1.45, 0.16, 0.95], to: [-0.5, 0.16, 0.95], r: 0.014 }] }, paint: { kind: 'speckle', size: 0.06, colors: ['#b98d60', '#8a6242'] } },
       { shape: { kind: 'cylinder', at: [-1, -0.13, 0.2], height: 0.06, r: 0.36 }, paint: { kind: 'patches', size: 0.08, colors: ['#5e4230', '#3b2a20', '#5a5863'] } },
       { shape: { kind: 'rough', shape: { kind: 'ring', at: [-1, 0.02, 0.2], r: 0.37, tube: 0.035 }, by: 0.012, scale: 0.06 }, paint: { kind: 'speckle', size: 0.07, colors: ['#8b8894', '#bdbac4', '#5a5863'] } },
-      { shape: { kind: 'sphere', at: [-0.6, 0.03, 0.5], r: 0.022 }, paint: '#e58fa8', glow: true },
-      { shape: { kind: 'sphere', at: [-0.5, 0.03, 0.3], r: 0.022 }, paint: '#ffd84a', glow: true },
-      { shape: { kind: 'sphere', at: [0.1, 0.03, 0.4], r: 0.022 }, paint: '#fbf7ea', glow: true },
-      { shape: { kind: 'sphere', at: [0.2, 0.03, 0.2], r: 0.022 }, paint: '#e58fa8', glow: true },
-      { shape: { kind: 'sphere', at: [-0.7, 0.03, -0.75], r: 0.022 }, paint: '#ffd84a', glow: true },
-      { shape: { kind: 'sphere', at: [0.2, 0.03, -0.8], r: 0.022 }, paint: '#fbf7ea', glow: true },
-      { shape: { kind: 'sphere', at: [-1.4, 0.03, 0.6], r: 0.022 }, paint: '#e58fa8', glow: true },
-      { shape: { kind: 'sphere', at: [0, 0.03, 1.35], r: 0.022 }, paint: '#ffd84a', glow: true },
-      { shape: { kind: 'sphere', at: [-0.6, 0.03, 1.3], r: 0.022 }, paint: '#fbf7ea', glow: true },
-      { shape: { kind: 'sphere', at: [1.3, 0.03, -0.2], r: 0.022 }, paint: '#e58fa8', glow: true },
-      { shape: { kind: 'sphere', at: [0.9, 0.03, -0.4], r: 0.022 }, paint: '#ffd84a', glow: true },
-      { shape: { kind: 'sphere', at: [-0.05, 0.03, 0.75], r: 0.022 }, paint: '#fbf7ea', glow: true },
-      { shape: { kind: 'sphere', at: [-0.5, 0.03, 1.05], r: 0.022 }, paint: '#e58fa8', glow: true },
-      { shape: { kind: 'sphere', at: [0.75, 0.03, 1.2], r: 0.022 }, paint: '#ffd84a', glow: true },
-      { shape: { kind: 'ball', at: [0.65, 2, -0.25], r: [0.02, 0.02, 0.07] }, paint: '#22202b', bone: 'bird0', glow: true },
-      { shape: { kind: 'box', at: [0.72, 2, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird0L', glow: true },
-      { shape: { kind: 'box', at: [0.58, 2, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird0R', glow: true },
-      { shape: { kind: 'ball', at: [0.95, 2.35, -0.25], r: [0.02, 0.02, 0.07] }, paint: '#22202b', bone: 'bird1', glow: true },
-      { shape: { kind: 'box', at: [1.02, 2.35, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird1L', glow: true },
-      { shape: { kind: 'box', at: [0.88, 2.35, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird1R', glow: true },
+      { shape: { kind: 'sphere', at: [-0.6, 0.03, 0.5], r: 0.022 }, paint: '#e58fa8', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.5, 0.03, 0.3], r: 0.022 }, paint: '#ffd84a', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [0.1, 0.03, 0.4], r: 0.022 }, paint: '#fbf7ea', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [0.2, 0.03, 0.2], r: 0.022 }, paint: '#e58fa8', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.7, 0.03, -0.75], r: 0.022 }, paint: '#ffd84a', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [0.2, 0.03, -0.8], r: 0.022 }, paint: '#fbf7ea', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-1.4, 0.03, 0.6], r: 0.022 }, paint: '#e58fa8', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [0, 0.03, 1.35], r: 0.022 }, paint: '#ffd84a', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.6, 0.03, 1.3], r: 0.022 }, paint: '#fbf7ea', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [1.3, 0.03, -0.2], r: 0.022 }, paint: '#e58fa8', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [0.9, 0.03, -0.4], r: 0.022 }, paint: '#ffd84a', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.05, 0.03, 0.75], r: 0.022 }, paint: '#fbf7ea', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.5, 0.03, 1.05], r: 0.022 }, paint: '#e58fa8', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [0.75, 0.03, 1.2], r: 0.022 }, paint: '#ffd84a', glow: true, keeps: true },
+      { shape: { kind: 'ball', at: [0.65, 2, -0.25], r: [0.02, 0.02, 0.07] }, paint: '#22202b', bone: 'bird0', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.72, 2, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird0L', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.58, 2, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird0R', glow: true, keeps: true },
+      { shape: { kind: 'ball', at: [0.95, 2.35, -0.25], r: [0.02, 0.02, 0.07] }, paint: '#22202b', bone: 'bird1', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [1.02, 2.35, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird1L', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.88, 2.35, -0.25], half: [0.07, 0.012, 0.035] }, paint: '#22202b', bone: 'bird1R', glow: true, keeps: true },
       { shape: { kind: 'sphere', at: [1.75, 2.35, -1.9], r: 0.24 }, paint: '#ffd84a', bone: '~sun', lit: 'day', unlit: 'gone', glow: true, noShadow: true, bare: true },
     ],
     moves: [
@@ -99,23 +121,24 @@ export const WINDMILL: PropDoc = {
     bones: [
       { name: 'sails', at: [-0.25, 1.02, 0.17] },
     ],
+    materials: { millWall: MILL_WALL, roofTile: ROOF_TILE, wood: WOOD, darkWood: DARK_WOOD, sailcloth: SAILCLOTH, sailclothAcross: SAILCLOTH_ACROSS },
     parts: [
-      { shape: { kind: 'cylinder', at: [-0.25, 0, -0.25], height: 1.15, r: 0.37, rTop: 0.25 }, paint: { kind: 'split', axis: 'y', at: 0.16, below: { kind: 'bricks', size: [0.16, 0.08], colors: ['#8b8894', '#5a5863'], line: '#22202b' }, above: { kind: 'bricks', size: [0.16, 0.075], colors: ['#fbf7ea', '#fbf7ea', '#ebe8e2'], line: '#bdbac4' } } },
-      { shape: { kind: 'cylinder', at: [-0.25, 1.15, -0.25], height: 0.05, r: 0.3 }, paint: '#5e4230' },
-      { shape: { kind: 'cylinder', at: [-0.25, 1.2, -0.25], height: 0.34, r: 0.28, rTop: 0.04 }, paint: { kind: 'bands', axis: 'y', size: 0.055, colors: ['#c4483a', '#8c2f2a'] } },
+      { shape: { kind: 'cylinder', at: [-0.25, 0, -0.25], height: 1.15, r: 0.37, rTop: 0.25 }, material: 'millWall' },
+      { shape: { kind: 'cylinder', at: [-0.25, 1.15, -0.25], height: 0.05, r: 0.3 }, material: 'wood' },
+      { shape: { kind: 'cylinder', at: [-0.25, 1.2, -0.25], height: 0.34, r: 0.28, rTop: 0.04 }, material: 'roofTile' },
       { shape: { kind: 'sphere', at: [-0.25, 1.56, -0.25], r: 0.035 }, paint: '#ffd84a' },
-      { shape: { kind: 'box', at: [-0.25, 0.17, 0.085], half: [0.085, 0.17, 0.035] }, paint: '#5e4230' },
+      { shape: { kind: 'box', at: [-0.25, 0.17, 0.085], half: [0.085, 0.17, 0.035] }, material: 'wood' },
       { shape: { kind: 'box', at: [-0.25, 0.155, 0.1], half: [0.065, 0.155, 0.03] }, paint: { kind: 'bands', axis: 'x', size: 0.035, colors: ['#8a6242', '#5e4230'] } },
-      { shape: { kind: 'box', at: [-0.25, 0.66, 0.025], half: [0.065, 0.075, 0.03] }, paint: '#5e4230' },
+      { shape: { kind: 'box', at: [-0.25, 0.66, 0.025], half: [0.065, 0.075, 0.03] }, material: 'wood' },
       { shape: { kind: 'box', at: [-0.25, 0.66, 0.04], half: [0.045, 0.055, 0.025] }, paint: '#3b6fb5' },
-      { shape: { kind: 'cone', from: [-0.25, 1.02, -0.05], to: [-0.25, 1.02, 0.19], r: 0.04 }, paint: '#3b2a20' },
-      { shape: { kind: 'box', at: [-0.25, 1.02, 0.17], half: [0.022, 0.8, 0.016] }, paint: '#5e4230', bone: 'sails', noShadow: true },
-      { shape: { kind: 'box', at: [-0.25, 1.02, 0.17], half: [0.8, 0.022, 0.016] }, paint: '#5e4230', bone: 'sails', noShadow: true },
-      { shape: { kind: 'sphere', at: [-0.25, 1.02, 0.18], r: 0.05 }, paint: '#3b2a20', bone: 'sails', noShadow: true },
-      { shape: { kind: 'box', at: [-0.15, 1.49, 0.182], half: [0.08, 0.3, 0.012] }, paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#fbf7ea', '#bdbac4'] }, bone: 'sails', noShadow: true },
-      { shape: { kind: 'box', at: [-0.35, 0.55, 0.182], half: [0.08, 0.3, 0.012] }, paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#fbf7ea', '#bdbac4'] }, bone: 'sails', noShadow: true },
-      { shape: { kind: 'box', at: [0.22, 0.92, 0.182], half: [0.3, 0.08, 0.012] }, paint: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#fbf7ea', '#bdbac4'] }, bone: 'sails', noShadow: true },
-      { shape: { kind: 'box', at: [-0.72, 1.12, 0.182], half: [0.3, 0.08, 0.012] }, paint: { kind: 'bands', axis: 'x', size: 0.07, colors: ['#fbf7ea', '#bdbac4'] }, bone: 'sails', noShadow: true },
+      { shape: { kind: 'cone', from: [-0.25, 1.02, -0.05], to: [-0.25, 1.02, 0.19], r: 0.04 }, material: 'darkWood' },
+      { shape: { kind: 'box', at: [-0.25, 1.02, 0.17], half: [0.022, 0.8, 0.016] }, material: 'wood', bone: 'sails', noShadow: true },
+      { shape: { kind: 'box', at: [-0.25, 1.02, 0.17], half: [0.8, 0.022, 0.016] }, material: 'wood', bone: 'sails', noShadow: true },
+      { shape: { kind: 'sphere', at: [-0.25, 1.02, 0.18], r: 0.05 }, material: 'darkWood', bone: 'sails', noShadow: true },
+      { shape: { kind: 'box', at: [-0.15, 1.49, 0.182], half: [0.08, 0.3, 0.012] }, material: 'sailcloth', bone: 'sails', noShadow: true },
+      { shape: { kind: 'box', at: [-0.35, 0.55, 0.182], half: [0.08, 0.3, 0.012] }, material: 'sailcloth', bone: 'sails', noShadow: true },
+      { shape: { kind: 'box', at: [0.22, 0.92, 0.182], half: [0.3, 0.08, 0.012] }, material: 'sailclothAcross', bone: 'sails', noShadow: true },
+      { shape: { kind: 'box', at: [-0.72, 1.12, 0.182], half: [0.3, 0.08, 0.012] }, material: 'sailclothAcross', bone: 'sails', noShadow: true },
     ],
     moves: [
       { kind: 'spin', bone: 'sails', axis: 'z', times: -1, wind: -7 },
@@ -143,9 +166,10 @@ export const APPLE_TREE: PropDoc = {
     bones: [
       { name: 'tree0', at: [1.2, 0, -0.75] },
     ],
+    materials: { bark: BARK, appleLeaves: APPLE_LEAVES },
     parts: [
-      { shape: { kind: 'cylinder', at: [1.2, 0, -0.75], height: 0.522, r: 0.05, rTop: 0.035 }, paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#5e4230', '#3b2a20'] }, bone: 'tree0' },
-      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.2, 0.684, -0.75], r: 0.285 }, { kind: 'sphere', at: [1.371, 0.57, -0.674], r: 0.19 }, { kind: 'sphere', at: [1.038, 0.589, -0.797], r: 0.199 }] }, by: 0.03, scale: 0.12 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.06, colors: ['#76b04a', '#76b04a', '#a8d05e', '#c4483a'] }, side: { kind: 'speckle', size: 0.06, colors: ['#4a8a3c', '#4a8a3c', '#2f5d34', '#c4483a'] }, under: '#2f5d34' }, bone: 'tree0' },
+      { shape: { kind: 'cylinder', at: [1.2, 0, -0.75], height: 0.522, r: 0.05, rTop: 0.035 }, material: 'bark', bone: 'tree0' },
+      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [1.2, 0.684, -0.75], r: 0.285 }, { kind: 'sphere', at: [1.371, 0.57, -0.674], r: 0.19 }, { kind: 'sphere', at: [1.038, 0.589, -0.797], r: 0.199 }] }, by: 0.03, scale: 0.12 }, material: 'appleLeaves', bone: 'tree0' },
     ],
     moves: [
       { kind: 'sway', bone: 'tree0', axis: 'z', degrees: 2, times: 3, phase: 0, wind: 4 },
@@ -173,9 +197,10 @@ export const BIG_APPLE_TREE: PropDoc = {
     bones: [
       { name: 'tree1', at: [-1.25, 0, -0.8] },
     ],
+    materials: { bark: BARK, appleLeaves: APPLE_LEAVES },
     parts: [
-      { shape: { kind: 'cylinder', at: [-1.25, 0, -0.8], height: 0.632, r: 0.05, rTop: 0.035 }, paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#5e4230', '#3b2a20'] }, bone: 'tree1' },
-      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [-1.25, 0.828, -0.8], r: 0.345 }, { kind: 'sphere', at: [-1.043, 0.69, -0.708], r: 0.23 }, { kind: 'sphere', at: [-1.446, 0.713, -0.858], r: 0.241 }] }, by: 0.03, scale: 0.12 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.06, colors: ['#76b04a', '#76b04a', '#a8d05e', '#c4483a'] }, side: { kind: 'speckle', size: 0.06, colors: ['#4a8a3c', '#4a8a3c', '#2f5d34', '#c4483a'] }, under: '#2f5d34' }, bone: 'tree1' },
+      { shape: { kind: 'cylinder', at: [-1.25, 0, -0.8], height: 0.632, r: 0.05, rTop: 0.035 }, material: 'bark', bone: 'tree1' },
+      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [-1.25, 0.828, -0.8], r: 0.345 }, { kind: 'sphere', at: [-1.043, 0.69, -0.708], r: 0.23 }, { kind: 'sphere', at: [-1.446, 0.713, -0.858], r: 0.241 }] }, by: 0.03, scale: 0.12 }, material: 'appleLeaves', bone: 'tree1' },
     ],
     moves: [
       { kind: 'sway', bone: 'tree1', axis: 'z', degrees: 2, times: 4, phase: 0.2, wind: 4 },
@@ -203,9 +228,10 @@ export const SMALL_APPLE_TREE: PropDoc = {
     bones: [
       { name: 'tree2', at: [0.45, 0, -1.25] },
     ],
+    materials: { bark: BARK, appleLeaves: APPLE_LEAVES },
     parts: [
-      { shape: { kind: 'cylinder', at: [0.45, 0, -1.25], height: 0.44, r: 0.05, rTop: 0.035 }, paint: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#5e4230', '#3b2a20'] }, bone: 'tree2' },
-      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.45, 0.576, -1.25], r: 0.24 }, { kind: 'sphere', at: [0.594, 0.48, -1.186], r: 0.16 }, { kind: 'sphere', at: [0.314, 0.496, -1.29], r: 0.168 }] }, by: 0.03, scale: 0.12 }, paint: { kind: 'faces', top: { kind: 'speckle', size: 0.06, colors: ['#76b04a', '#76b04a', '#a8d05e', '#c4483a'] }, side: { kind: 'speckle', size: 0.06, colors: ['#4a8a3c', '#4a8a3c', '#2f5d34', '#c4483a'] }, under: '#2f5d34' }, bone: 'tree2' },
+      { shape: { kind: 'cylinder', at: [0.45, 0, -1.25], height: 0.44, r: 0.05, rTop: 0.035 }, material: 'bark', bone: 'tree2' },
+      { shape: { kind: 'rough', shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.45, 0.576, -1.25], r: 0.24 }, { kind: 'sphere', at: [0.594, 0.48, -1.186], r: 0.16 }, { kind: 'sphere', at: [0.314, 0.496, -1.29], r: 0.168 }] }, by: 0.03, scale: 0.12 }, material: 'appleLeaves', bone: 'tree2' },
     ],
     moves: [
       { kind: 'sway', bone: 'tree2', axis: 'z', degrees: 2, times: 5, phase: 0.4, wind: 4 },
@@ -262,8 +288,9 @@ export const HAYSTACK: PropDoc = {
     sky: ['#5fa8e0', '#dff1f8'],
     look: { dither: 0.5, glow: 0.5, outline: true, edges: true, steps: true },
     camera: { target: [0, 1.05, 0], distance: 5.4, azimuth: -16, elevation: 12 },
+    materials: { hay: HAY },
     parts: [
-      { shape: { kind: 'box', at: [0.35, 0.09, 0.85], half: [0.13, 0.09, 0.09], round: 0.04 }, paint: { kind: 'bands', axis: 'x', size: 0.045, colors: ['#e0b648', '#b88a2e', '#f3d977'] } },
+      { shape: { kind: 'box', at: [0.35, 0.09, 0.85], half: [0.13, 0.09, 0.09], round: 0.04 }, material: 'hay' },
     ],
   },
 }
@@ -288,8 +315,9 @@ export const SHEEP: PropDoc = {
     bones: [
       { name: 'sheep0', at: [-0.75, 0.16, -0.3] },
     ],
+    materials: { wool: WOOL },
     parts: [
-      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.85, 0.17, -0.3], r: [0.13, 0.095, 0.09] }, by: 0.015, scale: 0.05 }, paint: { kind: 'faces', top: '#fbf7ea', side: '#fbf7ea', under: '#bdbac4' } },
+      { shape: { kind: 'rough', shape: { kind: 'ball', at: [-0.85, 0.17, -0.3], r: [0.13, 0.095, 0.09] }, by: 0.015, scale: 0.05 }, material: 'wool' },
       { shape: { kind: 'join', shapes: [{ kind: 'cylinder', at: [-0.92, 0, -0.345], height: 0.1, r: 0.018 }, { kind: 'cylinder', at: [-0.92, 0, -0.255], height: 0.1, r: 0.018 }, { kind: 'cylinder', at: [-0.78, 0, -0.345], height: 0.1, r: 0.018 }, { kind: 'cylinder', at: [-0.78, 0, -0.255], height: 0.1, r: 0.018 }] }, paint: '#22202b' },
       { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [-0.7, 0.2, -0.3], r: [0.05, 0.045, 0.04] }, { kind: 'ball', at: [-0.72, 0.235, -0.26], r: [0.02, 0.012, 0.02] }, { kind: 'ball', at: [-0.72, 0.235, -0.34], r: [0.02, 0.012, 0.02] }] }, paint: '#22202b', bone: 'sheep0' },
     ],

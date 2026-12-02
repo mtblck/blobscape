@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_PROPS, compileProject, type SceneProject } from '../../splat-engine/project.ts'
 import type { Shape } from '../../splat-engine/voxel.ts'
-import { CARDS, added, bonesIn, cardsFound, heightAt, landSwapped, liftOn, roomOf, whyNot } from './adding.ts'
+import { CARDS, CREATURE_BONES, JOINED_BONES, added, bonesIn, cardsFound, heightAt, joinedBones, joinedRoom, landSwapped, liftOn, roomOf, whyNot } from './adding.ts'
 import { GROUPS, libraryProp } from './library.ts'
 import { openScene } from './library.ts'
 
@@ -67,4 +67,19 @@ test('a search finds cards by their tags too: "tree" finds trees not named so, "
   for (const e of CARDS.filter((c) => c.tags.includes('tree'))) assert.ok(trees.includes(e.id), e.id)
   const floats = ids('floats')
   assert.ok(floats.length && floats.every((id) => CARDS.find((c) => c.id === id)!.tags.includes('floats') || /float/i.test(CARDS.find((c) => c.id === id)!.about)))
+})
+
+test('the joined cut keeps every piece\'s bones, a creature counted at its guess until it is cut, and a full one refuses', () => {
+  const p = openScene('windmill')!
+  const cp = compileProject(p, libraryProp)
+  const plain = cp.land.c.bones.length + cp.props.reduce((n, x) => n + x.c.bones.length, 0)
+  assert.equal(joinedBones(cp), plain)
+  assert.ok(joinedBones(cp) > bonesIn(cp))
+  const fox = compileProject(added(p, 'creature-fox', [0, 0, 0]), libraryProp)
+  assert.equal(joinedBones(fox), plain + CREATURE_BONES)
+  assert.equal(joinedBones(fox, (i) => (i === fox.props.length - 1 ? 20 : undefined)), plain + 20)
+  const now = joinedRoom(cp)
+  assert.equal(whyNot('Fox', now, joinedRoom(fox)), undefined)
+  const full = joinedRoom(fox, (i) => (i === fox.props.length - 1 ? JOINED_BONES : undefined))
+  assert.match(whyNot('Fox', now, full) ?? '', /moves on \d+ bones, and the scene has room for \d+ more/)
 })

@@ -19,6 +19,7 @@
     "loops": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-loops.mjs",
     "reel": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-reel.mjs",
     "scene": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/scene.mjs",
+    "capture": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/capture.mjs",
     "props": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-props.mjs"
   },
   "dependencies": {

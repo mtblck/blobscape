@@ -1,0 +1,6 @@
+- Diorama and Scene Creator now draw with a new pixel renderer: scenes are sharp, hard-edged pixel art, painted and lit one pixel at a time, with lamps that cast shadows, sunbeams through windows and real see-through glass.
+- Weather on the new renderer is simulated: soft clouds that drift, shade the ground and flash with lightning inside, rain that stops at a roof and splashes, snow that drifts on the wind, water with swells, foam and spray, and a moving aurora and meteor shower.
+- Over thirty styles, each with its own settings: pixel art, cel shading, paper cutout, oil and gouache, engraving, woodcut, stipple, Blocks, halftone, text, watercolor, neon, knitting, risograph, linocut, pencil, cross-stitch, chalkboard and more, with stop motion, a camera path to export a flight, controls as dropdown lists and still pictures on the scene cards.
+- The old Diorama and Scene Creator are still there for now: add `?engine=old` to their addresses.
+- Scenes can say where they are (open, enclosed, underwater, space), and weather, wind, time of day and sky effects are grayed out with a reason where a scene has no use for them.
+- The owl's feathers are speckled instead of honeycombed, its hat has stars, spray off rocks and jetty posts rises higher, the cornucopia's mouth has a clean lip, and the garden crocodile's lily pads sit just above the water.

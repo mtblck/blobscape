@@ -498,8 +498,23 @@ export default [
         const seen = window.__pixels.seen()
         return seen && { ...seen, most }
       }, ms * (Number(process.env.VERIFY_SLOW) || 1))
+      // the flicker is drawn at set moments, not by the wall clock: the lantern flickers twice a second and a frame here
+      // takes over a second in software, so frames by the clock land at whatever two moments the machine's speed gives,
+      // and two near the same brightness flip almost nothing (measured 0.04% to 2.5% on one build). 0.15 s and 0.4 s are
+      // the light's brightest and dimmest in its half second; each is held past a look of the page's (twice a second)
+      const flicker = () => page.evaluate(async (hold) => {
+        const st = window.__pixels.stage
+        let most = 0
+        for (let i = 0; i < 4; i++) {
+          await st.frame(i % 2 ? 0.4 : 0.15)
+          await new Promise((r) => setTimeout(r, hold))
+          most = Math.max(most, window.__pixels.seen()?.flips ?? 0)
+        }
+        const seen = window.__pixels.seen()
+        return seen && { ...seen, most }
+      }, 1200 * (Number(process.env.VERIFY_SLOW) || 1))
       await page.getByRole('checkbox', { name: 'Draw in pixels' }).check()
-      const flickering = await play(3500)
+      const flickering = await flicker()
       await page.getByRole('button', { name: '8', exact: true }).click()
       await page.getByRole('button', { name: '4 colors' }).click()
       await page.getByRole('checkbox', { name: 'Steady pixels' }).check()
@@ -507,7 +522,7 @@ export default [
       const pixelCode = await page.textContent('[data-testid=lesson-code]')
       const shown = !!held && held.width <= 200 && held.colors <= 4 && held.flips <= 0.002 && /steady: 0\.04/.test(pixelCode)
       if (!(flickering?.most > 0.005 && shown && (await goalsAt(3)).startsWith('3 of'))) fails.push(`blobscape pixel art: goals ${await goalCount()}, flips ${flickering?.most} at most then ${held?.flips}, picture ${held?.width} wide in ${held?.colors} colors, code follows: ${/steady: 0\.04/.test(pixelCode)}`)
-      else ok(`blobscape pixel art: the lantern flipped ${(flickering.flips * 100).toFixed(1)}% of the pixels, steady pixels ${(held.flips * 100).toFixed(2)}%; ${held.width} pixels wide in ${held.colors} colors`)
+      else ok(`blobscape pixel art: the lantern flipped ${(flickering.most * 100).toFixed(2)}% of the pixels, steady pixels ${(held.flips * 100).toFixed(2)}%; ${held.width} pixels wide in ${held.colors} colors`)
       await page.screenshot({ path: join(shots, 'blobscape-pixel-art.png') })
       await axe(page, 'blobscape pixel art')
       await ctx.close()

@@ -10,5 +10,5 @@
     "rootDir": "src",
     "types": []
   },
-  "include": ["src/splat-engine/index.ts", "src/splat-engine/element.ts"]
+  "include": ["src/splat-engine/index.ts", "src/splat-engine/element.ts", "src/splat-engine/pixel/index.ts"]
 }

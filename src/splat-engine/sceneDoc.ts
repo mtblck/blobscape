@@ -1,3 +1,4 @@
+import { SCENE_SETTINGS, type SceneSetting } from './setting.ts'
 import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
@@ -13,11 +14,13 @@ import { MAX_DROPS, arch, butte, hoodoo, land, mud, pebbles } from './erode.ts'
 import { RISES, cluster, columns, crystal, drips, flowstone, geode, icicles } from './forms.ts'
 import { drift, fallAt, fallShare, frost, groundUnder, type Falling } from './weather.ts'
 import { MOST_STARS, withHeavens, type HeavensDoc } from './heavens.ts'
+import { paintOf, withMaterials, type MaterialDoc } from './materials.ts'
 import type { LavaPlan } from './lava.ts'
 import type { PotionPlan } from './potion.ts'
 import { CLOUD_COVERS, WIND_MOST, gustRun, windLevelOf } from './skyRecipes.ts'
 import { placedShape, placer } from './place.ts'
 import { checkTags, type Tag } from './tags.ts'
+import { setRustle } from './rustle.ts'
 
 /**
  * A pixel-art scene written as data: no code, so it can be typed by hand, kept
@@ -46,6 +49,12 @@ export interface SceneDoc {
    * a dungeon, where it is never day. Left out, each goes by its own `lit`.
    */
   lamps?: 'dark' | 'always'
+  /**
+   * Where it is, and so how the sky reaches it (setting.ts): 'open' under the sky (when left out), 'enclosed' for a room
+   * or a cave (with `outdoors`, weather passes outside its opening; without, there is none), 'underwater' (nothing
+   * falls and no wind blows, but the day and the weather over the surface dim the light), 'space' (no sky at all).
+   */
+  setting?: SceneSetting
   /** What its land is, from the fixed list (tags.ts: grassy, rocky, sandy, snowy, sea, pond, night): Scene Creator's search finds the land by these. */
   tags?: Tag[]
   /** The colors the picture is drawn in, 2 to 32. */
@@ -84,7 +93,7 @@ export interface SceneDoc {
    */
   big?: boolean
   /**
-   * A place far bigger again, to explore on foot (Biome Islands): things may stand up to 20 from the middle and it may
+   * A place far bigger again, to explore on foot (Biome Islands): things may stand up to 40 from the middle and it may
    * carry 230 bones; with its specks it must still stay inside the 255 one byte names. Implies `big`.
    */
   huge?: boolean
@@ -110,6 +119,8 @@ export interface SceneDoc {
   bones?: BoneDoc[]
   /** Everything in the scene, each a shape with its paint. */
   parts: PartDoc[]
+  /** What surfaces are made of, by name (materials.ts): a part names one with `material` in place of a paint of its own. */
+  materials?: Record<string, MaterialDoc>
   /** What moves, each a whole number of times a loop. */
   moves?: MoveDoc[]
   /** Live lights, at most four: they light what is near them, frame by frame. */
@@ -203,6 +214,14 @@ export interface WaterDoc {
    * `foam` is how readily it gathers, 0 (none, when left out) to 4; 1 suits swells against posts.
    */
   foam?: number
+  /**
+   * Caustics (caustics.ts, a shared recipe): the light the scene's lamps throw off the moving water onto what stands
+   * round it, a net of bright lines that moves with the ripples on walls, posts and the underside of a bridge. `true`
+   * for the usual, or `strength` (0 to 3, 1 when left out) times as bright and `reach` (0.1 to 2, 0.7 when left out)
+   * how far above the water and out past it blobs take it. Only lamps over the water throw any; drawn on the blobs'
+   * own colors, so every style but Blocks shows it.
+   */
+  caustics?: true | { strength?: number; reach?: number }
 }
 
 /**
@@ -371,9 +390,10 @@ export interface WindowDoc {
 
 /**
  * What a swarm does: `dust` hangs and twinkles, `embers` rise and fade, `rain` falls fast as streaks, `snow` falls
- * slowly and sways, `leaves` flutter down, `fireflies` wander and blink, `bubbles` rise and wobble.
+ * slowly and sways, `leaves` flutter down, `fireflies` wander and blink, `bubbles` rise and wobble, `smoke` rises in a
+ * curling column of puffs that swell as they climb and thin away at its top, leaning downwind in a wind.
  */
-export type SpeckKind = 'dust' | 'embers' | 'rain' | 'snow' | 'leaves' | 'fireflies' | 'bubbles'
+export type SpeckKind = 'dust' | 'embers' | 'rain' | 'snow' | 'leaves' | 'fireflies' | 'bubbles' | 'smoke'
 
 /**
  * When something is lit: a lamp only when it is 'dark' (unless whoever sets the scene says its lamps always burn),
@@ -455,12 +475,19 @@ export function moveAxis(a: MoveAxis): Vec3 {
 export interface PartDoc {
   /** Its shape. */
   shape: ShapeDoc
-  /** Its paint. */
-  paint: PaintDoc
+  /** Its paint. May be left out when `material` names one. */
+  paint?: PaintDoc
+  /** One of the scene's `materials`, by name: the part takes its paint, ramp and glass, bar what it says for itself. */
+  material?: string
   /** The bone that carries it; left out, it is part of the land. */
   bone?: string
   /** Gives off light and takes none: lamps, fire, stars, anything that must stay bright. */
   glow?: boolean
+  /**
+   * With `glow`: it glows only to keep its own color (a white gull, foam, smoke, a flower, a koi), and is no light. The
+   * pixel renderer, which lights every pixel itself, draws it as any surface, with no halo; the blob renderer is unchanged.
+   */
+  keeps?: boolean
   /**
    * When it is lit, for a part that is a lamp or part of one (a lantern's panes, a lit window, a flame, a star, the
    * sun): 'dark', 'night', 'day' or 'always'. For the rest of the time it is as `unlit` says. Left out, it never changes: right
@@ -504,6 +531,13 @@ export interface PartDoc {
    * to upturned faces, for a pond cut as one slab with earth sides.
    */
   glass?: { see?: number; mirror?: number; top?: boolean }
+  /**
+   * The part's ramp, for a renderer that lights the scene itself (the pixel renderer): the color its paint leans to in
+   * shade, then the color it leans to in full light, as a painter picks a darker color of another hue rather than the
+   * same color with less light on it. Grass might go to a deep teal in shade and a yellow green in sun. Left out, shade
+   * leans a little cool and light a little warm. Today's renderer takes no notice.
+   */
+  ramp?: [string, string]
   /** Dabs that follow the form: 0 to 1, how far each cell is drawn as a stroke along the level line round the shape. Shows as brushwork in the Blobs view. */
   strokes?: number
   /**
@@ -675,6 +709,14 @@ export type PaintDoc =
   | { kind: 'near'; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc }
   /** Open water seen from above: broken wave lines across z, `size` apart, in `colors` [water, crest, trough]. */
   | { kind: 'waves'; size: number; colors: [string, string, string] }
+  /**
+   * Years of weather over another `paint`, drawn a grid cell at a time so it holds detail down to one blob: `stain`
+   * gathers in thin streaks running down a wall from under each ledge, `every` apart in height (0.5) and up to `long`
+   * (0.3) down, in about `streaks` (0 to 1, 0.35) of the wall's columns, fading as they go; in soft blotches about
+   * `size` across (0.08) over `mottle` (0 to 1, 0.25) of every face; and solidly below `damp`, a height with a ragged
+   * edge (a tide mark at a canal wall, rising damp). `seed` places it all.
+   */
+  | { kind: 'weathered'; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }
 
 /**
  * When in the loop a move happens: [from, to] as shares of the loop (0 to 1). The move's `times` then fit between the
@@ -723,6 +765,13 @@ export type MoveDoc =
    * 0.5 when left out; together at most 1). A beam of light that breaks up, a ghost, smoke.
    */
   | { kind: 'dissolve'; bone: string; times: number; by?: number; phase?: number; during?: During; rise?: number; fall?: number }
+  /**
+   * Rustles: every blob on this bone trembles on its own, as leaves do in moving air, by up to `by` (a cell or two:
+   * 0.01 to 0.02), `times` beats a loop, each blob at a beat and way of its own (rustle.ts), while the bone itself holds
+   * still or sways. The parts on this bone itself (not on its children) rustle. With `wind`, they tremble that many
+   * times further in a gale, and less as the wind drops (`CompiledScene.blow`). Leaves, flowers, ivy, grass, a flag.
+   */
+  | { kind: 'rustle'; bone: string; by: number; times: number; phase?: number; during?: During; wind?: number }
 
 /**
  * A fire that burns (fire.ts): fuel burning on a round bed heats the air over it, which rises, draws air in from the
@@ -814,6 +863,12 @@ const MAX_SCENE_LIGHTS = 4
 const MAX_SHAPES = 600
 /** The most surface a scene's parts may have between them, by their boxes, in square units: a third over the fullest scene we ship (the dragon, about 160). Past it the build takes seconds and the blobs run to millions. */
 const SMALL_SURFACE = 200
+/** Every paint kind, in the order the checker names them; the record fails to compile when `PaintDoc` gains or loses one. */
+const PAINT_KIND_SET: Record<Exclude<PaintDoc, string>['kind'], true> = {
+  bands: true, bricks: true, boards: true, hex: true, speckle: true, patches: true, clumps: true, key: true,
+  faces: true, split: true, pieces: true, near: true, waves: true, weathered: true,
+}
+const PAINT_KINDS = Object.keys(PAINT_KIND_SET)
 /** A `big` scene's room: reach, bones and surface. */
 const BIG = { reach: 8, bones: 128, surface: 800 }
 /** A `huge` scene's room. */
@@ -825,7 +880,7 @@ const MAX_SPECKS = 300
 const WATER_CELL = 0.022, MAX_WATER_CELLS = 40000
 /** How far under the level the ground must lie for there to be water over it. */
 const WATER_LEAST = 0.004
-const SPECK_KINDS: SpeckKind[] = ['dust', 'embers', 'rain', 'snow', 'leaves', 'fireflies', 'bubbles']
+const SPECK_KINDS: SpeckKind[] = ['dust', 'embers', 'rain', 'snow', 'leaves', 'fireflies', 'bubbles', 'smoke']
 /** A value for a message: only what is safe to print (anything can arrive from a prompt). */
 const COVERS = ['snow', 'moss', 'dust']
 const SHAPE_KINDS = ['sphere', 'ball', 'box', 'cylinder', 'cone', 'ring', 'roof', 'join', 'lathe', 'sweep', 'grow', 'text', 'blocks', 'wall', 'steps', 'fence', 'arcade', 'crystal', 'crystals', 'geode', 'columns', 'drips', 'flowstone', 'icicles', 'tree', 'cactus', 'rosette', 'brackets', 'brain', 'shell', 'horn', 'antler', 'ribs', 'land', 'butte', 'hoodoo', 'arch', 'mud', 'pebbles', 'drift', 'frost', 'cut', 'rough']
@@ -1009,6 +1064,8 @@ export function checkScene(doc: unknown): string[] {
     num(doc.camera.elevation, 'camera.elevation', -10, 89)
     opt(doc.camera.swing, 'camera.swing', 0, 60)
   }
+  if (doc.setting !== undefined && !SCENE_SETTINGS.includes(doc.setting as SceneSetting)) bad('setting', `must be one of ${SCENE_SETTINGS.join(', ')}`)
+  if (doc.outdoors !== undefined && doc.setting !== undefined && doc.setting !== 'enclosed') bad('outdoors', "is the opening of an 'enclosed' scene: this one's setting is " + doc.setting)
   if (doc.outdoors !== undefined) {
     if (!obj(doc.outdoors)) bad('outdoors', 'must be an object')
     else {
@@ -1278,7 +1335,22 @@ export function checkScene(doc: unknown): string[] {
         paint(p.near, `${at}.near`, depth + 1); paint(p.far, `${at}.far`, depth + 1)
         break
       case 'waves': num(p.size, `${at}.size`, 0.02, REACH); hexes(p.colors, `${at}.colors`, 3, 3); break
-      default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (bands, bricks, hex, speckle, patches, faces, split, near, waves, key, pieces)`)
+      case 'weathered':
+        paint(p.paint, `${at}.paint`, depth + 1); hex(p.stain, `${at}.stain`)
+        opt(p.streaks, `${at}.streaks`, 0, 1); opt(p.every, `${at}.every`, 0.05, REACH); opt(p.long, `${at}.long`, 0.01, REACH)
+        opt(p.mottle, `${at}.mottle`, 0, 1); opt(p.size, `${at}.size`, 0.01, REACH); opt(p.damp, `${at}.damp`, -REACH, REACH); opt(p.seed, `${at}.seed`, 0, 1e9)
+        break
+      default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (${PAINT_KINDS.join(', ')})`)
+    }
+  }
+  if (doc.materials !== undefined) {
+    if (!obj(doc.materials)) bad('materials', 'must be an object of materials by name')
+    else for (const [name, m] of Object.entries(doc.materials)) {
+      const at = `materials.${name}`
+      if (!obj(m)) { bad(at, 'must be an object'); continue }
+      paint(m.paint, `${at}.paint`, 0)
+      if (m.ramp !== undefined) hexes(m.ramp, `${at}.ramp`, 2, 2)
+      if (m.glass !== undefined && !obj(m.glass)) bad(`${at}.glass`, 'must be an object')
     }
   }
   if (!Array.isArray(doc.parts) || !doc.parts.length || doc.parts.length > (huge ? MAX_PARTS * 6 : MAX_PARTS)) bad('parts', `must be a list of 1 to ${huge ? MAX_PARTS * 6 : MAX_PARTS} parts`)
@@ -1295,8 +1367,12 @@ export function checkScene(doc: unknown): string[] {
       if (area > MAX_SURFACE / 2) bad(`${at}.shape`, `is too big: keep a part within about ${huge ? 32 : big ? 6 : 3} units across`)
       surface += area
     }
-    paint(p.paint, `${at}.paint`, 0)
-    const keys = keysIn(p.paint)
+    // a part's paint is its own, or its material's
+    const named = p.material === undefined ? undefined : obj(doc.materials) && typeof p.material === 'string' && obj(doc.materials[p.material]) ? doc.materials[p.material] : null
+    if (named === null) bad(`${at}.material`, `${show(p.material)} is not one of the scene's materials`)
+    const pt = p.paint ?? (named as { paint?: unknown } | null | undefined)?.paint
+    if (pt === undefined) { if (named !== null) bad(`${at}.paint`, 'is missing: give the part a paint or a material') } else if (p.paint !== undefined) paint(p.paint, `${at}.paint`, 0)
+    const keys = keysIn(pt)
     if (keys.length) {
       const sh = p.shape as Record<string, unknown> | undefined
       if (sh?.kind !== 'blocks') bad(`${at}.paint`, 'a key paints a blocks shape only')
@@ -1305,9 +1381,9 @@ export function checkScene(doc: unknown): string[] {
         for (const k of keys) if (obj(k.colors)) for (const c of used) if (!(c in k.colors)) bad(`${at}.paint`, `the key has no color for ${show(c)}`)
       }
     }
-    if (piecesIn(p.paint) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
+    if (piecesIn(pt) && !hasPieces(p.shape)) bad(`${at}.paint`, `pieces paints a shape made of pieces only (${PIECED.join(', ')})`)
     if (p.bone !== undefined) bone(p.bone, `${at}.bone`)
-    for (const k of ['glow', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
+    for (const k of ['glow', 'keeps', 'noShadow', 'laid', 'bare', 'touches', 'noUnderside']) if (p[k] !== undefined && typeof p[k] !== 'boolean') bad(`${at}.${k}`, 'must be true or false')
     litWhen(p.lit, `${at}.lit`)
     if (p.unlit !== undefined) {
       if (p.lit === undefined) bad(`${at}.unlit`, 'is for a part that says when it is lit (lit)')
@@ -1334,6 +1410,7 @@ export function checkScene(doc: unknown): string[] {
         if (p.ink.color !== undefined) hex(p.ink.color, `${at}.ink.color`)
       }
     }
+    if (p.ramp !== undefined) hexes(p.ramp, `${at}.ramp`, 2, 2)
   })
 
   if (shapes > (huge ? MAX_SHAPES * 10 : MAX_SHAPES)) bad('parts', `hold ${shapes} shapes between them; the most is ${huge ? MAX_SHAPES * 10 : MAX_SHAPES}`)
@@ -1378,7 +1455,13 @@ export function checkScene(doc: unknown): string[] {
           opt(m.by, `${at}.by`, 0, 4); opt(m.rise, `${at}.rise`, 0.01, 1); opt(m.fall, `${at}.fall`, 0.01, 1)
           if (((typeof m.rise === 'number' ? m.rise : DISSOLVE_RISE) + (typeof m.fall === 'number' ? m.fall : DISSOLVE_FALL)) > 1 + 1e-9) bad(`${at}.rise`, 'rise and fall together must be at most 1')
           break
-        default: bad(`${at}.kind`, `${show(m.kind)} is not a move (spin, sway, bob, drift, pulse, sprout, pass, dissolve)`)
+        case 'rustle':
+          num(m.by, `${at}.by`, 0, 0.1)
+          if (typeof m.times === 'number' && m.times <= 0) bad(`${at}.times`, 'must be over 0 for a rustle')
+          if (m.wind !== undefined) num(m.wind, `${at}.wind`, 1, 6)
+          if ((doc.moves as { kind?: unknown; bone?: unknown }[]).some((o) => o !== m && o?.bone === m.bone && (o.kind === 'dissolve' || o.kind === 'rustle'))) bad(`${at}.bone`, `${show(m.bone)} already dissolves or rustles: a bone can do one of the two`)
+          break
+        default: bad(`${at}.kind`, `${show(m.kind)} is not a move (spin, sway, bob, drift, pulse, sprout, pass, dissolve, rustle)`)
       }
     })
   }
@@ -1509,6 +1592,10 @@ export function checkScene(doc: unknown): string[] {
           if (typeof b.bone !== 'string' || !names.has(b.bone)) bad(`${at}.bone`, `${show(b.bone)} is not a bone of this scene`)
           vec(b.at, `${at}.at`); num(b.r, `${at}.r`, 0.005, 0.5); opt(b.draft, `${at}.draft`, 0, 0.5)
         })
+      }
+      if (w.caustics !== undefined && w.caustics !== true) {
+        if (!obj(w.caustics)) bad('water.caustics', 'must be true or an object')
+        else { opt(w.caustics.strength, 'water.caustics.strength', 0, 3); opt(w.caustics.reach, 'water.caustics.reach', 0.1, 2) }
       }
       if (w.swells !== undefined) {
         if (!Array.isArray(w.swells) || w.swells.length > 4) bad('water.swells', 'must be a list of at most 4')
@@ -1739,8 +1826,10 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
       const w = Math.max(p.size[0], cell * 2.5), h = Math.max(p.size[1], cell * 2.2)
       return (q, n) => {
         // along the wall: whichever of x and z the surface runs along (round a tower, the angle would be better, but this holds up)
-        const u = Math.abs(n[0]) > Math.abs(n[2]) ? q[2] : q[0]
-        const row = Math.floor(q[1] / h), fy = q[1] / h - row
+        // (on a top or an underside the courses run across the floor, not up it: every point there is at one height)
+        const level = Math.abs(n[1]) > 0.7
+        const u = level ? q[0] : Math.abs(n[0]) > Math.abs(n[2]) ? q[2] : q[0], v = level ? q[2] : q[1]
+        const row = Math.floor(v / h), fy = v / h - row
         const along = u / w + (row & 1) * 0.5, col = Math.floor(along), fx = along - col
         if (fy < Math.min(0.4, cell / h) || fx < Math.min(0.3, (cell * 0.8) / w)) return line
         return cs[Math.floor(hash(row, col, 1) * cs.length)]
@@ -1823,6 +1912,13 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
       const near = toPaint(p.near, cell, letterAt, pieceAt), far = toPaint(p.far, cell, letterAt, pieceAt), sh = toShape(p.shape, 0)
       return (q, n) => (sh.sdf(q[0], p.at ?? q[1], q[2]) < p.within ? near : far)(q, n)
     }
+    case 'weathered': {
+      const under = toPaint(p.paint, cell, letterAt, pieceAt), stain = unit(p.stain)
+      return (q, n) => {
+        const c = under(q, n), k = stainAt(p, q, n, cell)
+        return k <= 0 ? c : [c[0] + (stain[0] - c[0]) * k, c[1] + (stain[1] - c[1]) * k, c[2] + (stain[2] - c[2]) * k]
+      }
+    }
     case 'waves': {
       const [water, crest, trough] = p.colors.map(unit), k = (2 * Math.PI) / p.size, m = p.size / ((2 * Math.PI) / 40)
       // a crest a cell or two thick whatever the grid, broken into runs
@@ -1834,6 +1930,40 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
       }
     }
   }
+}
+
+/**
+ * How much of a weathered paint's stain lies at `q` on a face turned `n` (0 to 1): streaks down from under each
+ * ledge, blotches and a damp line, each a grid `cell` at a time. Pure, for `toPaint` and its test.
+ */
+export function stainAt(p: Extract<PaintDoc, { kind: 'weathered' }>, q: Vec3, n: Vec3, cell: number): number {
+  const seed = ((p.seed ?? 0) % 9973) * 1.37, flat = Math.abs(n[1]) > 0.6
+  // along the face: whichever of x and z it runs along (on a top, x and z themselves)
+  const u = flat ? q[0] : Math.abs(n[0]) > Math.abs(n[2]) ? q[2] : q[0], v = flat ? q[2] : q[1]
+  let k = 0
+  if (!flat) {
+    // a streak a cell wide in some columns, from just under each ledge, fading as it runs down
+    const w = Math.max(cell, 0.004), col = Math.floor(u / w), every = p.every ?? 0.5, long = p.long ?? 0.3
+    if (hash(col, seed, 31) < (p.streaks ?? 0.35)) {
+      const row = Math.ceil(q[1] / every), top = row * every - hash(col, row, 32 + seed) * every * 0.2
+      const d = top - q[1], len = long * (0.35 + 0.65 * hash(col, row, 33 + seed))
+      if (d >= 0 && d < len) k = Math.max(k, (1 - d / len) ** 0.8 * (0.55 + 0.45 * hash(col, row, 34 + seed)))
+    }
+  }
+  const mottle = p.mottle ?? 0.25
+  if (mottle > 0) {
+    // soft blotches, two octaves so their edges are ragged, cut so about `mottle` of the face is under one
+    const s = 1 / (p.size ?? 0.08), m = valueNoise(u * s + seed, v * s - seed) * 0.65 + valueNoise(u * s * 2.9 - seed, v * s * 2.9 + 1.7) * 0.35
+    const from = 0.75 - 0.5 * mottle
+    if (m > from) k = Math.max(k, Math.min(1, (m - from) / 0.18) * 0.7)
+  }
+  if (p.damp !== undefined && !flat) {
+    // a tide mark: solid stain below a ragged line, and a fainter band just over it
+    const edge = p.damp + (valueNoise(u * 9 + seed, 3.3) - 0.5) * 0.06 + (hash(Math.floor(u / Math.max(cell, 0.004)), 7, 35 + seed) - 0.5) * cell
+    if (q[1] < edge) k = Math.max(k, 0.85)
+    else if (q[1] < edge + 0.05) k = Math.max(k, 0.35 * (1 - (q[1] - edge) / 0.05))
+  }
+  return k
 }
 
 /** A scene ready to build and play, from `compileScene`. */
@@ -1858,6 +1988,14 @@ export interface CompiledScene {
   touching: number[]
   /** The shapes on a grid of `spacing`. With `steps` (a palette, 0–255), the scene is painted in steps of it as it is cut. */
   spec(spacing: number, steps?: Rgb[]): VoxelSpec
+  /**
+   * Each part's paint as it was written, in the order of the spec's first parts: for a renderer that works paint out
+   * itself rather than reading it off each blob. `back` takes a point (or with `backDir` a direction) of the scene to
+   * where the paint was written, for a placed part. `dressed` says the blobs carry more than the paint (ink, strokes,
+   * or the scene's cover), which only the cutter lays on. `near` answers, for a point of the scene, the first `near`
+   * paint in the part's paint: whether the point is within its shape's reach.
+   */
+  paints: { paint: PaintDoc; back?: (p: Vec3) => Vec3; backDir?: (v: Vec3) => Vec3; dressed: boolean; near?: (p: Vec3) => boolean; ramp?: [string, string]; /** Its glow only keeps its color (`PartDoc.keeps`). */ keeps?: boolean }[]
   /** The parts (by their place in the list) that came out with no blobs at all, such as a shape whose hole swallows it: `checkScene` can't see those. */
   empty(built: { partOf: ArrayLike<number> }): number[]
   /** Poses the bones for `t` seconds. */
@@ -1971,6 +2109,8 @@ export interface WaterPlan {
   floats: { bone: number; at: Vec3; size: number }[]
   /** How readily foam gathers where the water strikes something standing in it: 0 for none. */
   foam: number
+  /** How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is. */
+  caustics?: { strength?: number; reach?: number }
   /** Where the pool is molten rock (`SceneDoc.lava`): how it turns over, cools and bubbles. */
   lava?: LavaPlan
   /** Where the pool is a potion (`SceneDoc.potion`): how it is stirred, marbles and bubbles. */
@@ -2039,9 +2179,9 @@ export const FLUTTER_BEATS = [2, 3, 4]
 /** How much further than a falling leaf drifts a gale carries a leaf it shakes loose: off and away. */
 export const SHAKEN_AWAY = 2
 
-const SPECK_SIZE: Record<SpeckKind, number> = { dust: 0.01, embers: 0.014, rain: 0.008, snow: 0.014, leaves: 0.022, fireflies: 0.018, bubbles: 0.02 }
+const SPECK_SIZE: Record<SpeckKind, number> = { dust: 0.01, embers: 0.014, rain: 0.008, snow: 0.014, leaves: 0.022, fireflies: 0.018, bubbles: 0.02, smoke: 0.018 }
 /** Seconds one fall or rise takes, about: the rest of a swarm's speed comes from that. A speck that lands lies a while too. */
-const SPECK_SECONDS: Record<SpeckKind, number> = { dust: 6, embers: 2.2, rain: 0.55, snow: 7, leaves: 6, fireflies: 3, bubbles: 3 }
+const SPECK_SECONDS: Record<SpeckKind, number> = { dust: 6, embers: 2.2, rain: 0.55, snow: 7, leaves: 6, fireflies: 3, bubbles: 3, smoke: 4 }
 const LANDING_SECONDS: Record<Falling, number> = { rain: 0.7, snow: 8.5, leaves: 9 }
 
 const smoothstep = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -2069,7 +2209,7 @@ function planSpecks(air: AirDoc | undefined, loop: number, ground: (x: number, z
     for (let j = 0; j < sw.count; j++) {
       const r = (k: number) => hash(si + 1, j + 1, k)
       const across = (i: number, k: number) => lo[i] + (hi[i] - lo[i]) * r(k)
-      const falls = sw.kind === 'rain' || sw.kind === 'snow' || sw.kind === 'leaves', rises = sw.kind === 'embers' || sw.kind === 'bubbles'
+      const falls = sw.kind === 'rain' || sw.kind === 'snow' || sw.kind === 'leaves', rises = sw.kind === 'embers' || sw.kind === 'bubbles' || sw.kind === 'smoke'
       const land = !!sw.land && falls, wind: [number, number] = falls && sw.wind ? sw.wind : [0, 0]
       // blown, a speck starts upwind of where it comes down, so the swarm still lands in its box
       const at: Vec3 = [across(0, 1) - wind[0], falls ? hi[1] : rises ? lo[1] : across(1, 2), across(2, 3) - wind[1]]
@@ -2167,6 +2307,7 @@ function planWater(w: WaterDoc, box: { x0: number; x1: number; z0: number; z1: n
     swells: (w.swells ?? []).map((v) => ({ from: v.from, height: v.height, times: v.times, phase: v.phase ?? 0 })),
     floats: (w.floats ?? []).map((f) => ({ bone: bones.findIndex((k) => k.name === f.bone), at: f.at, size: f.size })),
     foam: w.foam ?? 0,
+    ...(w.caustics ? { caustics: w.caustics === true ? {} : { ...w.caustics } } : {}),
   }
 }
 
@@ -2239,6 +2380,14 @@ function poseSpeck(sk: Skeleton, p: Speck, u: number) {
       dx = 0.05 * life * wave(p.wander[0] * p.times, p.phase[1]); dz = 0.05 * life * wave(p.wander[2] * p.times, p.phase[3])
       size = Math.sin(Math.PI * life) ** 0.6 * (1 - 0.6 * life)
       break
+    case 'smoke': {
+      // a puff swells as it climbs and curls round the column, thinning away at the top; it starts small at the source
+      dy = p.travel * life
+      const curl = (life * (1 + p.wander[0] * 0.5) + p.phase[1]) * TAU, reach = SMOKE_CURL * Math.sqrt(life)
+      dx = reach * Math.sin(curl); dz = reach * Math.cos(curl) * 0.7
+      size = (SMOKE_GROW[0] + (SMOKE_GROW[1] - SMOKE_GROW[0]) * life) * Math.min(1, life * 6) * (1 - smoothstep(0.6, 1, life))
+      break
+    }
     case 'bubbles':
       dy = p.travel * life
       dx = 0.02 * wave(p.wander[0] * p.times * 2, p.phase[1])
@@ -2257,6 +2406,13 @@ function poseSpeck(sk: Skeleton, p: Speck, u: number) {
   sk.offset[b * 3] += dx; sk.offset[b * 3 + 1] += dy; sk.offset[b * 3 + 2] += dz
   sk.size[b] *= size
 }
+
+/** How far a puff of smoke curls out from its column by the top. */
+export const SMOKE_CURL = 0.05
+/** A puff of smoke's size at its source and at the top of its climb, as shares of the swarm's `size`. */
+export const SMOKE_GROW: [number, number] = [0.5, 2.2]
+/** How far smoke leans downwind: the wind's carry times this, a unit of climb. */
+export const SMOKE_LEAN = 0.8
 
 /** Mist as loose blobs: faint, soft, and never part of a surface. */
 function looseAir(air: AirDoc | undefined): LooseBlob[] {
@@ -2337,13 +2493,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   const errs = checkScene(given)
   if (errs.length) throw new Error(`Scene "${String((given as { name?: unknown })?.name)}" has ${errs.length} mistake${errs.length > 1 ? 's' : ''}: ${errs.slice(0, 5).join('; ')}`)
   // the shared moon, sun and stars are parts like any other from here on
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const bones: Bone[] = [{ name: 'land', parent: -1, head: [0, 0, 0] }]
   for (const b of doc.bones ?? []) bones.push({ name: b.name, parent: b.parent ? bones.findIndex((k) => k.name === b.parent) : 0, head: b.at })
   const palette = doc.palette.map(rgb)
   const moves = doc.moves ?? []
   const windy = moves.filter((m): m is Extract<MoveDoc, { kind: 'sway' }> => m.kind === 'sway' && !!m.wind)
   // spins the wind turns, each with where it has got to: its turns over the plain spin's, the rate it was turning at and when
+  const rustling = moves.filter((m): m is Extract<MoveDoc, { kind: 'rustle' }> => m.kind === 'rustle' && m.wind !== undefined)
   const turned = moves.filter((m): m is Extract<MoveDoc, { kind: 'spin' }> => m.kind === 'spin' && m.wind !== undefined)
     .map((m) => ({ m, off: 0, rate: 0, run: 0, u: Number.NaN }))
   const lights = doc.lights ?? []
@@ -2459,13 +2616,25 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     },
     steps: doc.look?.steps ?? false,
     touching: doc.parts.map((p, i) => (p.touches ? i : -1)).filter((i) => i >= 0),
+    paints: doc.parts.map((p, i) => ({
+      paint: paintOf(p), back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
+      dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp, keeps: !!(p.keeps && !p.lit),
+      near: (() => {
+        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
+        const n = first(paintOf(p))
+        if (!n) return undefined
+        let sh: Shape | undefined
+        const back = placers[i]?.same === false ? placers[i]!.back : undefined
+        return (at: Vec3) => { sh ??= toShape(n.shape, 0); const q = back ? back(at) : at; return sh.sdf(q[0], n.at ?? q[1], q[2]) < n.within }
+      })(),
+    })),
     spec(detail, steps) {
       const spacing = detail * (doc.grid ?? 1)
       const thin = spacing * 0.75
       const shapes = solidShapes(thin).out
       const parts: VoxelPart[] = doc.parts.map((p, i) => {
         const shape = shapes[i], t = placers[i]
-        const paint = toPaint(p.paint, spacing / (t?.size ?? 1), 'letterAt' in shape ? (shape.letterAt as (p: Vec3, n: Vec3) => string | undefined) : undefined, shape.pieceAt)
+        const paint = toPaint(paintOf(p), spacing / (t?.size ?? 1), 'letterAt' in shape ? (shape.letterAt as (p: Vec3, n: Vec3) => string | undefined) : undefined, shape.pieceAt)
         return {
         shape, color: t && typeof paint === 'function' ? (q: Vec3, n: Vec3) => paint(t.back(q), t.backDir(n)) : paint, bone: p.bone ?? 'land', glow: p.glow, laid: p.laid, noShadow: p.noShadow,
         grime: p.grime === undefined ? undefined : unit(p.grime), bare: p.bare,
@@ -2505,6 +2674,11 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     blow(sk, t, wind, wrap, given) {
       const u = t / doc.loop, carry = Math.hypot(wind[0], wind[1])
       const level = Math.min(WIND_MOST, Math.max(0, given ?? windLevelOf(carry)))
+      // leaves tremble further as the wind rises, up to `wind` times as far in a gale
+      for (const m of rustling) {
+        const b = sk.index(m.bone)
+        if (sk.gone[b] < 0) sk.gone[b] *= 1 + (m.wind! - 1) * (level / WIND_MOST)
+      }
       for (const s of turned) {
         // the turns over the plain spin's go up evenly by level; a gust hurries them (`gustRun` loops); a change of level
         // or a jump back in time carries on from where they were rather than jumping
@@ -2533,6 +2707,13 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       }
       if (!carry) return
       for (const p of specks) {
+        if (p.kind === 'smoke') {
+          // smoke leans downwind, the further the higher it has climbed
+          const life = (((u * p.times + p.phase[0]) % 1) + 1) % 1, up = p.travel * life * SMOKE_LEAN, b = p.index
+          sk.offset[b * 3] += wind[0] * up
+          sk.offset[b * 3 + 2] += wind[1] * up
+          continue
+        }
         if (p.kind !== 'rain' && p.kind !== 'snow' && p.kind !== 'leaves') continue
         if (p.shaken !== undefined) continue
         const life = (((u * p.times + p.phase[0]) % 1) + 1) % 1
@@ -2589,6 +2770,8 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
           sk.size[b] *= size
         } else if (m.kind === 'dissolve') {
           dissolving(sk, b, ((at % 1) + 1) % 1, m)
+        } else if (m.kind === 'rustle') {
+          setRustle(sk.gone, sk.lift, b, m.by, at)
         } else {
           sk.size[b] *= m.size[0] + (m.size[1] - m.size[0]) * (0.5 + 0.5 * Math.sin(at * TAU))
         }
@@ -2685,7 +2868,7 @@ const repaint = (p: PaintDoc, f: (c: string) => string): PaintDoc => {
  */
 export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' | undefined = given.lamps): SceneDoc {
   // the shared moon and stars wait for the night, and the sun for the day, as parts written out do
-  const doc = withHeavens(given)
+  const doc = withMaterials(withHeavens(given))
   const on = (w: LitWhen | undefined) => isLit(w, dark, lamps)
   if (doc.parts.every((p) => on(p.lit)) && (doc.lights ?? []).every((l) => on(l.lit)) && (doc.air?.specks ?? []).every((k) => on(k.lit)) && (doc.air?.shafts ?? []).every((k) => on(k.lit)) && (doc.air?.windows ?? []).every((k) => on(k.lit ?? 'day')) && (doc.fires ?? []).every((f) => on(f.lit))) return doc
   // a fire that is out is not there, and the lights that name the ones still burning follow them to their new places in the list
@@ -2699,7 +2882,7 @@ export function litFor(given: SceneDoc, dark: boolean, lamps: 'dark' | 'always' 
       const { glow: _glow, lit: _lit, unlit, ...rest } = p
       if (unlit) added.add(unlit)
       // its face stays whole over whatever it lies on (`laid`), or a pane and its frame would each lose the face inside the other
-      parts.push({ ...rest, paint: unlit ?? repaint(p.paint, dull), ...(p.glow ? { laid: true } : {}) })
+      parts.push({ ...rest, paint: unlit ?? repaint(paintOf(p), dull), ...(p.glow ? { laid: true } : {}) })
     }
   }
   const palette = [...doc.palette]

@@ -1,0 +1,44 @@
+import type { Bone } from '../rig.ts'
+import type { Placer } from '../place.ts'
+import type { PixelScene } from './cut.ts'
+import { PAINT_WIDTH } from './paint.ts'
+import { SURFEL_FLOATS } from './surfels.ts'
+
+/**
+ * A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),
+ * and every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays
+ * on the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the
+ * cost of a copy. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,
+ * water, windows) is kept only by a placement that changes nothing. Its grid's spacing is sized with it, so blocks
+ * stay whole cells of the cut.
+ */
+export function placePixelScene(scene: PixelScene, t: Placer): PixelScene {
+  if (t.same) return scene
+  const data = new Float32Array(scene.data)
+  let reach = 0
+  for (let k = 0; k < scene.count; k++) {
+    const o = k * SURFEL_FLOATS
+    const c = t.point(data.subarray(o, o + 3))
+    data.set(c, o)
+    for (const a of [4, 8]) { const v = t.dir(data.subarray(o + a, o + a + 3)); data[o + a] = v[0] * t.size; data[o + a + 1] = v[1] * t.size; data[o + a + 2] = v[2] * t.size }
+    reach = Math.max(reach, Math.hypot(c[0], c[1], c[2]))
+  }
+  const bones: Bone[] = scene.bones.map((b) => ({ ...b, head: t.point(b.head), tail: b.tail && t.point(b.tail) }))
+  let paints = scene.paints
+  if (paints) {
+    // a material's three rows take a point of the scene to where its paint was written: now by way of the placement's way back
+    const table = new Float32Array(paints.data)
+    const o = t.back([0, 0, 0])
+    const cols = [0, 1, 2].map((k) => { const e = [0, 0, 0]; e[k] = 1; const b = t.back(e); return [b[0] - o[0], b[1] - o[1], b[2] - o[2]] })
+    for (let m = 1; m <= paints.materials; m++) {
+      for (let r = 0; r < 3; r++) {
+        const at = (m * 4 + 1 + r) * 4, row = [paints.data[at], paints.data[at + 1], paints.data[at + 2], paints.data[at + 3]]
+        for (let k = 0; k < 3; k++) table[at + k] = row[0] * cols[k][0] + row[1] * cols[k][1] + row[2] * cols[k][2]
+        table[at + 3] = row[0] * o[0] + row[1] * o[1] + row[2] * o[2] + row[3]
+      }
+    }
+    if (table.length % (PAINT_WIDTH * 4) !== 0) throw new Error('a paint table is whole rows')
+    paints = { data: table, rows: paints.rows, materials: paints.materials }
+  }
+  return { count: scene.count, solid: scene.solid, data, reach, bones, paints, windows: [], seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size }
+}

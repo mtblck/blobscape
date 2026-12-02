@@ -21,31 +21,42 @@
  * public/loops/, where the gallery reads them. A scene that fails is named at the end and the run
  * exits with an error, after the others have finished.
  *
- * .github/workflows/loops.yml runs this on GitHub, a scene a job, for brand new scenes a push to
- * main left with no loop (scripts/loops-missing.mjs) or the ones asked for by hand, and opens a pull request
- * with the new loops.
+ * `--engine=new` records from the page on the new pixel renderer (/experiments/diorama/?engine=new, its hook
+ * `__dioramaNext`) instead, with `--settings` in that page's own address (`style=`, `time=`, `weather=`, `px=`,
+ * `detail=`, a style's `look.…` settings). Each frame is the page's own Export picture (`__dioramaNext.picture`:
+ * the stage's water moved on a frame's time, the moment drawn on demand and copied at once), over the same moments
+ * Export draws (`loopTimes`), after the loop's last half second (`leadIn`). `offscreen=1` makes everything the wall
+ * clock moves (the sky easing to the weather, snow lying, a fire answering the weather) arrive at once and the
+ * clouds drift by the scene's time. A picture at the art's own size is written as pixel art is (lossless, a 3×
+ * MP4); one finer than the art (a screen style, or clouds drawn smooth over the art) as another style is.
+ * What falls is stepped, not posed, so rain and snow do not join at the loop's end.
+ *
+ * Only the engine page's gallery (`ENGINE_LOOPS`) plays loops now, and they are recorded by hand with this.
+ * Every scene's still picture (public/loops/<id>.png) is `npm run capture` (scripts/capture.mjs), which
+ * .github/workflows/captures.yml runs on GitHub.
  */
-import { chromium } from 'playwright-core'
-import { createServer } from 'node:http'
-import { readFileSync, existsSync, mkdirSync, statSync, writeFileSync, openSync, writeSync, closeSync, copyFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, openSync, writeSync, closeSync, copyFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
-import { join, extname, dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { DIORAMAS } from '../src/blobscape/diorama/scenes.ts'
+import { loopTimes, leadIn } from '../src/blobscape/diorama/exportLoop.ts'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const dist = join(root, 'dist')
+import { startServer, launch, readyNew, root } from './capture-lib.mjs'
+
 const args = process.argv.slice(2)
 const flags = args.filter((a) => a.startsWith('--'))
 const [outArg, ...picked] = args.filter((a) => !a.startsWith('--'))
-for (const f of flags) if (!/^--(site|lanes=\d+|settings=.*)$/.test(f)) throw new Error(`unknown option ${f}`)
+for (const f of flags) if (!/^--(site|lanes=\d+|settings=.*|engine=(old|new))$/.test(f)) throw new Error(`unknown option ${f}`)
 /** Diorama's address for every scene: the page's own settings, pixel art unless they name a style. */
 const settings = new URLSearchParams(flags.find((f) => f.startsWith('--settings='))?.slice(11) ?? '')
-for (const key of ['scene', 'offscreen']) if (settings.has(key)) throw new Error(`--settings can't set ${key}`)
-if (!settings.has('style')) settings.set('style', 'pixel')
-const pixelArt = ['pixel', 'glitch'].includes(settings.get('style'))
+/** Which page draws: the old Diorama, or the one on the new pixel renderer. */
+const engineNew = flags.includes('--engine=new')
+for (const key of ['scene', 'offscreen', 'engine']) if (settings.has(key)) throw new Error(`--settings can't set ${key}`)
+// the new page starts in pixel art with no style in its address
+if (!settings.has('style') && !engineNew) settings.set('style', 'pixel')
+const pixelArt = engineNew || ['pixel', 'glitch'].includes(settings.get('style'))
 const toSite = flags.includes('--site')
 const asked = flags.find((f) => f.startsWith('--lanes='))
 const out = resolve(root, outArg ?? 'loops')
@@ -59,20 +70,9 @@ const SMOOTH_VIEW = { width: 1600, height: 1100 }
 /** A loop in another style: twice the gallery card's 410, so a card is sharp on a fine screen. */
 const SMOOTH_SIDE = 820
 
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.webp': 'image/webp', '.json': 'application/json', '.wasm': 'application/wasm' }
-const server = createServer((req, res) => {
-  let file = join(dist, req.url.split('?')[0])
-  if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html')
-  if (!existsSync(file)) { res.statusCode = 404; return res.end() }
-  res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream')
-  res.end(readFileSync(file))
-})
-const PORT = Number(process.env.PORT ?? 4182)
-await new Promise((r) => server.listen(PORT, r))
-const base = `http://localhost:${PORT}`
-
-const executablePath = process.env.CHROME_PATH || (existsSync('/opt/pw-browsers/chromium') ? '/opt/pw-browsers/chromium' : undefined)
-const browser = await chromium.launch({ executablePath, args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu'] })
+const served = await startServer(Number(process.env.PORT ?? 4182))
+const base = served.base
+const browser = await launch()
 
 const scenes = new Map(DIORAMAS.map((d) => [d.id, d]))
 const ids = picked.length ? picked : [...scenes.keys()]
@@ -87,6 +87,8 @@ async function record(id) {
   const address = new URLSearchParams(settings)
   address.set('scene', id)
   address.set('offscreen', '1')
+  // the Diorama drawn with the blob engine, which `__diorama` belongs to
+  address.set('engine', 'old')
   await page.goto(`${base}/experiments/diorama/?${address}`)
   // ready once the scene is cut (no loading mark) and the art has a size; then hold still a moment for late effects
   const ready = () => page.waitForFunction(async () => { const d = window.__diorama; if (!d || document.querySelector('[data-testid=diorama-loading]')) return false; await d.stage.frame(0); return !!d.stage.artSize || !!d.stage.blockCount || d.style !== 'pixel' && d.style !== 'glitch' }, null, { timeout: 300000, polling: 1000 })
@@ -133,6 +135,13 @@ async function record(id) {
     writeSync(raw, Buffer.from(frame.data, 'base64'))
   }
   closeSync(raw)
+  encode(id, size, count, loop, pixelArt)
+  console.log(`${id}: ${count} frames at ${size.width} × ${size.height} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
+  await ctx.close()
+}
+
+/** The raw frames of a loop as the gallery's files: the WebP, the MP4 for posting and the first frame. */
+function encode(id, size, count, loop, pixelArt) {
   // a lossless animated WebP for the page (pixel art keeps it small), and an MP4 scaled up 3× in whole pixels for posting
   const raw_ = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${size.width}x${size.height}`, '-r', String(FPS), '-i', join(out, `${id}.rgba`)]
   // another style is a picture, not a few flat colors: lossy keeps it small
@@ -140,9 +149,48 @@ async function record(id) {
   execFileSync('ffmpeg', [...raw_, '-vf', pixelArt ? 'scale=iw*3:ih*3:flags=neighbor,pad=ceil(iw/2)*2:ceil(ih/2)*2' : 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(out, `${id}.mp4`)])
   execFileSync('ffmpeg', [...raw_, '-vf', 'select=eq(n\\,0)', '-frames:v', '1', join(out, `${id}.png`)])
   if (!process.env.KEEP_RAW) rmSync(join(out, `${id}.rgba`))
-  writeFileSync(join(out, `${id}.json`), JSON.stringify({ id, ...size, fps: FPS, frames: count, loop, settings: String(settings) }))
+  writeFileSync(join(out, `${id}.json`), JSON.stringify({ id, ...size, fps: FPS, frames: count, loop, settings: String(settings), engine: engineNew ? 'new' : 'old' }))
   if (toSite) for (const ext of ['webp', 'png']) copyFileSync(join(out, `${id}.${ext}`), join(root, 'public', 'loops', `${id}.${ext}`))
-  console.log(`${id}: ${count} frames at ${size.width} × ${size.height} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
+}
+
+/** A scene's loop from the page on the new pixel renderer, as its own Export draws it (exportNext.ts `loopOf`). */
+async function recordNew(id) {
+  const started = Date.now()
+  const ctx = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  page.on('pageerror', (e) => console.error(`${id}: ${e.message}`))
+  const address = new URLSearchParams(settings)
+  address.set('engine', 'new')
+  address.set('scene', id)
+  address.set('offscreen', '1')
+  await page.goto(`${base}/experiments/diorama/?${address}`)
+  // ready once the scene is cut and played (no loading mark) and the art has a size; then hold still a moment for late effects
+  const ready = () => readyNew(page)
+  await ready()
+  await page.waitForTimeout(1500)
+  await ready()
+  const loop = scenes.get(id).loop
+  const times = loopTimes(loop, FPS), step = loop / times.length
+  // the loop's last half second first, so what is stepped rather than posed (the water, what falls) leads into frame 0
+  await page.evaluate(({ lead, step }) => { for (const t of lead) window.__dioramaNext.picture(t, step) }, { lead: leadIn(loop, FPS), step })
+  const raw = openSync(join(out, `${id}.rgba`), 'w')
+  let size, art
+  for (let f = 0; f < times.length; f++) {
+    const frame = await page.evaluate(({ t, step }) => {
+      const d = window.__dioramaNext, pic = d.picture(t, step)
+      let s = ''
+      for (let i = 0; i < pic.data.length; i += 0x8000) s += String.fromCharCode.apply(null, pic.data.subarray(i, i + 0x8000))
+      return { width: pic.width, height: pic.height, art: d.stage.info.art[0] - 2, data: btoa(s) }
+    }, { t: times[f], step })
+    if (size && (frame.width !== size.width || frame.height !== size.height)) throw new Error(`${id}: the picture changed size mid-loop`)
+    size = { width: frame.width, height: frame.height }
+    art = frame.art
+    writeSync(raw, Buffer.from(frame.data, 'base64'))
+  }
+  closeSync(raw)
+  // at the art's own size it is pixel art; finer (a screen style, smooth clouds) it is a picture
+  encode(id, size, times.length, loop, size.width === art)
+  console.log(`${id}: ${times.length} frames at ${size.width} × ${size.height}${size.width === art ? '' : ` (art ${art} wide)`} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
   await ctx.close()
 }
 
@@ -151,9 +199,9 @@ const waiting = [...ids]
 const failed = []
 await Promise.all(Array.from({ length: lanes }, async () => {
   for (let id = waiting.shift(); id; id = waiting.shift()) {
-    try { await record(id) } catch (e) { failed.push(id); console.error(`${id}: ${e.message}`) }
+    try { await (engineNew ? recordNew : record)(id) } catch (e) { failed.push(id); console.error(`${id}: ${e.message}`) }
   }
 }))
 await browser.close()
-server.close()
+served.close()
 if (failed.length) { console.error(`not recorded: ${failed.join(' ')}`); process.exit(1) }

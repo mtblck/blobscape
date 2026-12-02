@@ -265,7 +265,7 @@ export default [
     entries: ['src/blobscape/PixelDiorama.tsx'],
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       for (const q of ['', '&webgl=1']) {
-        const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&parts=1&pixel.palette=own${q}`, { viewport: { width: 1280, height: 900 } })
+        const d = await open(`/experiments/diorama/?engine=old&offscreen=1&style=pixel&parts=1&pixel.palette=own${q}`, { viewport: { width: 1280, height: 900 } })
         await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
         const shot = (t) => d.page.evaluate(async (t) => {
           const { stage, look } = window.__diorama
@@ -448,7 +448,7 @@ export default [
     files: ['src/splat-engine/sceneWater.ts', 'src/splat-engine/water.ts', 'src/splat-engine/mirror.ts', 'src/blobscape/diorama/scenes/koi.ts'],
     async run({ shots, join, fails, ok, open }) {
       for (const q of ['', '&webgl=1']) {
-        const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&scene=koi${q}`, { viewport: { width: 1280, height: 900 } })
+        const d = await open(`/experiments/diorama/?engine=old&offscreen=1&style=pixel&scene=koi${q}`, { viewport: { width: 1280, height: 900 } })
         // an off-screen scene draws nothing until it is asked for a frame, so ask until its art is there
         const ready = () => d.page.waitForFunction(async () => {
           const s = window.__diorama
@@ -496,7 +496,7 @@ export default [
     about: 'Diorama: Glow turns up the light a fire casts on what stands round it, not only the shine round bright pixels',
     entries: ['src/blobscape/PixelDiorama.tsx'],
     async run({ fails, ok, open, tabClick }) {
-      const d = await open('/experiments/diorama/?offscreen=1&style=pixel&scene=campfire', { viewport: { width: 1280, height: 900 } })
+      const d = await open('/experiments/diorama/?engine=old&offscreen=1&style=pixel&scene=campfire', { viewport: { width: 1280, height: 900 } })
       await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
       // the scene as it is drawn small, before the pixel pass adds any shine of its own: how bright its solid pixels are
       const lit = () => d.page.evaluate(async () => {
@@ -527,7 +527,7 @@ export default [
     about: 'Diorama: Save as a 3D model writes a rigged .glb of blocks (or a smooth surface) with the loop as an animation',
     entries: ['src/blobscape/PixelDiorama.tsx', 'src/splat-engine/blockMesh.ts'],
     async run({ fails, ok, open, tabClick }) {
-      const d = await open('/experiments/diorama/?offscreen=1&style=pixel&scene=campfire&detail=chunky', { viewport: { width: 1280, height: 900 } })
+      const d = await open('/experiments/diorama/?engine=old&offscreen=1&style=pixel&scene=campfire&detail=chunky', { viewport: { width: 1280, height: 900 } })
       await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
       await d.page.evaluate(async () => { await window.__diorama.stage.frame(0.5) })
       for (const shape of ['Blocks', 'Smooth']) {
@@ -552,7 +552,7 @@ export default [
     async run({ shots, join, fails, ok, open, tabClick, axe }) {
       // in the scene's own palette (pixel art starts in Full color, which has no strip to change): picking another scene
       // then goes to Full color, so the strip still changes only once the new scene arrives
-      const d = await open('/experiments/diorama/?offscreen=1&style=pixel&scene=campfire&pixel.palette=own', { viewport: { width: 1280, height: 900 } })
+      const d = await open('/experiments/diorama/?engine=old&offscreen=1&style=pixel&scene=campfire&pixel.palette=own', { viewport: { width: 1280, height: 900 } })
       await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).catch(() => {})
       // the details panel: one short line under the view, and Full details opens a dialog with the scene's numbers that Escape closes
       {
@@ -627,8 +627,8 @@ export default [
       const changed = await d.page.waitForFunction((was) => { const now = [...document.querySelectorAll('[data-testid=palette-strip] span')].map((e) => e.style.background).join(); return !!window.__diorama && now !== was }, before, { timeout: 90000 }).then(() => true, () => false)
       if (!before || justAfter !== before || !changed) fails.push(`blobscape pixel diorama: on picking another scene the palette ${justAfter !== before ? 'changed before the scene did' : 'never changed'}`)
       else ok('blobscape pixel diorama: a newly picked scene brings its palette only when it reaches the view')
-      // the scene picker: a modal of every scene's card that opens on the playing one with the search ready, loads loops
-      // only for the cards near the screen, and is worked from the search box by typing, the arrows and Enter
+      // the scene picker: a modal of every scene's card that opens on the playing one with the search ready, loads still
+      // pictures only for the cards near the screen, and is worked from the search box by typing, the arrows and Enter
       {
         const picker = d.page.getByTestId('scene-picker')
         const current = () => d.page.getByTestId('diorama-current').innerText().catch(() => '')
@@ -710,7 +710,7 @@ export default [
       async run({ shots, join, fails, ok, open, wants }) {
         for (const [id, name] of scenes) {
           if (!wants(id)) continue
-          const d = await open(`/experiments/diorama/?offscreen=1&style=pixel&pixel.palette=own&scene=${id}`, { viewport: { width: 1280, height: 900 } })
+          const d = await open(`/experiments/diorama/?engine=old&offscreen=1&style=pixel&pixel.palette=own&scene=${id}`, { viewport: { width: 1280, height: 900 } })
           const label = `blobscape pixel diorama ${id}`
           if (!await d.page.waitForFunction(() => window.__diorama, null, { timeout: 90000 }).then(() => true, () => false)) {
             fails.push(`${label}: the scene never started`)

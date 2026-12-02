@@ -1,4 +1,5 @@
 import type { PropDoc, SceneProject } from '../../../splat-engine/project.ts'
+import type { MaterialDoc } from '../../../splat-engine/materials.ts'
 
 /**
  * The koi pond in a moss garden, made from props (Matt, 2026-11-21): the land is the pond itself (its banks, its
@@ -10,6 +11,12 @@ import type { PropDoc, SceneProject } from '../../../splat-engine/project.ts'
  * water where they land; any other weather, or none, can be picked instead.
  * Data only (it would read the same as a .json file): see docs/scenes-from-props.md.
  */
+
+/**
+ * The pond's mossy banks as a named material (docs/scene-descriptions.md rule 18): the paint as it was, with the shade and
+ * full-light color the new pixel renderer leans it to, soft for an overcast day.
+ */
+const MOSSY_BANK: MaterialDoc = { paint: { kind: 'split', axis: 'y', at: -0.03, below: '#184650', above: { kind: 'faces', top: { kind: 'patches', size: 0.15, colors: ['#3c6838', '#284a2e', '#3c6838', '#5a8a44'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#34261e', '#343c42', '#58402e'] } } }, ramp: ['#173c38', '#a8bc6a'] }
 
 /** The pond and its koi: a bank of moss and stone round two joined hollows of water, with five koi leaving wakes. Petals from the cherry tree drift down over it. */
 export const KOI_POND: PropDoc = {
@@ -61,23 +68,24 @@ export const KOI_POND: PropDoc = {
       { name: 'koi4', at: [-0.5, -0.081, 0.15] },
       { name: 'tail4', at: [-0.3, -0.081, 0.246], parent: 'koi4' },
     ],
+    materials: { mossyBank: MOSSY_BANK },
     parts: [
-      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, -0.34, 0], height: 0.34, r: 1.6 }, hole: { kind: 'join', blend: 'smooth', by: 0.08, shapes: [{ kind: 'ball', at: [-0.2, 0, 0.2], r: [0.98, 0.26, 0.72] }, { kind: 'ball', at: [0.55, 0, 0.05], r: [0.62, 0.22, 0.55] }] } }, paint: { kind: 'split', axis: 'y', at: -0.03, below: '#184650', above: { kind: 'faces', top: { kind: 'patches', size: 0.15, colors: ['#3c6838', '#284a2e', '#3c6838', '#5a8a44'] }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#34261e', '#343c42', '#58402e'] } } }, ink: { kind: 'tufts', amount: 0.25 } },
-      { shape: { kind: 'ball', at: [-0.03, -0.09, 0.05], r: [0.06, 0.054, 0.165] }, paint: { kind: 'patches', size: 0.105, colors: ['#ec8038', '#f0e8d6', '#d24c2a'] }, bone: 'koi0', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'cone', from: [-0.03, -0.09, 0.185], to: [-0.03, -0.09, 0.38], r: 0.039, rTo: 0.018 }, paint: '#ec8038', bone: 'tail0', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [-0.03, -0.09, 0.425], r: [0.068, 0.015, 0.053] }, paint: '#f0e8d6', bone: 'tail0', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.48, -0.085, 0.174], r: [0.053, 0.048, 0.145] }, paint: { kind: 'patches', size: 0.092, colors: ['#f0e8d6', '#ec8038', '#f0e8d6'] }, bone: 'koi1', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'cone', from: [0.48, -0.085, 0.292], to: [0.48, -0.085, 0.464], r: 0.034, rTo: 0.016 }, paint: '#f0e8d6', bone: 'tail1', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.48, -0.085, 0.504], r: [0.059, 0.013, 0.046] }, paint: '#ec8038', bone: 'tail1', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.49, -0.094, 0.068], r: [0.065, 0.058, 0.178] }, paint: { kind: 'patches', size: 0.113, colors: ['#d24c2a', '#ec8038', '#0d1418'] }, bone: 'koi2', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'cone', from: [0.49, -0.094, 0.213], to: [0.49, -0.094, 0.424], r: 0.042, rTo: 0.019 }, paint: '#d24c2a', bone: 'tail2', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.49, -0.094, 0.473], r: [0.073, 0.016, 0.057] }, paint: '#ec8038', bone: 'tail2', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.77, -0.079, 0.073], r: [0.046, 0.041, 0.125] }, paint: { kind: 'patches', size: 0.08, colors: ['#f6a23c', '#ffd27a', '#f0e8d6'] }, bone: 'koi3', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'cone', from: [0.77, -0.079, -0.03], to: [0.77, -0.079, -0.178], r: 0.03, rTo: 0.014 }, paint: '#f6a23c', bone: 'tail3', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.77, -0.079, -0.212], r: [0.051, 0.011, 0.04] }, paint: '#ffd27a', bone: 'tail3', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [-0.3, -0.081, 0.126], r: [0.048, 0.043, 0.132] }, paint: { kind: 'patches', size: 0.084, colors: ['#f0e8d6', '#0d1418', '#ec8038'] }, bone: 'koi4', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'cone', from: [-0.3, -0.081, 0.234], to: [-0.3, -0.081, 0.39], r: 0.031, rTo: 0.014 }, paint: '#f0e8d6', bone: 'tail4', glow: true, noShadow: true, bare: true },
-      { shape: { kind: 'ball', at: [-0.3, -0.081, 0.426], r: [0.054, 0.012, 0.042] }, paint: '#0d1418', bone: 'tail4', glow: true, noShadow: true, bare: true },
+      { shape: { kind: 'cut', shape: { kind: 'cylinder', at: [0, -0.34, 0], height: 0.34, r: 1.6 }, hole: { kind: 'join', blend: 'smooth', by: 0.08, shapes: [{ kind: 'ball', at: [-0.2, 0, 0.2], r: [0.98, 0.26, 0.72] }, { kind: 'ball', at: [0.55, 0, 0.05], r: [0.62, 0.22, 0.55] }] } }, material: 'mossyBank', ink: { kind: 'tufts', amount: 0.25 } },
+      { shape: { kind: 'ball', at: [-0.03, -0.09, 0.05], r: [0.06, 0.054, 0.165] }, paint: { kind: 'patches', size: 0.105, colors: ['#ec8038', '#f0e8d6', '#d24c2a'] }, bone: 'koi0', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'cone', from: [-0.03, -0.09, 0.185], to: [-0.03, -0.09, 0.38], r: 0.039, rTo: 0.018 }, paint: '#ec8038', bone: 'tail0', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [-0.03, -0.09, 0.425], r: [0.068, 0.015, 0.053] }, paint: '#f0e8d6', bone: 'tail0', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [0.48, -0.085, 0.174], r: [0.053, 0.048, 0.145] }, paint: { kind: 'patches', size: 0.092, colors: ['#f0e8d6', '#ec8038', '#f0e8d6'] }, bone: 'koi1', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'cone', from: [0.48, -0.085, 0.292], to: [0.48, -0.085, 0.464], r: 0.034, rTo: 0.016 }, paint: '#f0e8d6', bone: 'tail1', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [0.48, -0.085, 0.504], r: [0.059, 0.013, 0.046] }, paint: '#ec8038', bone: 'tail1', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [0.49, -0.094, 0.068], r: [0.065, 0.058, 0.178] }, paint: { kind: 'patches', size: 0.113, colors: ['#d24c2a', '#ec8038', '#0d1418'] }, bone: 'koi2', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'cone', from: [0.49, -0.094, 0.213], to: [0.49, -0.094, 0.424], r: 0.042, rTo: 0.019 }, paint: '#d24c2a', bone: 'tail2', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [0.49, -0.094, 0.473], r: [0.073, 0.016, 0.057] }, paint: '#ec8038', bone: 'tail2', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [0.77, -0.079, 0.073], r: [0.046, 0.041, 0.125] }, paint: { kind: 'patches', size: 0.08, colors: ['#f6a23c', '#ffd27a', '#f0e8d6'] }, bone: 'koi3', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'cone', from: [0.77, -0.079, -0.03], to: [0.77, -0.079, -0.178], r: 0.03, rTo: 0.014 }, paint: '#f6a23c', bone: 'tail3', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [0.77, -0.079, -0.212], r: [0.051, 0.011, 0.04] }, paint: '#ffd27a', bone: 'tail3', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [-0.3, -0.081, 0.126], r: [0.048, 0.043, 0.132] }, paint: { kind: 'patches', size: 0.084, colors: ['#f0e8d6', '#0d1418', '#ec8038'] }, bone: 'koi4', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'cone', from: [-0.3, -0.081, 0.234], to: [-0.3, -0.081, 0.39], r: 0.031, rTo: 0.014 }, paint: '#f0e8d6', bone: 'tail4', glow: true, keeps: true, noShadow: true, bare: true },
+      { shape: { kind: 'ball', at: [-0.3, -0.081, 0.426], r: [0.054, 0.012, 0.042] }, paint: '#0d1418', bone: 'tail4', glow: true, keeps: true, noShadow: true, bare: true },
     ],
     moves: [
       { kind: 'spin', bone: 'koi0', axis: 'y', times: 1, phase: 0 },

@@ -1,4 +1,5 @@
 import type { PropDoc, SceneProject } from '../../splat-engine/project.ts'
+import type { MaterialDoc } from '../../splat-engine/materials.ts'
 import type { MadeProp } from './garden.ts'
 
 /**
@@ -8,6 +9,18 @@ import type { MadeProp } from './garden.ts'
  * and the buoy ride whatever water they are set down in (`PropDoc.water`). The sky, moon and clouds are the shared
  * recipes' (`heavens`). Data only, as a scene description is: see docs/scene-descriptions.md.
  */
+
+/**
+ * What the lighthouse's things are made of (named materials, docs/scene-descriptions.md rule 18), shared by the props that
+ * use them. Each paint is as it was; `ramp` is the shade and full-light color the new pixel renderer leans it to, kept
+ * cool in shade for a scene at dusk. Paints of several hues in one (the island, the striped tower) have none, since a
+ * ramp takes one hue.
+ */
+const SHORE_ROCK: MaterialDoc = { paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } }, ramp: ['#2a2644', '#c4b4a8'] }
+const SHRUB: MaterialDoc = { paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' }, ramp: ['#123838', '#a4c46c'] }
+const PINE_BARK: MaterialDoc = { paint: '#5c402e', ramp: ['#3a1e2c', '#b47c50'] }
+const PINE_NEEDLES: MaterialDoc = { paint: { kind: 'faces', up: 0.45, top: { kind: 'speckle', size: 0.022, colors: ['#387345', '#4d8c4d'] }, side: '#245238', under: '#143329' }, ramp: ['#0e2e3a', '#84ac5c'] }
+const COTTAGE_WALL: MaterialDoc = { paint: { kind: 'split', axis: 'y', at: 0.34, below: '#99918f', above: { kind: 'speckle', size: 0.033, colors: ['#ede6d1', '#ede6d1', '#d6cfbd'] } }, ramp: ['#3e3c5a', '#f0dcc0'] }
 
 /** A grassy rock in a round of sea at dusk, with rocks, bushes, flowers, gulls, clouds, the moon and stars. */
 export const LIGHTHOUSE_ROCK: PropDoc = {
@@ -64,39 +77,40 @@ export const LIGHTHOUSE_ROCK: PropDoc = {
       { name: '~star16', at: [-1.2126, 1.6145, -1.0379] },
       { name: '~star17', at: [0.7365, 2.6696, -1.0277] },
     ],
+    materials: { shoreRock: SHORE_ROCK, shrub: SHRUB },
     parts: [
       { shape: { kind: 'rough', by: 0.02, scale: 1, shape: { kind: 'cylinder', at: [0, -0.32, 0], height: 0.24, r: 1.42 } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'near', shape: { kind: 'rough', by: 0.035, scale: 0.588, shape: { kind: 'join', shapes: [{ kind: 'ball', at: [0, 0.02, 0], r: [0.8, 0.3, 0.62] }, { kind: 'ball', at: [-0.35, 0.02, 0.25], r: [0.5, 0.24, 0.42] }] } }, within: 0.035, at: 0, near: '#bddbe6', far: { kind: 'near', shape: { kind: 'rough', by: 0.035, scale: 0.588, shape: { kind: 'join', shapes: [{ kind: 'ball', at: [0, 0.02, 0], r: [0.8, 0.3, 0.62] }, { kind: 'ball', at: [-0.35, 0.02, 0.25], r: [0.5, 0.24, 0.42] }] } }, within: 0.1, at: 0, near: { kind: 'patches', size: 0.125, colors: ['#336ba8', '#4d85bd'] }, far: { kind: 'waves', size: 0.157, colors: ['#1a3873', '#4d85bd', '#244d8c'] } } }, side: { kind: 'split', axis: 'y', at: -0.08, below: '#12214d', above: '#1a336b' } }, bare: true },
       { shape: { kind: 'rough', by: 0.035, scale: 0.588, shape: { kind: 'join', shapes: [{ kind: 'ball', at: [0, 0.02, 0], r: [0.8, 0.3, 0.62] }, { kind: 'ball', at: [-0.35, 0.02, 0.25], r: [0.5, 0.24, 0.42] }] } }, paint: { kind: 'split', axis: 'y', at: 0.05, below: { kind: 'speckle', size: 0.025, colors: ['#d1b880', '#b3996b'] }, above: { kind: 'split', axis: 'y', at: 0.14, below: { kind: 'bands', axis: 'y', size: 0.0125, colors: ['#4d454f', '#857873', '#857873', '#857873', '#4d454f', '#6b6166', '#6b6166', '#6b6166'] }, above: { kind: 'faces', up: 0.72, side: { kind: 'bands', axis: 'y', size: 0.0125, colors: ['#4d454f', '#857873', '#857873', '#857873', '#4d454f', '#6b6166', '#6b6166', '#6b6166'] }, top: { kind: 'near', shape: { kind: 'sweep', path: [[0.19, 0, 0.15], [0.62, 0, 0.34]], r: 0.01 }, within: 0.03, at: 0, near: { kind: 'speckle', size: 0.02, colors: ['#bda170', '#9e8561'] }, far: { kind: 'patches', size: 0.167, colors: ['#336b42', '#4d8c4a', '#6bad57'] } } } } } },
-      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [-1.1, 0, 0.5], r: [0.14, 0.175, 0.126] } }, paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } } },
-      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [0.87, 0, -0.78], r: [0.18, 0.225, 0.162] } }, paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } } },
-      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [1.12, 0, -0.5], r: [0.1, 0.125, 0.09] } }, paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } } },
-      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [-0.95, 0, -0.75], r: [0.12, 0.15, 0.108] } }, paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } } },
-      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [0.2, 0, 1.2], r: [0.08, 0.1, 0.072] } }, paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } } },
-      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [-0.2, 0, -1.15], r: [0.11, 0.138, 0.099] } }, paint: { kind: 'split', axis: 'y', at: 0.03, below: '#4d4752', above: { kind: 'faces', top: '#8f8580', side: { kind: 'bands', axis: 'y', size: 0.045, colors: ['#615961', '#73696b'] } } } },
-      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [0.36, 0.272, 0.22], r: [0.07, 0.056, 0.07] } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' } },
-      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [-0.12, 0.276, 0.42], r: [0.06, 0.048, 0.06] } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' } },
-      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [0.3, 0.288, -0.3], r: [0.08, 0.064, 0.08] } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' } },
-      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [-0.2, 0.264, -0.36], r: [0.06, 0.048, 0.06] } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' } },
-      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [-0.62, 0.244, 0.36], r: [0.07, 0.056, 0.07] } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' } },
-      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [0.55, 0.282, 0.05], r: [0.055, 0.044, 0.055] } }, paint: { kind: 'faces', up: 0.5, top: { kind: 'speckle', size: 0.02, colors: ['#4d8c4d', '#73b35c'] }, side: '#295c3d', under: '#295c3d' } },
-      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [-0.425, 0.2, -0.316], r: 0.012 }, { kind: 'sphere', at: [0.644, 0.228, -0.184], r: 0.012 }, { kind: 'sphere', at: [0.411, 0.244, -0.293], r: 0.012 }, { kind: 'sphere', at: [-0.338, 0.236, 0.399], r: 0.012 }, { kind: 'sphere', at: [0.452, 0.192, 0.404], r: 0.012 }, { kind: 'sphere', at: [0.082, 0.264, -0.384], r: 0.012 }, { kind: 'sphere', at: [-0.595, 0.212, 0.425], r: 0.012 }, { kind: 'sphere', at: [0.214, 0.288, -0.396], r: 0.012 }] }, paint: '#e6d159', glow: true },
-      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.376, 0.252, -0.134], r: 0.012 }, { kind: 'sphere', at: [0.619, 0.232, 0.039], r: 0.012 }, { kind: 'sphere', at: [-0.231, 0.284, 0.322], r: 0.012 }, { kind: 'sphere', at: [-0.358, 0.204, -0.406], r: 0.012 }, { kind: 'sphere', at: [-0.403, 0.24, -0.305], r: 0.012 }, { kind: 'sphere', at: [0.331, 0.236, 0.464], r: 0.012 }, { kind: 'sphere', at: [0.615, 0.228, -0.129], r: 0.012 }, { kind: 'sphere', at: [-0.065, 0.312, 0.311], r: 0.012 }] }, paint: '#e0e0d6', glow: true },
-      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [-0.228, 0.244, 0.442], r: 0.012 }, { kind: 'sphere', at: [0.217, 0.22, -0.474], r: 0.012 }, { kind: 'sphere', at: [-0.278, 0.268, -0.291], r: 0.012 }, { kind: 'sphere', at: [0.288, 0.268, -0.284], r: 0.012 }, { kind: 'sphere', at: [-0.098, 0.304, 0.343], r: 0.012 }, { kind: 'sphere', at: [-0.603, 0.248, 0.316], r: 0.012 }, { kind: 'sphere', at: [-0.318, 0.236, 0.418], r: 0.012 }, { kind: 'sphere', at: [0.06, 0.296, 0.342], r: 0.012 }] }, paint: '#d96673', glow: true },
-      { shape: { kind: 'ball', at: [0.67, 1.72, -0.05], r: [0.018, 0.018, 0.07] }, paint: '#e6e6db', bone: 'gull0', glow: true },
-      { shape: { kind: 'box', at: [0.74, 1.72, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.785, below: '#e6e6db', above: '#808aa3' }, bone: 'gull0L', glow: true },
-      { shape: { kind: 'box', at: [0.6, 1.72, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.555, below: '#808aa3', above: '#e6e6db' }, bone: 'gull0R', glow: true },
-      { shape: { kind: 'ball', at: [1, 1.5, -0.05], r: [0.018, 0.018, 0.07] }, paint: '#e6e6db', bone: 'gull1', glow: true },
-      { shape: { kind: 'box', at: [1.07, 1.5, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 1.115, below: '#e6e6db', above: '#808aa3' }, bone: 'gull1L', glow: true },
-      { shape: { kind: 'box', at: [0.93, 1.5, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.885, below: '#808aa3', above: '#e6e6db' }, bone: 'gull1R', glow: true },
-      { shape: { kind: 'ball', at: [0.75, 1.85, -0.05], r: [0.018, 0.018, 0.07] }, paint: '#e6e6db', bone: 'gull2', glow: true },
-      { shape: { kind: 'box', at: [0.82, 1.85, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.865, below: '#e6e6db', above: '#808aa3' }, bone: 'gull2L', glow: true },
-      { shape: { kind: 'box', at: [0.68, 1.85, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.635, below: '#808aa3', above: '#e6e6db' }, bone: 'gull2R', glow: true },
-      { shape: { kind: 'ball', at: [-0.99, 0.01, 0.85], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam0', glow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.21, 0.01, 1.15], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam1', glow: true, bare: true },
-      { shape: { kind: 'ball', at: [1.06, 0.01, -0.35], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam2', glow: true, bare: true },
-      { shape: { kind: 'ball', at: [-0.54, 0.01, -1.1], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam3', glow: true, bare: true },
-      { shape: { kind: 'ball', at: [-1.24, 0.01, -0.2], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam4', glow: true, bare: true },
-      { shape: { kind: 'ball', at: [0.66, 0.01, 0.25], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam5', glow: true, bare: true },
+      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [-1.1, 0, 0.5], r: [0.14, 0.175, 0.126] } }, material: 'shoreRock' },
+      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [0.87, 0, -0.78], r: [0.18, 0.225, 0.162] } }, material: 'shoreRock' },
+      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [1.12, 0, -0.5], r: [0.1, 0.125, 0.09] } }, material: 'shoreRock' },
+      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [-0.95, 0, -0.75], r: [0.12, 0.15, 0.108] } }, material: 'shoreRock' },
+      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [0.2, 0, 1.2], r: [0.08, 0.1, 0.072] } }, material: 'shoreRock' },
+      { shape: { kind: 'rough', by: 0.02, scale: 0.333, shape: { kind: 'ball', at: [-0.2, 0, -1.15], r: [0.11, 0.138, 0.099] } }, material: 'shoreRock' },
+      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [0.36, 0.272, 0.22], r: [0.07, 0.056, 0.07] } }, material: 'shrub' },
+      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [-0.12, 0.276, 0.42], r: [0.06, 0.048, 0.06] } }, material: 'shrub' },
+      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [0.3, 0.288, -0.3], r: [0.08, 0.064, 0.08] } }, material: 'shrub' },
+      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [-0.2, 0.264, -0.36], r: [0.06, 0.048, 0.06] } }, material: 'shrub' },
+      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [-0.62, 0.244, 0.36], r: [0.07, 0.056, 0.07] } }, material: 'shrub' },
+      { shape: { kind: 'rough', by: 0.012, scale: 0.111, shape: { kind: 'ball', at: [0.55, 0.282, 0.05], r: [0.055, 0.044, 0.055] } }, material: 'shrub' },
+      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [-0.425, 0.2, -0.316], r: 0.012 }, { kind: 'sphere', at: [0.644, 0.228, -0.184], r: 0.012 }, { kind: 'sphere', at: [0.411, 0.244, -0.293], r: 0.012 }, { kind: 'sphere', at: [-0.338, 0.236, 0.399], r: 0.012 }, { kind: 'sphere', at: [0.452, 0.192, 0.404], r: 0.012 }, { kind: 'sphere', at: [0.082, 0.264, -0.384], r: 0.012 }, { kind: 'sphere', at: [-0.595, 0.212, 0.425], r: 0.012 }, { kind: 'sphere', at: [0.214, 0.288, -0.396], r: 0.012 }] }, paint: '#e6d159', glow: true, keeps: true },
+      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [0.376, 0.252, -0.134], r: 0.012 }, { kind: 'sphere', at: [0.619, 0.232, 0.039], r: 0.012 }, { kind: 'sphere', at: [-0.231, 0.284, 0.322], r: 0.012 }, { kind: 'sphere', at: [-0.358, 0.204, -0.406], r: 0.012 }, { kind: 'sphere', at: [-0.403, 0.24, -0.305], r: 0.012 }, { kind: 'sphere', at: [0.331, 0.236, 0.464], r: 0.012 }, { kind: 'sphere', at: [0.615, 0.228, -0.129], r: 0.012 }, { kind: 'sphere', at: [-0.065, 0.312, 0.311], r: 0.012 }] }, paint: '#e0e0d6', glow: true, keeps: true },
+      { shape: { kind: 'join', shapes: [{ kind: 'sphere', at: [-0.228, 0.244, 0.442], r: 0.012 }, { kind: 'sphere', at: [0.217, 0.22, -0.474], r: 0.012 }, { kind: 'sphere', at: [-0.278, 0.268, -0.291], r: 0.012 }, { kind: 'sphere', at: [0.288, 0.268, -0.284], r: 0.012 }, { kind: 'sphere', at: [-0.098, 0.304, 0.343], r: 0.012 }, { kind: 'sphere', at: [-0.603, 0.248, 0.316], r: 0.012 }, { kind: 'sphere', at: [-0.318, 0.236, 0.418], r: 0.012 }, { kind: 'sphere', at: [0.06, 0.296, 0.342], r: 0.012 }] }, paint: '#d96673', glow: true, keeps: true },
+      { shape: { kind: 'ball', at: [0.67, 1.72, -0.05], r: [0.018, 0.018, 0.07] }, paint: '#e6e6db', bone: 'gull0', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.74, 1.72, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.785, below: '#e6e6db', above: '#808aa3' }, bone: 'gull0L', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.6, 1.72, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.555, below: '#808aa3', above: '#e6e6db' }, bone: 'gull0R', glow: true, keeps: true },
+      { shape: { kind: 'ball', at: [1, 1.5, -0.05], r: [0.018, 0.018, 0.07] }, paint: '#e6e6db', bone: 'gull1', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [1.07, 1.5, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 1.115, below: '#e6e6db', above: '#808aa3' }, bone: 'gull1L', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.93, 1.5, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.885, below: '#808aa3', above: '#e6e6db' }, bone: 'gull1R', glow: true, keeps: true },
+      { shape: { kind: 'ball', at: [0.75, 1.85, -0.05], r: [0.018, 0.018, 0.07] }, paint: '#e6e6db', bone: 'gull2', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.82, 1.85, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.865, below: '#e6e6db', above: '#808aa3' }, bone: 'gull2L', glow: true, keeps: true },
+      { shape: { kind: 'box', at: [0.68, 1.85, -0.05], half: [0.07, 0.012, 0.035] }, paint: { kind: 'split', axis: 'x', at: 0.635, below: '#808aa3', above: '#e6e6db' }, bone: 'gull2R', glow: true, keeps: true },
+      { shape: { kind: 'ball', at: [-0.99, 0.01, 0.85], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam0', glow: true, keeps: true, bare: true },
+      { shape: { kind: 'ball', at: [0.21, 0.01, 1.15], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam1', glow: true, keeps: true, bare: true },
+      { shape: { kind: 'ball', at: [1.06, 0.01, -0.35], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam2', glow: true, keeps: true, bare: true },
+      { shape: { kind: 'ball', at: [-0.54, 0.01, -1.1], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam3', glow: true, keeps: true, bare: true },
+      { shape: { kind: 'ball', at: [-1.24, 0.01, -0.2], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam4', glow: true, keeps: true, bare: true },
+      { shape: { kind: 'ball', at: [0.66, 0.01, 0.25], r: [0.15, 0.02, 0.028] }, paint: '#c7e0e8', bone: 'foam5', glow: true, keeps: true, bare: true },
       { shape: { kind: 'sphere', at: [-1.95, 2.15, -1], r: 0.17 }, paint: { kind: 'near', shape: { kind: 'join', shapes: [{ kind: 'ball', at: [-1.9, 2.19, -1], r: [0.06, 0.06, 0.408] }, { kind: 'ball', at: [-2.02, 2.1, -1], r: [0.05, 0.05, 0.408] }, { kind: 'ball', at: [-1.93, 2.06, -1], r: [0.04, 0.04, 0.408] }] }, within: 0, near: '#ccd6e6', far: '#f5f7ff' }, bone: '~moon', lit: 'night', unlit: 'gone', glow: true, noShadow: true, bare: true },
       { shape: { kind: 'sphere', at: [-0.4463, 1.7105, -1.1297], r: 0.016 }, paint: '#cce0e6', bone: '~star0', lit: 'night', unlit: 'gone', glow: true, noShadow: true, bare: true },
       { shape: { kind: 'sphere', at: [0.9737, 2.5849, -0.7846], r: 0.016 }, paint: '#ffffe6', bone: '~star1', lit: 'night', unlit: 'gone', glow: true, noShadow: true, bare: true },
@@ -219,16 +233,17 @@ export const KEEPERS_COTTAGE: PropDoc = {
       { name: 'smoke1', at: [-0.43, 0.62, 0.16] },
       { name: 'smoke2', at: [-0.43, 0.62, 0.16] },
     ],
+    materials: { cottageWall: COTTAGE_WALL },
     parts: [
-      { shape: { kind: 'box', at: [-0.36, 0.365, 0.16], half: [0.15, 0.125, 0.11] }, paint: { kind: 'split', axis: 'y', at: 0.34, below: '#99918f', above: { kind: 'speckle', size: 0.033, colors: ['#ede6d1', '#ede6d1', '#d6cfbd'] } } },
+      { shape: { kind: 'box', at: [-0.36, 0.365, 0.16], half: [0.15, 0.125, 0.11] }, material: 'cottageWall' },
       { shape: { kind: 'roof', at: [-0.36, 0.48, 0.16], half: [0.175, 0.14], height: 0.15 }, paint: { kind: 'split', axis: 'x', at: -0.525, below: '#ede6d1', above: { kind: 'split', axis: 'x', at: -0.195, below: { kind: 'bricks', size: [0.05, 0.04], colors: ['#bf4d3d', '#b34238'], line: '#9e3d33' }, above: '#ede6d1' } } },
       { shape: { kind: 'box', at: [-0.43, 0.62, 0.16], half: [0.03, 0.07, 0.03] }, paint: { kind: 'split', axis: 'y', at: 0.66, below: '#856b66', above: '#4d454f' } },
       { shape: { kind: 'box', at: [-0.3, 0.38, 0.265], half: [0.054, 0.052, 0.02] }, paint: '#292638' },
       { shape: { kind: 'box', at: [-0.3, 0.38, 0.275], half: [0.042, 0.04, 0.02] }, paint: '#ffeb8c', glow: true, lit: 'dark', unlit: '#a9c3d4' },
       { shape: { kind: 'box', at: [-0.43, 0.35, 0.27], half: [0.035, 0.075, 0.02] }, paint: '#406b80' },
-      { shape: { kind: 'sphere', at: [-0.43, 0.62, 0.16], r: 0.04 }, paint: '#9ea3b3', bone: 'smoke0', glow: true },
-      { shape: { kind: 'sphere', at: [-0.43, 0.62, 0.16], r: 0.04 }, paint: '#9ea3b3', bone: 'smoke1', glow: true },
-      { shape: { kind: 'sphere', at: [-0.43, 0.62, 0.16], r: 0.04 }, paint: '#9ea3b3', bone: 'smoke2', glow: true },
+      { shape: { kind: 'sphere', at: [-0.43, 0.62, 0.16], r: 0.04 }, paint: '#9ea3b3', bone: 'smoke0', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.43, 0.62, 0.16], r: 0.04 }, paint: '#9ea3b3', bone: 'smoke1', glow: true, keeps: true },
+      { shape: { kind: 'sphere', at: [-0.43, 0.62, 0.16], r: 0.04 }, paint: '#9ea3b3', bone: 'smoke2', glow: true, keeps: true },
     ],
     moves: [
       { kind: 'drift', bone: 'smoke0', by: [0.22, 0.3, 0], times: 4, grow: [0.5, 1.4], phase: 0 },
@@ -260,9 +275,10 @@ export const TALL_PINE: PropDoc = {
     bones: [
       { name: 'tree0', at: [-0.62, 0.15, -0.2] },
     ],
+    materials: { pineBark: PINE_BARK, pineNeedles: PINE_NEEDLES },
     parts: [
-      { shape: { kind: 'cone', from: [-0.62, 0.15, -0.2], to: [-0.613, 0.375, -0.2], r: 0.022, rTo: 0.022 }, paint: '#5c402e', bone: 'tree0' },
-      { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [-0.615, 0.3, -0.2], to: [-0.611, 0.44, -0.2], r: 0.15, rTo: 0.05 }, { kind: 'cone', from: [-0.612, 0.41, -0.2], to: [-0.608, 0.55, -0.2], r: 0.115, rTo: 0.035 }, { kind: 'cone', from: [-0.609, 0.525, -0.2], to: [-0.605, 0.65, -0.2], r: 0.08, rTo: 0.01 }] }, paint: { kind: 'faces', up: 0.45, top: { kind: 'speckle', size: 0.022, colors: ['#387345', '#4d8c4d'] }, side: '#245238', under: '#143329' }, bone: 'tree0' },
+      { shape: { kind: 'cone', from: [-0.62, 0.15, -0.2], to: [-0.613, 0.375, -0.2], r: 0.022, rTo: 0.022 }, material: 'pineBark', bone: 'tree0' },
+      { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [-0.615, 0.3, -0.2], to: [-0.611, 0.44, -0.2], r: 0.15, rTo: 0.05 }, { kind: 'cone', from: [-0.612, 0.41, -0.2], to: [-0.608, 0.55, -0.2], r: 0.115, rTo: 0.035 }, { kind: 'cone', from: [-0.609, 0.525, -0.2], to: [-0.605, 0.65, -0.2], r: 0.08, rTo: 0.01 }] }, material: 'pineNeedles', bone: 'tree0' },
     ],
     moves: [
       { kind: 'sway', bone: 'tree0', axis: 'z', degrees: -2.005, times: 5, phase: 0, wind: 3 },
@@ -292,9 +308,10 @@ export const PINE: PropDoc = {
     bones: [
       { name: 'tree1', at: [0.46, 0.15, -0.4] },
     ],
+    materials: { pineBark: PINE_BARK, pineNeedles: PINE_NEEDLES },
     parts: [
-      { shape: { kind: 'cone', from: [0.459, 0.114, -0.4], to: [0.465, 0.303, -0.4], r: 0.022, rTo: 0.022 }, paint: '#5c402e', bone: 'tree1' },
-      { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [0.463, 0.24, -0.4], to: [0.466, 0.358, -0.4], r: 0.126, rTo: 0.042 }, { kind: 'cone', from: [0.465, 0.332, -0.4], to: [0.469, 0.45, -0.4], r: 0.097, rTo: 0.029 }, { kind: 'cone', from: [0.468, 0.429, -0.4], to: [0.472, 0.534, -0.4], r: 0.067, rTo: 0.01 }] }, paint: { kind: 'faces', up: 0.45, top: { kind: 'speckle', size: 0.022, colors: ['#387345', '#4d8c4d'] }, side: '#245238', under: '#143329' }, bone: 'tree1' },
+      { shape: { kind: 'cone', from: [0.459, 0.114, -0.4], to: [0.465, 0.303, -0.4], r: 0.022, rTo: 0.022 }, material: 'pineBark', bone: 'tree1' },
+      { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [0.463, 0.24, -0.4], to: [0.466, 0.358, -0.4], r: 0.126, rTo: 0.042 }, { kind: 'cone', from: [0.465, 0.332, -0.4], to: [0.469, 0.45, -0.4], r: 0.097, rTo: 0.029 }, { kind: 'cone', from: [0.468, 0.429, -0.4], to: [0.472, 0.534, -0.4], r: 0.067, rTo: 0.01 }] }, material: 'pineNeedles', bone: 'tree1' },
     ],
     moves: [
       { kind: 'sway', bone: 'tree1', axis: 'z', degrees: -2.005, times: 5, phase: 0.271, wind: 3 },
@@ -324,9 +341,10 @@ export const SMALL_PINE: PropDoc = {
     bones: [
       { name: 'tree2', at: [-0.74, 0.15, 0.02] },
     ],
+    materials: { pineBark: PINE_BARK, pineNeedles: PINE_NEEDLES },
     parts: [
-      { shape: { kind: 'cone', from: [-0.744, 0.03, 0.02], to: [-0.739, 0.192, 0.02], r: 0.022, rTo: 0.022 }, paint: '#5c402e', bone: 'tree2' },
-      { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [-0.74, 0.138, 0.02], to: [-0.737, 0.239, 0.02], r: 0.108, rTo: 0.036 }, { kind: 'cone', from: [-0.738, 0.217, 0.02], to: [-0.735, 0.318, 0.02], r: 0.083, rTo: 0.025 }, { kind: 'cone', from: [-0.735, 0.3, 0.02], to: [-0.733, 0.39, 0.02], r: 0.058, rTo: 0.01 }] }, paint: { kind: 'faces', up: 0.45, top: { kind: 'speckle', size: 0.022, colors: ['#387345', '#4d8c4d'] }, side: '#245238', under: '#143329' }, bone: 'tree2' },
+      { shape: { kind: 'cone', from: [-0.744, 0.03, 0.02], to: [-0.739, 0.192, 0.02], r: 0.022, rTo: 0.022 }, material: 'pineBark', bone: 'tree2' },
+      { shape: { kind: 'join', shapes: [{ kind: 'cone', from: [-0.74, 0.138, 0.02], to: [-0.737, 0.239, 0.02], r: 0.108, rTo: 0.036 }, { kind: 'cone', from: [-0.738, 0.217, 0.02], to: [-0.735, 0.318, 0.02], r: 0.083, rTo: 0.025 }, { kind: 'cone', from: [-0.735, 0.3, 0.02], to: [-0.733, 0.39, 0.02], r: 0.058, rTo: 0.01 }] }, material: 'pineNeedles', bone: 'tree2' },
     ],
     moves: [
       { kind: 'sway', bone: 'tree2', axis: 'z', degrees: -2.005, times: 5, phase: 0.541, wind: 3 },
