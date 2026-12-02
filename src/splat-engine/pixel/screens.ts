@@ -18,13 +18,15 @@ type Rgb1 = readonly [number, number, number]
 
 /** A printed picture: dots of ink on paper, a screen an ink, each at its own angle. */
 export interface HalftoneScreen {
+  /** Which screen this is. */
   kind: 'halftone'
   /** A dot's cell, in CSS pixels. */
   dot: number
   /** Four process inks, or one ink alone. */
   inks: 'cmyk' | 'mono'
-  /** The one ink's color, and the paper's, sRGB 0 to 1. */
+  /** The one ink's color, sRGB 0 to 1 (with `mono`). */
   ink: Rgb1
+  /** The paper's color, sRGB 0 to 1. */
   paper: Rgb1
   /** How far each plate is off true, in CSS pixels. */
   shift: number
@@ -32,6 +34,7 @@ export interface HalftoneScreen {
 
 /** The picture as characters in rows: letters by how much ink each lays down, braille dots, or quarter blocks. */
 export interface TextScreen {
+  /** Which screen this is. */
   kind: 'text'
   /** Letters by how much ink each lays down; braille dots; quarter blocks; `words` written along every row; a typewriter's strikes, one key or two over one another, a little off line. */
   set: 'ascii' | 'braille' | 'blocks' | 'words' | 'typed'
@@ -43,19 +46,25 @@ export interface TextScreen {
   size: number
   /** How much of each thing's own color its characters take, 0 (all in `ink`) to 1. */
   color: number
+  /** The characters' own color, sRGB 0 to 1. */
   ink: Rgb1
+  /** The color behind the characters, sRGB 0 to 1. */
   ground: Rgb1
 }
 
 /** The picture as small tiles set in grout. */
 export interface MosaicScreen {
+  /** Which screen this is. */
   kind: 'mosaic'
-  /** A tile's side and the grout's width, in CSS pixels. */
+  /** A tile's side, in CSS pixels. */
   tile: number
+  /** The grout's width between tiles, in CSS pixels. */
   grout: number
+  /** The grout's color, sRGB 0 to 1. */
   groutColor: Rgb1
-  /** How much tiles differ from one another, and how deep their bevel is, 0 to 1. */
+  /** How much tiles differ from one another, 0 to 1. */
   vary: number
+  /** How deep each tile's bevel is, 0 (flat) to 1. */
   bevel: number
   /** Rows set off by half a tile, as bricks are laid. */
   brick: boolean
@@ -63,10 +72,15 @@ export interface MosaicScreen {
 
 /** The picture on a picture tube: curved glass, scanlines, color smeared along each line, noise and a rolling band. */
 export interface CrtScreen {
+  /** Which screen this is. */
   kind: 'crt'
+  /** How much the glass curves the picture at its corners, 0 (flat) to 1. */
   curve: number
+  /** How dark the gaps between scanlines are, 0 to 1. */
   scan: number
+  /** How far color smears along each line, 0 to 1. */
   bleed: number
+  /** How much tape noise there is, 0 to 1. */
   noise: number
   /** How much rows wander sideways, 0 to 1; 0 holds still. */
   wobble: number
@@ -74,17 +88,23 @@ export interface CrtScreen {
 
 /** The picture as a heat camera shows it: what is brightly lit or glows is hot. */
 export interface ThermalScreen {
+  /** Which screen this is. */
   kind: 'thermal'
+  /** The colors heat is shown in, coolest to hottest: a camera's iron ramp, a rainbow, or black to white. */
   ramp: 'iron' | 'rainbow' | 'white'
   /** How far heat spreads round a thing, in CSS pixels. */
   spread: number
+  /** How much sensor noise there is, 0 to 1. */
   noise: number
 }
 
 /** The picture as a drawing on blueprint paper: lines where things end and meet, over a ruled grid. */
 export interface BlueprintScreen {
+  /** Which screen this is. */
   kind: 'blueprint'
+  /** The paper's color, sRGB 0 to 1. */
   paper: Rgb1
+  /** The lines' color, sRGB 0 to 1. */
   ink: Rgb1
   /** The grid's squares, in CSS pixels (every fifth line is heavier); 0 for none. */
   grid: number
@@ -94,34 +114,43 @@ export interface BlueprintScreen {
 
 /** The picture as watercolor: thin paint that runs, pools at its edges and gathers in the paper's tooth, bare paper for the lights. */
 export interface WashScreen {
+  /** Which screen this is. */
   kind: 'wash'
   /** How far paint runs, in CSS pixels. */
   bleed: number
-  /** How much darker paint dries where a wash ends, how much the paper's tooth shows, and how strong the paint is, 0 to 1 and up. */
+  /** How much darker paint dries where a wash ends, 0 to 1. */
   edges: number
+  /** How much the paper's tooth shows, 0 to 1. */
   grain: number
+  /** How strong the paint is: 1 as it comes, more for deeper color. */
   strength: number
   /** A drawn line where things end and meet, 0 (none) to 1, in `line`. */
   pencil: number
+  /** The paper's color, sRGB 0 to 1. */
   paper: Rgb1
+  /** The drawn line's color, sRGB 0 to 1. */
   line: Rgb1
 }
 
 /** The picture as tubes of light round every thing, glowing onto dark bodies, a brightness running along them. */
 export interface NeonScreen {
+  /** Which screen this is. */
   kind: 'neon'
-  /** How far the tubes' light reaches, in CSS pixels, and how strong it is. */
+  /** How far the tubes' light reaches, in CSS pixels. */
   reach: number
+  /** How strong the tubes' light is: 1 as it comes. */
   glow: number
   /** How much of each body's own color shows, 0 to 1. */
   body: number
   /** How fast the brightness runs along the tubes; 0 holds still. */
   pace: number
+  /** The color behind the scene, sRGB 0 to 1. */
   ground: Rgb1
 }
 
 /** The picture knitted: a stitch a cell, each a V of yarn lying over the one below. */
 export interface KnitScreen {
+  /** Which screen this is. */
   kind: 'knit'
   /** A stitch's width, in CSS pixels. */
   stitch: number
@@ -137,12 +166,15 @@ export interface KnitScreen {
 
 /** Pixel art with a bad signal: rows slid sideways, colors split apart, blocks read from elsewhere, in bursts. */
 export interface GlitchScreen {
+  /** Which screen this is. */
   kind: 'glitch'
-  /** The share of the time a burst is on, and how strong one is, 0 to 1. */
+  /** The share of the time a burst is on, 0 to 1. */
   bursts: number
+  /** How strong a burst is, 0 to 1. */
   strength: number
-  /** How far red and blue part, in art pixels, and how many blocks break, 0 to 1. */
+  /** How far red and blue part, in art pixels. */
   split: number
+  /** How many blocks break in a burst, 0 to 1. */
   blocks: number
   /** Steps a second. */
   pace: number
@@ -150,62 +182,79 @@ export interface GlitchScreen {
 
 /** The picture for red and cyan glasses: each eye's view slid apart by how far a thing is from the screen's own depth. */
 export interface AnaglyphScreen {
+  /** Which screen this is. */
   kind: 'anaglyph'
   /** How far apart the eyes' pictures slide at most, in CSS pixels. */
   depth: number
   /** How much of the scene comes out of the screen toward the eye, 0 (all behind it) to 1. */
   pop: number
+  /** How the two eyes' pictures are mixed into red and cyan: Dubois's least squares (`balanced`), full color, half color, or gray. */
   colors: 'balanced' | 'full' | 'half' | 'gray'
 }
 
 /** A risograph print: a few bright spot inks, each laid as grain and a little off true, one over another on paper. */
 export interface RisoScreen {
+  /** Which screen this is. */
   kind: 'riso'
   /** The inks, at most three, sRGB 0 to 1: each takes the share of the picture's dark that it can make. */
   inks: readonly Rgb1[]
+  /** The paper's color, sRGB 0 to 1. */
   paper: Rgb1
-  /** How grainy the ink lies, 0 (an even tint) to 1; how far each drum is off true, in CSS pixels; how strong the inks are. */
+  /** How grainy the ink lies, 0 (an even tint) to 1. */
   grain: number
+  /** How far each drum is off true, in CSS pixels. */
   shift: number
+  /** How strong the inks are: 1 as they come. */
   strength: number
 }
 
 /** A linocut: one ink where the picture is dark, the lights carved away in gouges, with flecks of ink left where the cutter skipped. */
 export interface LinoScreen {
+  /** Which screen this is. */
   kind: 'lino'
+  /** The ink's color, sRGB 0 to 1. */
   ink: Rgb1
+  /** The paper's color, sRGB 0 to 1. */
   paper: Rgb1
   /** How dark a place must be to be left uncut, 0 to 1. */
   cut: number
-  /** The gouges' spacing, in CSS pixels, and how many flecks are left in what was cut away, 0 to 1. */
+  /** The gouges' spacing, in CSS pixels. */
   gouge: number
+  /** How many flecks of ink are left in what was cut away, 0 to 1. */
   chatter: number
-  /** A second block printed under the first: how dark a place must be for it (0 for none), and its ink. */
+  /** A second block printed under the first: how dark a place must be for it, 0 (no second block) to 1. */
   under: number
+  /** The second block's ink, sRGB 0 to 1. */
   underInk: Rgb1
 }
 
 /** A drawing in pencil or charcoal: hatching that comes in set by set as the picture darkens, catching on the paper's tooth. */
 export interface PencilScreen {
+  /** Which screen this is. */
   kind: 'pencil'
   /** The hatching's spacing, in CSS pixels. */
   spacing: number
   /** 0 a sharp pencil's lines, 1 charcoal: broad smudged tone. */
   soft: number
-  /** How strong the drawn outlines are, and how much of each thing's own color the marks take, 0 to 1. */
+  /** How strong the drawn outlines are, 0 to 1. */
   lines: number
+  /** How much of each thing's own color the marks take, 0 (all in `lead`) to 1. */
   color: number
+  /** The pencil's or charcoal's color, sRGB 0 to 1. */
   lead: Rgb1
+  /** The paper's color, sRGB 0 to 1. */
   paper: Rgb1
 }
 
 /** Cross-stitch: a cross of thread a square of cloth, in a few shades a color. */
 export interface CrossStitchScreen {
+  /** Which screen this is. */
   kind: 'crossstitch'
   /** A stitch's square, in CSS pixels. */
   stitch: number
   /** Shades of thread a color channel (2 and up). */
   shades: number
+  /** The cloth's color, sRGB 0 to 1. */
   cloth: Rgb1
   /** Whether the backdrop is stitched too, or left as bare cloth. */
   fill: boolean
@@ -213,11 +262,15 @@ export interface CrossStitchScreen {
 
 /** A chalk drawing on a board: dusty lines round every thing, the lights rubbed in with the side of the stick. */
 export interface ChalkScreen {
+  /** Which screen this is. */
   kind: 'chalk'
+  /** The board's color, sRGB 0 to 1. */
   board: Rgb1
-  /** How wide the lines are, in CSS pixels; how much is rubbed in; how much of each thing's own color the chalk takes, 0 to 1. */
+  /** How wide the lines are, in CSS pixels. */
   width: number
+  /** How much of the lights is rubbed in with the side of the stick, 0 to 1. */
   fill: number
+  /** How much of each thing's own color the chalk takes, 0 (white chalk) to 1. */
   color: number
 }
 
@@ -228,6 +281,7 @@ export interface ChalkScreen {
  * lit from behind. The backdrop is glass too, in larger panes fixed on the screen.
  */
 export interface StainedGlassScreen {
+  /** Which screen this is. */
   kind: 'glass'
   /** A pane's size, as a share of how far the scene reaches. */
   pane: number

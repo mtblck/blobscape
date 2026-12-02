@@ -26,7 +26,7 @@ export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex
 /** A part's paint and how to get from the scene to where it was written. */
 export interface PaintSource { paint: PaintDoc; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean; ramp?: [string, string] }
 
-/** The table, and each part's material in it. @internal */
+/** The table, and each part's material in it (the renderer's own: `paint.ts` is not part of the public entry). */
 export interface PaintTable { data: Float32Array; rows: number; materialOf: number[]; materials: number }
 
 const AXIS = { x: 0, y: 1, z: 2 } as const

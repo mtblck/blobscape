@@ -11,6 +11,7 @@
   "exports": {
     ".": { "types": "./dist/types/splat-engine/index.d.ts", "import": "./dist/index.js" },
     "./element": { "types": "./dist/types/splat-engine/element.d.ts", "import": "./dist/element.js" },
+    "./pixel": { "types": "./dist/types/splat-engine/pixel/index.d.ts", "import": "./dist/pixel.js" },
     "./blobscape-creature.js": "./dist/blobscape-creature.js"
   },
   "types": "./dist/types/splat-engine/index.d.ts",

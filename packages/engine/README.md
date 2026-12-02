@@ -215,6 +215,44 @@ const both = compileScene(composeScene(project, () => undefined))
 
 Props and lands carry `tags` from one fixed list (`TAGS`): what a thing is, for search, and how it behaves, which the shared recipes act on (a `leafy` prop drops leaves, one that `floats` rides the water). `compileProject` compiles a project apart, a piece at a time, which is what an editor wants.
 
+## The pixel renderer
+
+> New in this release and likely to change: its names and settings may move between minor versions.
+
+`@blobscape/engine/pixel` is a second renderer for sharp pixel art: a scene is cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art's pixels, and lit and painted a pixel at a time. It is its own entry, one file, so a page that only wants it pays for it alone.
+
+```ts
+import { compileScene, buildVoxels, type SceneDoc } from '@blobscape/engine'
+import { PixelStage, cutPixelScene, pixelStyle, type PixelPlayer } from '@blobscape/engine/pixel'
+
+declare const doc: SceneDoc                  // a scene description: AGENTS.md
+declare const canvas: HTMLCanvasElement      // the stage fills the canvas's parent: give that the view's size
+
+const scene = compileScene(doc)
+// a second or more: in an app, cut in a worker and post the result back with `pixelSceneBuffers(cut)`
+const cut = cutPixelScene({ make: (s) => buildVoxels(scene.spec(s)), compiled: scene, pose: scene.pose, loop: scene.loop }, { spacing: 0.017 })
+
+const o = scene.orbit
+const player: PixelPlayer = {
+  loop: scene.loop,
+  pose: (sk, t) => scene.pose(sk, t),
+  lights: (t) => scene.lights(t),
+  sky: [[0.55, 0.7, 0.92], [0.92, 0.86, 0.76]],                  // the backdrop, top and bottom, sRGB 0 to 1
+  view: {
+    target: [o.target[0], o.target[1], o.target[2]], azimuth: o.azimuth, elevation: o.elevation, distance: o.distance,
+    height: 2 * o.distance * Math.tan((20 * Math.PI) / 180),     // how much of the world the picture's height shows
+  },
+}
+const stage = new PixelStage(canvas)
+stage.onError = (message) => console.error(message)             // a device that can't draw it says so here
+stage.setScene(cut, player)
+stage.setStyle(pixelStyle('pixel'))                              // or any of PIXEL_STYLES: 'cel', 'oil', 'halftone', 'text'...
+stage.setLook({ size: 3 })                                       // an art pixel is three CSS pixels
+stage.play()
+```
+
+The stage draws the scene's water, glass, lamps and windows' sunbeams itself. Weather, clouds, fire, the aurora and the rest of a scene's sky are worked out elsewhere in the engine and handed to the stage each frame (`setExtras`, `setFalling`, `setClouds`, `setAurora`, `setWaterField`); blobscape.dev's Diorama does it with a scene player that is not in the package yet, so for now a scene shows on this stage without them. `pixelStyleSettings(style)` lists what a style offers to change, with labels and limits, and `styleWith` lays chosen values on it.
+
 ## Files
 
 `writeRiggedGlb` saves blobs, bones and clips as a `.glb`: the KHR_gaussian_splatting standard plus ordinary glTF skins and animation, and a small extension for how a skinned blob turns ([the rule](https://blobscape.dev/engine/rigged-splats/)). `readRiggedGlb` opens one. Blender and game engines open the bones and clips; three.js's own loader shows the blobs standing still.

@@ -21,7 +21,14 @@ export interface IsoView {
 }
 
 /** The view's three ways: across the picture, up it, and into it (away from the eye). */
-export interface Basis { right: Vec3; up: Vec3; fwd: Vec3 }
+export interface Basis {
+  /** The way right across the picture, in the world. */
+  right: Vec3
+  /** The way up the picture, in the world. */
+  up: Vec3
+  /** The way the view looks, into the picture. */
+  fwd: Vec3
+}
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 

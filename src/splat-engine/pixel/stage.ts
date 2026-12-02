@@ -38,8 +38,9 @@ export interface PixelPlayer {
 
 /** The light a stage works out for each art pixel. Every field has a default; `setLight` takes any of them. */
 export interface PixelLight {
-  /** The sun's way round the upright and its height over the level, in degrees. */
+  /** The sun's way round the upright, in degrees. */
   sunTurn: number
+  /** The sun's height over the level, in degrees (0 on the horizon, 90 overhead). */
   sunHeight: number
   /** The sun's strength: 1 as a description's own light. */
   sunPower: number
@@ -63,13 +64,15 @@ export interface PixelLight {
   ramps: number
   /** How strongly the sun's beams show in the air behind the scene's windows. */
   beams: number
-  /** Ground mist: how thick (0 for none) and the height of its top. */
+  /** Ground mist: how thick, 0 for none. */
   mist: number
+  /** The height of the ground mist's top, in the scene's units. */
   mistTop: number
 }
 
 /** What falls over the scene. */
 export interface PixelWeather {
+  /** Rain falls as streaks, snow as flakes. */
   kind: 'rain' | 'snow'
   /** How much falls, 0 to 1. */
   amount: number
@@ -95,8 +98,9 @@ export interface PixelLook {
   lines: LineLook
   /** How strong the halo round what glows is. */
   halo: number
-  /** How the scene's water and glass are drawn. */
+  /** How the scene's water is drawn. */
   water: WaterLook
+  /** How the scene's glass is drawn. */
   glass: GlassLook
   /** What falls, or nothing. */
   weather: PixelWeather | undefined
@@ -115,24 +119,36 @@ export interface PixelLook {
 }
 
 /** A stage's view: what it looks at, the way it looks from in degrees, and how far it is zoomed in (1 as the scene starts). */
-export interface PixelView { target: Vec3; azimuth: number; elevation: number; zoom: number }
+export interface PixelView {
+  /** The point the view looks at, in the scene's units. */
+  target: Vec3
+  /** The way round the upright it looks from, in degrees. */
+  azimuth: number
+  /** How far above the level it looks down from, in degrees. */
+  elevation: number
+  /** How far it is zoomed in: 1 as the scene starts, 2 for twice as close. */
+  zoom: number
+}
 
 /** What a stage says about the scene on show and the picture it last drew. */
 export interface PixelInfo {
-  /** Surfels on show, and how many of them are glass. */
+  /** Surfels on show. */
   surfels: number
+  /** How many of the surfels on show are glass. */
   glass: number
   /** Loose things drawn over the scene just now (flames, clouds, flakes, snow lying), as surfels. */
   loose: number
   /** How many paints are worked out a pixel at a time. */
   paints: number
-  /** Whether the scene has water, and whether this device can run its waves. */
+  /** Whether the scene has water. */
   water: boolean
+  /** Whether this device can run the water's waves (it needs to draw into float textures); without, the water is flat. */
   waves: boolean
   /** Whether the scene has windows for the sun's beams. */
   windows: boolean
-  /** The art's size in art pixels, and the world units one covers. */
+  /** The art's size in art pixels, across and up. */
   art: [number, number]
+  /** The world units one art pixel covers. */
   unit: number
   /** The part of an art pixel the finished picture is slid by, across and up. */
   shift: [number, number]
@@ -195,18 +211,23 @@ export interface PixelAurora {
 
 /** The clouds over a scene at a moment (`PixelStage.setClouds`): the engine's `CloudSky`. */
 export interface PixelClouds {
-  /** How much cloud stands over each cell of a square grid and how tall it heaps there, two bytes a cell, `size` cells a side. */
+  /** How much cloud stands over each cell of a square grid and how tall it heaps there, two bytes a cell. */
   cells: Uint8Array
+  /** The grid's cells a side. */
   size: number
   /** Cloud stands where a cell is over this (0 to 1). */
   level: number
-  /** The grid's middle on the ground (x, z), half its side, the height of the clouds' undersides and how tall the tallest heap is. */
+  /** The grid's middle on the ground (x, z). */
   at: [number, number]
+  /** Half the grid's side, in the scene's units. */
   half: number
+  /** The height of the clouds' undersides. */
   base: number
+  /** How tall the tallest heap is. */
   thick: number
-  /** Their colors underneath and on top, sRGB 0 to 1. */
+  /** Their color underneath, sRGB 0 to 1. */
   under: Vec3
+  /** Their color on top, sRGB 0 to 1. */
   top: Vec3
   /** The share of the loop gone by, 0 to 1. */
   share: number
@@ -216,14 +237,17 @@ export interface PixelClouds {
 
 /** What falls over a scene at a moment (`PixelStage.setFalling`). */
 export interface PixelFalling {
-  /** How much rain and snow falls, 0 to 1 each. */
+  /** How much rain falls, 0 to 1. */
   rain: number
+  /** How much snow falls, 0 to 1. */
   snow: number
   /** The wind: how far sideways it carries rain a unit of its fall, along x and z. */
   wind: [number, number]
-  /** The middle of the square it falls over (x, z), half its side, and the height it comes in at. */
+  /** The middle of the square it falls over (x, z). */
   at: [number, number]
+  /** Half the square's side, in the scene's units. */
   half: number
+  /** The height it comes in at. */
   top: number
 }
 
@@ -642,7 +666,7 @@ export class PixelStage {
     if (!this.raf) this.tick()
   }
 
-  /** Holds the scene still at the start of its loop; the stage still draws after a change. */
+  /** Holds the scene still at the moment last drawn (`time`); the stage still draws after a change. */
   pause() {
     this.playing = false
     this.dirty = true

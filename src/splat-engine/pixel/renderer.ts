@@ -91,7 +91,14 @@ export interface Finish {
 }
 
 /** A lamp: where, its color times its strength (linear), and its reach (the engine's `PointLight`). */
-export interface Lamp { position: readonly number[]; color: readonly number[]; range: number }
+export interface Lamp {
+  /** Where it stands, in the scene's units. */
+  position: readonly number[]
+  /** Its color times its strength, linear. */
+  color: readonly number[]
+  /** How far its light reaches, in the scene's units. */
+  range: number
+}
 
 export interface Lighting {
   /** The way to the sun (any length). */
@@ -127,7 +134,20 @@ export interface Lighting {
 }
 
 /** A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen. */
-export interface WindowBeam { at: readonly number[]; half: readonly [number, number]; facing: 'x' | 'z'; floor: number; color: readonly number[]; seen: number }
+export interface WindowBeam {
+  /** The window's middle. */
+  at: readonly number[]
+  /** Half its width and half its height. */
+  half: readonly [number, number]
+  /** The way its wall faces. */
+  facing: 'x' | 'z'
+  /** The height of the floor its beams land on. */
+  floor: number
+  /** The beams' color, linear. */
+  color: readonly number[]
+  /** How much the beams are seen in the air, 0 to 1. */
+  seen: number
+}
 
 /** How the scene's water is drawn; every amount is 0 for none. */
 export interface WaterLook {
@@ -169,8 +189,9 @@ export interface LineLook {
 export interface StrokeLook {
   /** Gouache: matte, flat strokes that break up toward their ends. Oil: a ridge down each stroke and a bead along its edges. */
   kind: 'gouache' | 'oil'
-  /** A stroke's length and width, in art pixels. */
+  /** A stroke's length, in art pixels. */
   length: number
+  /** A stroke's width, in art pixels. */
   width: number
   /** How much one stroke differs from the next in lightness and warmth, 0 to 1. */
   vary: number
@@ -190,8 +211,9 @@ export interface EngravingLook {
   kind: (typeof ENGRAVINGS)[number]
   /** How far apart the lines (or how big the dots' cells) are, in art pixels. */
   spacing: number
-  /** The ink and the paper, sRGB 0 to 1. */
+  /** The ink's color, sRGB 0 to 1. */
   ink: readonly number[]
+  /** The paper's color, sRGB 0 to 1. */
   paper: readonly number[]
   /** How much of each thing's own color shows in its ink and on its paper, 0 (two colors only) to 1. */
   color: number

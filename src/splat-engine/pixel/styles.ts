@@ -6,8 +6,9 @@ import type { PixelLight, PixelLook } from './stage.ts'
  * cannot yet do gets that added to the renderer as a setting first, which every other style can then use.
  */
 export interface PixelStyle {
-  /** Its name in an address or a saved scene, and what a person calls it. */
+  /** Its name in an address or a saved scene. */
   id: string
+  /** What a person calls it. */
   label: string
   /** One line on what it looks like. */
   about: string

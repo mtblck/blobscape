@@ -27,6 +27,24 @@ await build({
   },
 })
 
+// the pixel renderer, its own door (`@blobscape/engine/pixel`): built apart so it stays one lean file of its own (a bare
+// WebGL 2 context and the arithmetic it needs) rather than reaching into the chunk the two doors above share
+await build({
+  root,
+  configFile: false,
+  logLevel: 'error',
+  publicDir: false,
+  build: {
+    outDir: out,
+    emptyOutDir: false,
+    sourcemap: true,
+    minify: false,
+    target: 'es2022',
+    lib: { entry: { pixel: join(root, 'src/splat-engine/pixel/index.ts') }, formats: ['es'], fileName: (_format, name) => `${name}.js` },
+    rollupOptions: { external: (id) => id === 'three' || id.startsWith('three/'), output: { codeSplitting: false } },
+  },
+})
+
 // declarations, with their imports pointing at .js so any TypeScript setup finds the .d.ts beside them
 execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', join(root, 'tsconfig.engine.json')], { stdio: 'inherit' })
 const walk = (dir) => readdirSync(dir).flatMap((f) => { const p = join(dir, f); return statSync(p).isDirectory() ? walk(p) : [p] })

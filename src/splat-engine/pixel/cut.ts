@@ -12,8 +12,9 @@ import { paintTable, type PaintTable } from './paint.ts'
  * Its big arrays can be moved between threads rather than copied (`pixelSceneBuffers`).
  */
 export interface PixelScene {
-  /** How many surfels there are; the first `solid` of them are solid surfaces and the rest glass. */
+  /** How many surfels there are. */
   count: number
+  /** How many of them are solid surfaces: the first `solid`; the rest are glass. */
   solid: number
   /** The surfels' records. @internal */
   data: Float32Array
@@ -41,8 +42,9 @@ export interface PixelCutSource {
   make(spacing: number): Built
   /** The compiled description: its parts say what is glass, its shapes cast the lamps' shadows, and its water and windows are drawn. */
   compiled?: CompiledScene
-  /** The scene's pose at a time and how long its loop is: bones the pose never moves are the ones whose shapes stand still. */
+  /** The scene's pose at a time: bones the pose never moves are the ones whose shapes stand still (and cast the lamps' shadows). */
   pose?(sk: Skeleton, t: number): void
+  /** How long the scene's loop is, in seconds: `pose` is looked at across it. */
   loop?: number
 }
 

@@ -223,12 +223,17 @@ export interface WaterInfo {
 
 /** What a loose thing is made of, as the stage takes it: blobs in their rest pose, the bones that carry them, and how much each glows (a byte a blob). An engine `Actor` is one. */
 export interface LooseActor {
+  /** The blobs in their rest pose: centers and scales (three numbers each), turns (four), colors (three, linear 0 to 1) and opacities. */
   blobs: { count: number; center: ArrayLike<number>; scale: ArrayLike<number>; quat: ArrayLike<number>; color: ArrayLike<number>; opacity: ArrayLike<number> }
+  /** Each blob's four bones and their weights; a blob is carried whole by its heaviest bone. */
   skin: { joints: ArrayLike<number>; weights: ArrayLike<number> }
+  /** The bones' skin matrices as they stand now, sixteen numbers a bone. */
   skeleton: { matrix: ArrayLike<number> }
+  /** How much each blob glows, a byte a blob (0 to 255); left out, none does. */
   glow?: ArrayLike<number>
-  /** Weather (clouds, rain, snow) and what lies on the scene: these glow only to keep their own color, so they give no light. */
+  /** Weather (clouds, rain, snow): it glows only to keep its own color, so it gives no light. */
   weather?: boolean
+  /** What lies on the scene (snow lying): it glows only to keep its own color, and is read afresh less often. */
   lies?: boolean
   /** How many times its blobs' own size each is drawn (1 when left out). */
   grow?: number

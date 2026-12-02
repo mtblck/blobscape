@@ -78,6 +78,10 @@ stage.setPixels(scene.look, 4)                 // the scene's palette and look, 
 
 The package README shows the rest of the stage: water, fire and weather actors, time of day and other looks.
 
+The same description can also be drawn by the pixel renderer, `@blobscape/engine/pixel` (new, likely to change):
+`cutPixelScene` cuts it into hard surfels and a `PixelStage` lights and paints it a pixel at a time, which is where
+`ramp`, `glass` and `keeps` show best. The README's "The pixel renderer" has a working example.
+
 ## The fields of a description
 
 | Field | Required | What it is, and its limits |
