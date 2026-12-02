@@ -21,12 +21,14 @@ import { WeatherControls } from './styles/SceneControls.tsx'
 import { described, type Diorama } from './diorama/scenes.ts'
 import { download, frameOf, loopOf, pictureOf, type NextExportChoice } from './diorama/exportNext.ts'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
-import { AUTOSAVE_MS, fileName, fileText, newId, newestFirst, openShelf, readFile, type SavedScene, type Shelf } from './creator/store.ts'
+import { AUTOSAVE_MS, cleanName, copyName, fileName, fileText, newId, newestFirst, openShelf, readFile, renamed, type SavedScene, type Shelf } from './creator/store.ts'
+import { isLink, linkFor, readLink } from './creator/link.ts'
+import { PACKS, packAdded } from './creator/packs.ts'
 import { clock, lampAdded, lampChanged, lampLights, lampRemoved, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
 import { MAX_PROJECT_LAMPS, PlacedPoser, SIZE_RANGE, compileProject, projectDark, type ProjectLight, type SceneProject } from '../splat-engine/project.ts'
 import { PIXEL_STYLES, PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, type JoinedScene, type PixelPlayer, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { added, cardsFound, groundOf, heightAt, landSwapped, liftOn } from './creator/adding.ts'
-import { begin, copied, did, moved, onGround, redo, removed, sized, turned, undo, type History } from './creator/arrange.ts'
+import { CARDS, added, cardsFound, groundOf, heightAt, landSwapped, liftOn } from './creator/adding.ts'
+import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, stepFor, turned, undo, wrapTurn, type History } from './creator/arrange.ts'
 import { creatureMove, creatureSize, isCreature, libraryProp } from './creator/library.ts'
 import { isModel } from './creator/models.ts'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
@@ -54,6 +56,7 @@ const MODES: Mode<CreatorMode>[] = [
 /** The hours the Light tab offers. */
 const HOURS = [{ hour: 6.5, label: 'Dawn' }, { hour: 9, label: 'Morning' }, { hour: 12, label: 'Noon' }, { hour: 15, label: 'Afternoon' }, { hour: 18.5, label: 'Dusk' }, { hour: 22, label: 'Night' }]
 const DEG = Math.PI / 180
+const CARD_BY_ID = new Map(CARDS.map((e) => [e.id, e]))
 const srgb = (c: readonly number[]): Vec3 => (Math.max(c[0], c[1], c[2]) > 1 ? [c[0] / 255, c[1] / 255, c[2] / 255] : [c[0], c[1], c[2]])
 
 /** Whether a prop is written as a description: cut once where it was written and set down by the page. */
@@ -352,7 +355,7 @@ export function SceneCreatorNext() {
     st.setView({ zoom })
   }, [style, size, zoom])
 
-  const open = (o: Opened) => {
+  const open = (o: Opened, hash = '') => {
     fresh.current = true
     setOpened(o)
     setHist(o.kind === 'project' ? begin(o.project) : undefined)
@@ -362,7 +365,7 @@ export function SceneCreatorNext() {
     url.searchParams.delete('scene'); url.searchParams.delete('land'); url.searchParams.delete('project')
     const [k, v] = queryFor(o)
     url.searchParams.set(k, v)
-    history.replaceState(history.state, '', url.pathname + url.search)
+    history.replaceState(history.state, '', url.pathname + url.search + hash)
   }
 
   // a ring on the picture at the picked prop's foot, where it stands or is being dragged to
@@ -400,20 +403,74 @@ export function SceneCreatorNext() {
   const [choice, setChoice] = useState<NextExportChoice>({ kind: 'mp4', fps: 24, side: 1080 })
   const stopExport = useRef(false)
   const savedId = opened.kind === 'project' && 'saved' in opened.from ? opened.from.saved : undefined
+  /**
+   * Opens a scene shared as a link (#386): unkept, as an opened scene is, until its first edit keeps it here. The link
+   * stays in the address until then, so a reload opens it again.
+   */
+  const openLink = async (hash: string) => {
+    const { project: p, problems } = await readLink(hash)
+    if (!p) { setNote(`That link does not hold a scene this page can open: ${problems.slice(0, 2).join('; ')}`); return false }
+    open({ kind: 'project', from: { land: typeof p.land === 'string' ? p.land : START_LANDS[0].id }, project: p }, hash)
+    setNote(`Opened ${p.name} from its link. Change anything and it is kept in this browser.`)
+    return true
+  }
+  // a shared link pasted into the address while the page is open
+  useEffect(() => {
+    const on = () => { if (isLink(location.hash)) void openLink(location.hash) }
+    addEventListener('hashchange', on)
+    return () => removeEventListener('hashchange', on)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // the shelf, once the page is in the browser; then what the address asks for, a shared link, or the scene open last
   useEffect(() => {
     let gone = false
+    const linked = isLink(location.hash) ? location.hash : undefined
+    if (linked) void openLink(linked)
     openShelf().then(async (sh) => {
       if (gone) return
       setShelf(sh ?? null)
       if (!sh) return
       setSavedList(newestFirst(await sh.list()))
-      const id = new URLSearchParams(location.search).get('project')
-      const kept = id ? await sh.get(id) : undefined
+      const q = new URLSearchParams(location.search), asked = q.get('project')
+      const id = linked ? undefined : asked ?? (q.has('scene') || q.has('land') ? undefined : await sh.last().catch(() => undefined))
+      const kept = id ? await sh.get(id).catch(() => undefined) : undefined
       if (kept && !gone) open({ kind: 'project', from: { saved: kept.id }, project: kept.project })
+      else if (asked && !gone) setNote('That saved scene is not in this browser.')
     }, () => setShelf(null))
     return () => { gone = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  const refreshList = async () => { try { setSavedList(newestFirst((await shelf?.list()) ?? [])) } catch { /* the list stays as it was */ } }
+  const openSaved = (sv: SavedScene) => {
+    open({ kind: 'project', from: { saved: sv.id }, project: sv.project })
+    void shelf?.setLast(sv.id).catch(() => undefined)
+  }
+  /** Renames a kept scene: the open one as an edit (so it can be undone), another on the shelf. */
+  const [renaming, setRenaming] = useState<string>()
+  const renameSaved = async (sv: SavedScene, name: string) => {
+    setRenaming(undefined)
+    const n = cleanName(name)
+    if (!n || n === sv.project.name) return
+    if (sv.id === savedId && project) { edit(renamed(project, n)); setNote(`Renamed to ${n}.`); return }
+    try { await shelf?.put({ ...sv, updated: Date.now(), project: renamed(sv.project, n) }); await refreshList(); setNote(`Renamed to ${n}.`) } catch { setNote('This browser would not keep the new name.') }
+  }
+  /** A copy of a kept scene, kept under a new id and a name of its own; the open one as it stands now. */
+  const copySaved = async (sv: SavedScene) => {
+    const from = sv.id === savedId && project ? project : sv.project
+    const name = copyName(from.name, savedList.map((x) => x.project.name))
+    try { await shelf?.put({ id: newId(), updated: Date.now(), project: { ...from, name }, picture: sv.picture }); await refreshList(); setNote(`Copied as ${name}.`) } catch { setNote('This browser would not keep the copy.') }
+  }
+  // a link to the scene, packed into the address after `#`, so nothing is stored anywhere
+  const [linking, setLinking] = useState<{ url?: string; why?: string }>()
+  useEffect(() => setLinking(undefined), [project])
+  const copyLink = async () => {
+    if (!project) return
+    const { hash, why } = await linkFor(project)
+    if (!hash) { setLinking({ why }); setExportNote(why ?? ''); return }
+    const url = `${location.origin}${location.pathname}?engine=new${hash}`
+    setLinking({ url })
+    try { await navigator.clipboard.writeText(url); setExportNote('Copied a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') } catch { setExportNote('Here is a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') }
+  }
   useEffect(() => {
     // nothing is kept until a scene has been changed
     if (!shelf || !project || !hist || (!savedId && !hist.past.length)) return
@@ -593,7 +650,19 @@ export function SceneCreatorNext() {
 
   const p = project && picked !== undefined ? project.props[picked] : undefined
   const items = shown.items
-  const found = useMemo(() => cardsFound(query), [query])
+  const [pack, setPack] = useState<string>()
+  const packOn = PACKS.find((k) => k.id === pack)
+  const found = useMemo(() => cardsFound(query, packOn ? packOn.items.map((id) => CARD_BY_ID.get(id)!).filter(Boolean) : CARDS), [query, packOn])
+  /** Sets the whole of a pack down round the middle of the view, in one step to undo. */
+  const addPack = () => {
+    if (!project || !packOn) return
+    const middle = dropSpot()
+    const next = packAdded(project, packOn, middle, (x, z) => heightAt(ground, x, z, middle[1]))
+    if (next === project) { setNote(`The ${packOn.name.toLowerCase()} pack has ${packOn.items.length} props, more than this scene has room for: delete some first.`); return }
+    edit(next)
+    setPicked(undefined)
+    setNote(`Set down the ${packOn.name.toLowerCase()} pack: ${packOn.items.length} props.`)
+  }
   const status = failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
 
   const view = (
@@ -623,8 +692,15 @@ export function SceneCreatorNext() {
                     {savedList.map((sv) => (
                       <li key={sv.id} className="flex items-center gap-2 text-sm">
                         {sv.picture && <img src={sv.picture} alt="" width={48} height={36} className="h-9 w-12 rounded object-cover" />}
-                        <button type="button" className={`min-w-0 flex-1 cursor-pointer truncate text-left underline ${sv.id === savedId ? 'font-semibold text-ink' : 'text-ink-soft'}`} onClick={() => open({ kind: 'project', from: { saved: sv.id }, project: sv.project })}>{sv.project.name}</button>
-                        <Button small onClick={async () => { try { await shelf?.remove(sv.id); setSavedList(newestFirst((await shelf?.list()) ?? [])) } catch { /* still listed */ } }}>Delete</Button>
+                        {renaming === sv.id
+                          ? <input type="text" autoFocus defaultValue={sv.project.name} maxLength={80} aria-label={`New name for ${sv.project.name}`} data-testid="creator-next-rename-input"
+                              className="min-w-0 flex-1 rounded-lg border border-line bg-paper px-2 py-1 text-sm text-ink"
+                              onKeyDown={(ev) => { if (ev.key === 'Enter') void renameSaved(sv, ev.currentTarget.value); if (ev.key === 'Escape') { ev.stopPropagation(); setRenaming(undefined) } }}
+                              onBlur={(ev) => void renameSaved(sv, ev.currentTarget.value)} />
+                          : <button type="button" className={`min-w-0 flex-1 cursor-pointer truncate text-left underline ${sv.id === savedId ? 'font-semibold text-ink' : 'text-ink-soft'}`} onClick={() => openSaved(sv)}>{sv.project.name}</button>}
+                        <Button small onClick={() => setRenaming(sv.id)}>Rename</Button>
+                        <Button small onClick={() => void copySaved(sv)}>Copy</Button>
+                        <Button small onClick={async () => { try { await shelf?.remove(sv.id); await refreshList() } catch { /* still listed */ } }}>Delete</Button>
                       </li>
                     ))}
                   </ul>
@@ -653,6 +729,16 @@ export function SceneCreatorNext() {
                   </label>
                   <p className="mt-1 text-xs text-ink-faint">A tap sets one down where the middle of the view meets the land. A land swaps what everything stands on.</p>
                 </div>
+                <div>
+                  <h2 className="mb-2 text-sm font-semibold text-ink">Packs</h2>
+                  <div className="flex flex-wrap gap-1.5" data-testid="creator-next-packs">
+                    <Chip small active={!packOn} onClick={() => setPack(undefined)}>Everything</Chip>
+                    {PACKS.map((k) => <Chip key={k.id} small active={pack === k.id} onClick={() => setPack(k.id)}>{k.name}</Chip>)}
+                  </div>
+                  {packOn && <p className="mt-1 text-xs text-ink-faint">{packOn.about}.</p>}
+                  {packOn && <div className="mt-2"><Button small disabled={!project} onClick={addPack} data-testid="creator-next-pack-add">Set the whole pack down</Button></div>}
+                </div>
+                {!found.length && <p className="text-sm text-ink-soft">Nothing {packOn ? `in the ${packOn.name.toLowerCase()} pack` : 'in the library'} matches “{query}”.</p>}
                 {found.map((g) => (
                   <div key={g.id}>
                     <h2 className="mb-2 text-sm font-semibold text-ink">{g.name}</h2>
@@ -792,6 +878,13 @@ export function SceneCreatorNext() {
                   </div>
                   <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather. It opens here and in today's Scene Creator.</p>
                 </div>
+                <div className="grid gap-2">
+                  <h2 className="text-sm font-semibold text-ink">A link to the scene</h2>
+                  <div><Button small disabled={!project} onClick={() => void copyLink()} data-testid="creator-next-link">Copy a link</Button></div>
+                  {linking?.url && <input type="text" readOnly value={linking.url} aria-label="Link to this scene" onFocus={(e) => e.currentTarget.select()} data-testid="creator-next-link-url" className="block w-full rounded-lg border border-line bg-paper px-2 py-1 text-xs text-ink" />}
+                  {linking?.why && <p className="text-xs text-ink-soft">{linking.why}</p>}
+                  <p className="text-xs text-ink-faint">The link holds the whole scene in the address, so nothing is sent or stored anywhere. Your own models can only go in a file.</p>
+                </div>
                 <p role="status" className="text-xs text-ink-faint empty:hidden" data-testid="creator-next-export-note">{exporting !== undefined ? `Drawing the loop: ${Math.round(exporting * 100)}%` : exportNote}</p>
               </div>
             ),
@@ -821,6 +914,20 @@ export function SceneCreatorNext() {
         if ((ev.target as HTMLElement).closest('input[type=text], input[type=search], textarea')) return
         if ((ev.ctrlKey || ev.metaKey) && /^[zy]$/i.test(ev.key)) { ev.preventDefault(); setHist((h) => (h ? (ev.key.toLowerCase() === 'y' || ev.shiftKey ? redo(h) : undo(h)) : h)) }
         if (project && picked !== undefined && (ev.key === 'Delete' || ev.key === 'Backspace') && ev.target === box.current) { edit(removed(project, picked)); setPicked(undefined) }
+        // arrows move the picked prop as the view looks, [ and ] turn it: a step to undo a press
+        const st = stage.current, pp = project && picked !== undefined ? project.props[picked] : undefined
+        if (st && pp && project && picked !== undefined && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !(ev.target as HTMLElement).closest('input, select, textarea, [role=tab], [role=slider]')) {
+          const v = st.view, o = { ...shown.orbit, target: v.target, azimuth: v.azimuth, elevation: v.elevation, distance: shown.orbit.distance / v.zoom }
+          const way = arrowWay(ev.key, o)
+          if (way) {
+            ev.preventDefault()
+            const step = stepFor(o, ev.shiftKey), x = pp.at[0] + way[0] * step, z = pp.at[2] + way[1] * step
+            edit(moved(project, picked, [x, heightAt(ground, x, z, pp.at[1]) + liftOn(ground, pp), z]))
+          } else if (ev.key === '[' || ev.key === ']') {
+            ev.preventDefault()
+            edit(turned(project, picked, wrapTurn(pp.turn + (ev.key === ']' ? 1 : -1) * (ev.shiftKey ? 5 : 15))))
+          }
+        }
         if (ev.key === 'Escape') setPicked(undefined)
       }}>
       <div className="flex min-w-0 flex-none items-center gap-x-4 px-4 py-1.5 lg:py-2.5">

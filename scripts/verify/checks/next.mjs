@@ -1,0 +1,209 @@
+// The pages on the new pixel renderer (#507, #508): Diorama and Scene Creator with `?engine=new`.
+
+/** In the page: draw the moment `t`, keep the picture as `window.__last`, and say how much of it is scene and how bright it is. */
+function grabIn({ t, hook, view }) {
+  {
+    const h = window[hook]
+    h.draw(t)
+    const px = h.read()
+    const c = document.querySelector(`[data-testid=${view}] canvas`)
+    const w = c.width, hh = c.height
+    window.__last = { w, h: hh, px }
+    // the backdrop is a gradient top to bottom: a pixel unlike both ends of its own row is scene
+    let scene = 0, light = 0
+    const colors = new Set()
+    for (let y = 0; y < hh; y++) {
+      const l = y * w * 4, r = (y * w + w - 1) * 4
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4
+        const dl = Math.abs(px[i] - px[l]) + Math.abs(px[i + 1] - px[l + 1]) + Math.abs(px[i + 2] - px[l + 2])
+        const dr = Math.abs(px[i] - px[r]) + Math.abs(px[i + 1] - px[r + 1]) + Math.abs(px[i + 2] - px[r + 2])
+        if (dl > 40 && dr > 40) scene++
+        light += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]
+        if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+      }
+    }
+    return { w, h: hh, scene: scene / (w * hh), light: light / (w * hh * 255), colors: colors.size }
+  }
+}
+
+/** In the page: the share of pixels where `window.__last` differs from the picture kept as `window[name]` (all of them when the sizes differ). */
+function differIn(name) {
+  {
+    const a = window.__last, b = window[name]
+    if (!a || !b) return -1
+    if (a.w !== b.w || a.h !== b.h) return 1
+    let n = 0
+    for (let i = 0; i < a.px.length; i += 4) if (Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2]) > 12) n++
+    return n / (a.w * a.h)
+  }
+}
+
+const pct = (x) => `${(x * 100).toFixed(1)}%`
+
+export default [
+  {
+    name: 'diorama-next',
+    about: 'Diorama on the new pixel renderer: draws, one moment twice is one picture, four tabs on a phone, styles change the picture (engraving, woodcut and stipple too), night is darker than morning, the lighthouse starts at night, weather goes in the address',
+    entries: ['src/blobscape/DioramaNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      // four tabs on one line on a phone (nothing needs to be drawn for this)
+      {
+        const m = await open('/experiments/diorama/?engine=new&offscreen=1&scene=windmill&detail=standard', { viewport: { width: 412, height: 900 } })
+        const tabs = m.page.locator('section[aria-label=Options] [role=tab]')
+        await tabs.first().waitFor({ timeout: 60000 })
+        const names = (await tabs.allTextContents()).map((s) => s.trim())
+        const tops = await tabs.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)))
+        const wide = await m.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+        if (names.join() !== 'Scene,Style,Export,View' || new Set(tops).size !== 1 || !wide) fails.push(`diorama-next: tabs at 412 px ${JSON.stringify({ names, tops, wide })}`)
+        else ok('diorama-next: four tabs (Scene, Style, Export, View) on one line at 412 px, no sideways scroll')
+        await m.ctx.close()
+      }
+      // the lighthouse opens at night, and offers no "Scene's own"
+      {
+        const l = await open('/experiments/diorama/?engine=new&offscreen=1&scene=lighthouse&detail=standard', { viewport: { width: 1280, height: 900 } })
+        const time = l.page.getByTestId('diorama-next-time')
+        await time.waitFor({ state: 'attached', timeout: 60000 })
+        const value = await time.inputValue()
+        const labels = (await time.locator('option').allTextContents()).map((s) => s.trim())
+        if (value !== 'night' || labels.includes("Scene's own")) fails.push(`diorama-next: the lighthouse's time ${JSON.stringify({ value, labels })}`)
+        else ok(`diorama-next: the lighthouse starts at Night with no "Scene's own" (${labels.join(', ')})`)
+        await l.ctx.close()
+      }
+      const d = await open('/experiments/diorama/?engine=new&offscreen=1&scene=windmill&detail=standard', { viewport: { width: 1280, height: 900 } })
+      const p = d.page
+      const up = await p.waitForFunction(() => window.__dioramaNext?.ready, null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`diorama-next: never ready (status "${await p.getByTestId('diorama-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      const grab = (t) => p.evaluate(grabIn, { t, hook: '__dioramaNext', view: 'diorama-next-view' })
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      // a new cut has arrived (a time of day cuts again): the player is made afresh for it
+      const cutAgain = async (pick) => {
+        await p.evaluate(() => { window.__oldPlayer = window.__dioramaNext.player })
+        await pick()
+        return p.waitForFunction(() => window.__dioramaNext.player && window.__dioramaNext.player !== window.__oldPlayer && !document.querySelector('[data-testid=diorama-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      }
+      const settle = () => p.waitForTimeout(400)
+
+      // drawn, and not blank
+      const first = await grab(2)
+      if (!(first.scene > 0.08 && first.colors > 16)) fails.push(`diorama-next: the windmill looks blank ${JSON.stringify(first)}`)
+      else ok(`diorama-next: the windmill drawn at ${first.w} × ${first.h}, ${pct(first.scene)} of it scene, ${first.colors} colors`)
+      await keep('__once')
+      await grab(2)
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`diorama-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('diorama-next: one moment drawn twice is the same picture')
+
+      // styles: each changes the picture; the engravings regressed once to plain pixel art (their ink pass was dropped)
+      await p.getByRole('tab', { name: 'Style' }).click()
+      const styles = p.getByTestId('diorama-next-styles')
+      await grab(2); await keep('__pixel')
+      const byStyle = {}
+      for (const id of ['cel', 'engraving', 'woodcut', 'stipple', 'halftone']) {
+        await styles.selectOption(id)
+        await settle()
+        await grab(2)
+        byStyle[id] = await differ('__pixel')
+        if (id === 'engraving') await p.screenshot({ path: join(shots, 'blobscape-diorama-next-engraving.png') })
+      }
+      const flat = Object.entries(byStyle).filter(([, v]) => !(v > 0.1)).map(([k]) => k)
+      if (flat.length) fails.push(`diorama-next: these styles hardly change the pixel art picture ${JSON.stringify(byStyle)}`)
+      else ok(`diorama-next: every style tried changes the picture from pixel art (${Object.entries(byStyle).map(([k, v]) => `${k} ${pct(v)}`).join(', ')})`)
+      const address = await p.evaluate(() => location.search)
+      if (!/style=halftone/.test(address)) fails.push(`diorama-next: the style is not in the address (${address})`)
+      await styles.selectOption('pixel')
+      await settle()
+
+      // night is darker than morning
+      await p.getByRole('tab', { name: 'Scene' }).click()
+      const time = p.getByTestId('diorama-next-time')
+      const lightAt = async (id) => {
+        const came = await cutAgain(() => time.selectOption(id))
+        await settle()
+        return came ? (await grab(2)).light : NaN
+      }
+      const morning = await lightAt('morning'), night = await lightAt('night')
+      if (!(night < morning * 0.8)) fails.push(`diorama-next: night is not darker than morning ${JSON.stringify({ morning, night })}`)
+      else ok(`diorama-next: night (${night.toFixed(3)}) is darker than morning (${morning.toFixed(3)})`)
+      await cutAgain(() => time.selectOption(''))
+
+      // a weather picked goes in the address, and the scene is drawn under it
+      await p.getByTestId('diorama-next-weather').selectOption('weather:rain')
+      const kept = await p.waitForFunction(() => /[?&]weather=rain\b/.test(location.search), null, { timeout: 30000 }).then(() => true, () => false)
+      await settle()
+      const rain = await grab(2)
+      if (!kept) fails.push(`diorama-next: rain is not in the address (${await p.evaluate(() => location.search)})`)
+      else if (!(rain.scene > 0.05)) fails.push(`diorama-next: under rain the picture looks blank ${JSON.stringify(rain)}`)
+      else ok('diorama-next: rain picked goes in the address as weather=rain and the scene draws under it')
+
+      await p.screenshot({ path: join(shots, 'blobscape-diorama-next.png') })
+      await axe(p, 'diorama-next')
+    },
+  },
+  {
+    name: 'scene-creator-next',
+    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project',
+    entries: ['src/blobscape/SceneCreatorNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      // a coarse pointer starts on Standard detail, which software rendering can manage
+      const c = await open('/scene-creator/?engine=new&offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__creatorNext?.ready, null, { timeout: 400000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`scene-creator-next: never ready (status "${await p.getByTestId('creator-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      const grab = (t) => p.evaluate(grabIn, { t, hook: '__creatorNext', view: 'creator-next-view' })
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const count = () => p.evaluate(() => ({ props: window.__creatorNext.project()?.props.length ?? -1, pieces: window.__creatorNext.pieces }))
+      const mode = (name) => p.getByRole('tablist', { name: 'Scene Creator modes' }).getByRole('tab', { name }).click()
+
+      const first = await grab(1)
+      const start = await count()
+      if (!(first.scene > 0.08 && first.colors > 16 && start.props > 0 && start.pieces === start.props + 1)) fails.push(`scene-creator-next: the koi pond ${JSON.stringify({ ...first, ...start })}`)
+      else ok(`scene-creator-next: the koi pond opens as its land and ${start.props} props joined into one scene and drawn (${pct(first.scene)} scene, ${first.colors} colors)`)
+
+      // a prop from Props, then Undo takes it back
+      await mode('Props')
+      await p.getByTestId('creator-next-card-kit-boulder').click()
+      const added = await p.waitForFunction((n) => { const h = window.__creatorNext; return h.project()?.props.length === n + 1 && h.pieces === n + 2 }, start.props, { timeout: 300000 }).then(() => true, () => false)
+      await p.getByTestId('creator-next-undo').click()
+      const undone = await p.waitForFunction((n) => { const h = window.__creatorNext; return h.project()?.props.length === n && h.pieces === n + 1 }, start.props, { timeout: 120000 }).then(() => true, () => false)
+      if (!(added && undone)) fails.push(`scene-creator-next: add and undo ${JSON.stringify({ added, undone, now: await count() })}`)
+      else ok(`scene-creator-next: a boulder from Props makes ${start.props + 1} props, Undo takes it back to ${start.props}`)
+
+      // Turn on a picked prop changes the picture
+      await grab(1); await keep('__before')
+      await p.evaluate(() => window.__creatorNext.pick(0))
+      await mode('Arrange')
+      const turn = p.getByTestId('creator-next-picked').getByRole('slider', { name: 'Turn' })
+      await turn.waitFor({ timeout: 30000 })
+      const was = Number(await turn.inputValue())
+      await turn.fill(String(was > 0 ? was - 90 : was + 90))
+      await p.waitForTimeout(400)
+      await grab(1)
+      const turned = await differ('__before')
+      if (!(turned > 0.0005)) fails.push(`scene-creator-next: turning the first prop changed ${pct(turned)} of the picture`)
+      else ok(`scene-creator-next: turning the first prop by 90° changes ${pct(turned)} of the picture`)
+      await p.keyboard.press('Escape')
+
+      // a weather picked in Light goes in the project
+      await mode('Light')
+      await p.getByTestId('creator-next-weather').selectOption('weather:rain')
+      const rained = await p.waitForFunction(() => window.__creatorNext.project()?.light?.recipe?.weather === 'rain', null, { timeout: 30000 }).then(() => true, () => false)
+      if (!rained) fails.push(`scene-creator-next: rain is not in the project ${JSON.stringify(await p.evaluate(() => window.__creatorNext.project()?.light))}`)
+      else ok('scene-creator-next: rain picked in Light goes in the project')
+      await p.waitForTimeout(400)
+      const wet = await grab(1)
+      if (!(wet.scene > 0.05)) fails.push(`scene-creator-next: under rain the picture looks blank ${JSON.stringify(wet)}`)
+
+      await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next.png') })
+      await axe(p, 'scene-creator-next')
+    },
+  },
+]
