@@ -2400,6 +2400,9 @@ export class SurfelView {
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       gl.drawBuffers([gl.COLOR_ATTACHMENT0])
     }
+    // an engraving is made of the whole picture, so its ink comes after the water, the glass and the loose things
+    if (eg) drawInk()
+
     // what falls, simulated: over the lit picture, the water and the clouds, where the scene is not in front
     const fl = f.falling
     if (fl && fl.count > 0) {

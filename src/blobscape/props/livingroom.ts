@@ -397,11 +397,15 @@ function shelfBooks(rand: () => number, y: number, x0: number, x1: number, back:
 }
 
 /** How wide, tall and deep a cabin bookshelf is, and its shelves' heights. */
-const SHELF_W = 0.9, SHELF_H = 1.9, SHELF_D = 0.32, SHELF_BOARDS = [0.12, 0.56, 1.0, 1.44]
+const SHELF_W = 0.9, SHELF_D = 0.32, ALL_BOARDS = [0.12, 0.56, 1.0, 1.44]
 
-/** A tall pine bookshelf crowded with books of every color, some lying in stacks, with jars, a plant and a candle among them. */
-function cabinBookshelf(name: string, seed: number): PropDoc {
+/**
+ * A pine bookshelf crowded with books of every color, some lying in stacks, with jars, a plant and a candle among them:
+ * tall, with four shelves, or shorter with the lowest `shelves` of them (the things kept for a shelf it lacks are left out).
+ */
+function cabinBookshelf(name: string, seed: number, shelves = 4): PropDoc {
   const rand = seeded(seed), hw = SHELF_W / 2, back = -SHELF_D / 2
+  const SHELF_BOARDS = ALL_BOARDS.slice(0, shelves), SHELF_H = SHELF_BOARDS[shelves - 1] + 0.46
   const parts: PartDoc[] = [
     // the frame: sides, a crown on top, a plinth and a darker back
     ...[-1, 1].map((s): PartDoc => ({ shape: { kind: 'box', at: [s * (hw - 0.025), SHELF_H / 2, 0], half: [0.025, SHELF_H / 2, SHELF_D / 2] }, paint: BOARD })),
@@ -411,8 +415,8 @@ function cabinBookshelf(name: string, seed: number): PropDoc {
     ...SHELF_BOARDS.slice(1).map((y): PartDoc => ({ shape: { kind: 'box', at: [0, y - 0.015, 0], half: [hw - 0.04, 0.015, SHELF_D / 2 - 0.01] }, paint: BOARD })),
   ]
   // what stands among the books, a slot on some shelves
-  const tops = [...SHELF_BOARDS, SHELF_H - 0.0]
-  const things: { shelf: number; at: number; parts: (x: number, y: number) => PartDoc[]; w: number }[] = [
+  const tops = [...ALL_BOARDS, SHELF_H - 0.0]
+  const all: { shelf: number; at: number; parts: (x: number, y: number) => PartDoc[]; w: number }[] = [
     // a glass jar with a cork
     { shelf: 1, at: 0.12 + rand() * 0.2, w: 0.1, parts: (x, y) => [
       { shape: { kind: 'cylinder', at: [x, y, -0.02], height: 0.15, r: 0.042 }, glass: { see: 0.55, mirror: 0.4 }, paint: '#9cc4e4', noShadow: true },
@@ -437,9 +441,10 @@ function cabinBookshelf(name: string, seed: number): PropDoc {
       { shape: { kind: 'join', shapes: [{ kind: 'ball', at: [x, y + 0.13, 0], r: [0.08, 0.05, 0.08] }, { kind: 'sweep', path: [[x + 0.05, y + 0.12, 0.05], [x + 0.08, y + 0.05, 0.14], [x + 0.1, y - 0.2, 0.17], [x + 0.09, y - 0.38, 0.17]], r: 0.016 }, { kind: 'sweep', path: [[x - 0.05, y + 0.12, 0.05], [x - 0.09, y + 0.02, 0.15], [x - 0.1, y - 0.15, 0.17]], r: 0.016 }] }, paint: { kind: 'speckle', size: 0.03, colors: ['#3e6a3c', '#6e9a52', '#24402a'] }, noShadow: true },
     ] },
   ]
+  const things = all.filter((t) => t.shelf === 4 || t.shelf < shelves)
   for (const t of things) parts.push(...t.parts(t.at, tops[t.shelf]))
-  for (let k = 0; k < 4; k++) {
-    const y = SHELF_BOARDS[k], room = (k < 3 ? SHELF_BOARDS[k + 1] - 0.03 : SHELF_H - 0.0) - y
+  for (let k = 0; k < shelves; k++) {
+    const y = SHELF_BOARDS[k], room = (k < shelves - 1 ? SHELF_BOARDS[k + 1] - 0.03 : SHELF_H - 0.0) - y
     const gaps = things.filter((t) => t.shelf === k).map((t): [number, number] => [t.at - t.w / 2, t.at + t.w / 2])
     parts.push(...shelfBooks(rand, y, -hw + 0.055, hw - 0.055, back + 0.025, Math.min(room - 0.04, 0.36), gaps))
   }
@@ -447,6 +452,8 @@ function cabinBookshelf(name: string, seed: number): PropDoc {
 }
 export const CABIN_BOOKSHELF = cabinBookshelf('Cabin bookshelf', 7)
 export const CABIN_BOOKSHELF_2 = cabinBookshelf('Second cabin bookshelf', 19)
+/** The same bookshelf two shelves high, for under a window or beside a taller one. */
+export const CABIN_BOOKSHELF_LOW = cabinBookshelf('Low cabin bookshelf', 31, 2)
 
 // ---- the sofa ----
 
@@ -557,6 +564,7 @@ export const LIVING_ROOM_MADE: MadeProp[] = [
   { id: 'braided-rug', tags: ['thing'], kind: 'prop', about: 'An oval braided rug in reds, greens and cream', prop: BRAIDED_RUG },
   { id: 'cabin-bookshelf', tags: ['thing'], kind: 'prop', about: 'A tall pine bookshelf crowded with books of every color, some in stacks, with a jar, a plant, a candle and a basket among them', prop: CABIN_BOOKSHELF },
   { id: 'cabin-bookshelf-2', tags: ['thing'], kind: 'prop', about: 'A second pine bookshelf, its books and things in another order', prop: CABIN_BOOKSHELF_2 },
+  { id: 'cabin-bookshelf-low', tags: ['thing'], kind: 'prop', about: 'A low pine bookshelf two shelves high, crowded with books, with a candle among them and a basket and a trailing plant on top', prop: CABIN_BOOKSHELF_LOW },
   { id: 'red-sofa', tags: ['thing'], kind: 'prop', about: 'A deep red sofa with plump cushions, two pillows and a green plaid throw over one arm', prop: CABIN_SOFA },
   { id: 'coffee-table', tags: ['thing'], kind: 'prop', about: 'A low pine table set with a blue teapot, two mugs and an open book, with more books underneath', prop: COFFEE_TABLE },
   { id: 'log-basket', tags: ['thing'], kind: 'prop', about: 'A woven basket heaped with split logs and kindling', prop: LOG_BASKET },

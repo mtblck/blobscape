@@ -15,6 +15,8 @@ export const RUINED_LIBRARY: PropDoc = {
   doc: {
     name: 'Ruined library',
     loop: 14,
+    // cut a little coarser than the shared grid: with the cabin's bookshelves the scene passed the blobs a scene may have at Finest
+    grid: 1.05,
     light: { from: [0.35, 1, 0.75], ambient: 0.48, shadow: 0.5, bounce: 0.5 },
     palette: [
       '#1a1824', '#383444', '#5a5668', '#888294', '#b8b0bc', '#38221a', '#684028', '#9c6c3c',
@@ -514,8 +516,10 @@ export const WINDOW_PROJECT: SceneProject = {
   props: [
     { prop: 'rose-window', at: [0, 0.885, -0.176], turn: 0, size: 1 },
     { prop: 'desk-and-candle', at: [-0.484, -0.06, 0.836], turn: 0, size: 1 },
-    { prop: 'tall-bookshelf', at: [-0.924, 0, 0.084], turn: 0, size: 1 },
-    { prop: 'low-bookshelf', at: [0.95, 0, 0.084], turn: 0, size: 1 },
+    // the cabin's pine bookshelves, three quarters their size: a tall one and the low one (Matt, 2026-12-02; the two
+    // plain ones this scene began with, `tall-bookshelf` and `low-bookshelf`, stay in the library for scenes that hold them)
+    { prop: 'cabin-bookshelf', at: [-0.924, 0, 0.07], turn: 0, size: 0.76 },
+    { prop: 'cabin-bookshelf-low', at: [0.95, 0, 0.07], turn: 0, size: 0.76 },
     { prop: 'book-piles', at: [-0.087, -0.029, 0.5715], turn: 0, size: 1 },
     { prop: 'wall-tree', at: [0.814, -0.194, -0.0844], turn: 0, size: 1 },
     { prop: 'library-ferns', at: [-0.0425, -0.06, 0.8], turn: 0, size: 1 },
