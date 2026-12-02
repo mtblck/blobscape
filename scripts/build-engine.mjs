@@ -21,27 +21,16 @@ await build({
     sourcemap: true,
     minify: false,
     target: 'es2022',
-    // two doors, sharing the engine between them: the API, and the <blobscape-creature> element built on it
-    lib: { entry: { index: join(root, 'src/splat-engine/index.ts'), element: join(root, 'src/splat-engine/element.ts') }, formats: ['es'], fileName: (_format, name) => `${name}.js` },
-    rollupOptions: { external: (id) => id === 'three' || id.startsWith('three/') },
-  },
-})
-
-// the pixel renderer, its own door (`@blobscape/engine/pixel`): built apart so it stays one lean file of its own (a bare
-// WebGL 2 context and the arithmetic it needs) rather than reaching into the chunk the two doors above share
-await build({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  publicDir: false,
-  build: {
-    outDir: out,
-    emptyOutDir: false,
-    sourcemap: true,
-    minify: false,
-    target: 'es2022',
-    lib: { entry: { pixel: join(root, 'src/splat-engine/pixel/index.ts') }, formats: ['es'], fileName: (_format, name) => `${name}.js` },
-    rollupOptions: { external: (id) => id === 'three' || id.startsWith('three/'), output: { codeSplitting: false } },
+    // three doors, one build, so what two of them use is one shared chunk that both import (one copy of the scene compiler,
+    // the cutter and Skeleton, and one class of each for `instanceof`): the API, the <blobscape-creature> element built on
+    // it, and the pixel renderer (`@blobscape/engine/pixel`), which reaches no three.js, nor does any chunk it imports
+    // (scripts/engine-package.test.mjs walks them)
+    lib: {
+      entry: { index: join(root, 'src/splat-engine/index.ts'), element: join(root, 'src/splat-engine/element.ts'), pixel: join(root, 'src/splat-engine/pixel/index.ts') },
+      formats: ['es'],
+      fileName: (_format, name) => `${name}.js`,
+    },
+    rollupOptions: { external: (id) => id === 'three' || id.startsWith('three/'), output: { chunkFileNames: 'chunks/[name]-[hash].js' } },
   },
 })
 
@@ -54,4 +43,5 @@ for (const f of walk(join(out, 'types')).filter((f) => f.endsWith('.d.ts'))) {
 const kb = (f) => `${Math.round(statSync(join(out, f)).size / 1024)} kB`
 // and the element as one file with three.js inside, for a plain script tag
 await buildElement(out)
-console.log(`@blobscape/engine built: ${readdirSync(out).filter((f) => f.endsWith('.js')).map((f) => `dist/${f} ${kb(f)}`).join(', ')}`)
+const built = walk(out).filter((f) => f.endsWith('.js')).map((f) => f.slice(out.length + 1))
+console.log(`@blobscape/engine built: ${built.map((f) => `dist/${f} ${kb(f)}`).join(', ')}`)

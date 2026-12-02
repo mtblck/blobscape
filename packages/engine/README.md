@@ -219,7 +219,7 @@ Props and lands carry `tags` from one fixed list (`TAGS`): what a thing is, for 
 
 > New in this release and likely to change: its names and settings may move between minor versions.
 
-`@blobscape/engine/pixel` is a second renderer for sharp pixel art: a scene is cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art's pixels, and lit and painted a pixel at a time. It is its own entry, one file, so a page that only wants it pays for it alone.
+`@blobscape/engine/pixel` is a second renderer for sharp pixel art: a scene is cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art's pixels, and lit and painted a pixel at a time. It is its own entry and needs no three.js; what it shares with the main entry (the scene compiler, the cutter, `Skeleton`) is one copy in shared chunks, so an app that uses both loads that code once.
 
 ```ts
 import type { SceneDoc } from '@blobscape/engine'

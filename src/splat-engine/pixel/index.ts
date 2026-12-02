@@ -13,7 +13,7 @@
  * the passes and shaders (renderer.ts `SurfelView`), the grade's arithmetic (grade.ts). A `PixelScene`'s fields marked
  * internal are theirs, and are left out of the package's types. Features are added there and reach pages only as settings on the stage.
  *
- * In the package it is its own entry, `@blobscape/engine/pixel` (one file, no three.js), apart from the main entry
+ * In the package it is its own entry, `@blobscape/engine/pixel` (no three.js; the code it shares with the main entry is built into shared chunks), apart from the main entry
  * (`splat-engine/index.ts`): new in this release, and likely to change.
  */
 export { PixelStage, DEFAULT_LIGHT, DEFAULT_LOOK, type PixelAurora, type PixelClouds, type PixelFalling, type PixelInfo, type PixelLight, type PixelLook, type PixelPlayer, type PixelView, type PixelWeather } from './stage.ts'

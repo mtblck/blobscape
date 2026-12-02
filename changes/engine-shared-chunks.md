@@ -1,0 +1,1 @@
+Engine: `@blobscape/engine/pixel` and the main entry now share their engine code in common chunks instead of each carrying a copy, so the package is about 430 kB smaller and a class from one entry is the same class in the other; the pixel entry still needs no three.js.
