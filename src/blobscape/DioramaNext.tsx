@@ -37,6 +37,8 @@ const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** Detail: how many times finer than the old page's Finest the scene is cut, each way. */
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }, { id: 'finest', label: 'Finest', by: 3 }] as const
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+/** How much further apart (or nearer) two fingers come for one step of zoom. */
+const PINCH_STEP = 1.4
 /** Half the field of view the old page's camera has, so a scene starts framed as it does there. */
 const HALF_FOV = (20 * Math.PI) / 180
 /** The styles in the order the tab lists them, under a heading each. */
@@ -72,7 +74,7 @@ export function DioramaNext() {
   const [theme, setTheme] = useState(() => PALETTES.find((x) => x.id === params.get('palette'))?.id ?? 'none')
   const [themeBy, setThemeBy] = useState(1)
   const [zoom, setZoom] = useState(1)
-  const [drag, setDrag] = useState<'pan' | 'turn'>('pan')
+  const [drag, setDrag] = useState<'pan' | 'turn'>('turn')
   const [playing, setPlaying] = useState(!offscreen && !calm)
   const [picking, setPicking] = useState(false)
   // the light, as the visitor has changed it from what the style and the scene start it at
@@ -227,17 +229,48 @@ export function DioramaNext() {
     else { setWeather(key === 'weather' ? (id as WeatherId | undefined) : undefined); setClouds(key === 'clouds' ? (id as CloudId | undefined) : undefined); setWind(undefined) }
   }
 
-  // drag slides the view (or turns it), the wheel zooms in whole steps, a tap lands a drop on the water
-  const held = useRef<{ x: number; y: number; moved: number } | undefined>(undefined)
+  // A drag turns the view freely (or slides it: the View tab's choice, and Shift or the right button does the other);
+  // two fingers pinch to zoom and slide it; the wheel zooms; a tap lands a drop on the water.
+  const fingers = useRef(new Map<number, { x: number; y: number }>())
+  const held = useRef({ moved: 0, other: false, apart: 0 })
+  const twoOf = () => { const [a, b] = [...fingers.current.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.hypot(a.x - b.x, a.y - b.y) } }
+  const onDown = (e: React.PointerEvent) => {
+    if (!fingers.current.size) held.current = { moved: 0, other: e.shiftKey || e.button === 2, apart: 0 }
+    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (fingers.current.size === 2) { held.current.apart = twoOf().apart; held.current.moved = 99 }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
   const onMove = (e: React.PointerEvent) => {
-    const st = stage.current
-    if (!held.current || !st) return
-    const dx = e.clientX - held.current.x, dy = e.clientY - held.current.y
-    held.current = { x: e.clientX, y: e.clientY, moved: held.current.moved + Math.abs(dx) + Math.abs(dy) }
-    if (drag === 'pan') st.pan(dx, dy)
+    const st = stage.current, was = fingers.current.get(e.pointerId)
+    if (!was || !st) return
+    if (fingers.current.size >= 2) {
+      const before = twoOf()
+      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const now = twoOf()
+      st.pan(now.x - before.x, now.y - before.y)
+      // zoom goes in whole steps: one each time the fingers have come that much further apart, or nearer
+      const by = now.apart / Math.max(1, held.current.apart)
+      if (by > PINCH_STEP) { zoomBy(1); held.current.apart = now.apart } else if (by < 1 / PINCH_STEP) { zoomBy(-1); held.current.apart = now.apart }
+      return
+    }
+    const dx = e.clientX - was.x, dy = e.clientY - was.y
+    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    held.current.moved += Math.abs(dx) + Math.abs(dy)
+    if ((drag === 'pan') !== held.current.other) st.pan(dx, dy)
     else { const v = st.view; st.setView({ azimuth: (v.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, v.elevation + dy * 0.3)) }) }
   }
+  const onUp = (e: React.PointerEvent, tap: boolean) => {
+    if (!fingers.current.delete(e.pointerId)) return
+    if (tap && !fingers.current.size && held.current.moved < 5) stage.current?.drop(e.clientX, e.clientY)
+  }
   const zoomBy = (way: 1 | -1) => setZoom((z) => ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0) + way))])
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const wheel = (e: WheelEvent) => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1) }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
   const reset = () => { const o = diorama.views[0].orbit; stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation }); setZoom(1) }
 
   const lit = style.light !== null
@@ -263,12 +296,12 @@ export function DioramaNext() {
             ref={box}
             data-testid="diorama-next-view"
             className="absolute inset-0 touch-none overflow-hidden bg-black"
-            style={{ cursor: drag === 'pan' ? 'grab' : 'ew-resize' }}
-            onPointerDown={(e) => { held.current = { x: e.clientX, y: e.clientY, moved: 0 }; e.currentTarget.setPointerCapture(e.pointerId) }}
+            style={{ cursor: 'grab' }}
+            onPointerDown={onDown}
             onPointerMove={onMove}
-            onPointerUp={(e) => { if (held.current && held.current.moved < 5) stage.current?.drop(e.clientX, e.clientY); held.current = undefined }}
-            onPointerCancel={() => { held.current = undefined }}
-            onWheel={(e) => zoomBy(e.deltaY < 0 ? 1 : -1)}
+            onPointerUp={(e) => onUp(e, true)}
+            onPointerCancel={(e) => onUp(e, false)}
+            onContextMenu={(e) => e.preventDefault()}
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={diorama.about} role="img" />
             {failed && (
@@ -371,11 +404,11 @@ export function DioramaNext() {
                   </div>
                   <Field label="Dragging">
                     <div className="flex flex-wrap gap-1.5">
-                      <Chip small active={drag === 'pan'} onClick={() => setDrag('pan')}>Slides the view</Chip>
                       <Chip small active={drag === 'turn'} onClick={() => setDrag('turn')}>Turns it freely</Chip>
+                      <Chip small active={drag === 'pan'} onClick={() => setDrag('pan')}>Slides the view</Chip>
                     </div>
                   </Field>
-                  {drag === 'turn' && <p className="text-xs text-ink-faint">Fine detail shimmers while the view turns freely: every surface lands on new pixels at each angle. Sliding the view and turning in steps hold still.</p>}
+                  <p className="text-xs text-ink-faint">Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
                 </div>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
               </div>

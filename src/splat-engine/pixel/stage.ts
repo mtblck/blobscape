@@ -239,6 +239,8 @@ export class PixelStage {
     this.checks = 3
     this.hostLights = undefined
     this.hostDim = [1, 1, 1]
+    // loose things belong to the scene that was on show: another scene starts with none until its player hands its own over
+    if (!keepView) { this.extras = []; this.loose = new Float32Array(0) }
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
     this.dirty = true
@@ -483,6 +485,11 @@ export class PixelStage {
       this.changed.clear()
       v.setLoose(this.loose, rows * LOOSE_ROW, sent)
       this.state.loose = shown
+    } else if (this.state.loose) {
+      // nothing loose any more (a scene left with snow lying, for one with no weather): the renderer is told so,
+      // or it goes on drawing the last loose things it was sent, still where they were
+      v.setLoose(this.loose, 0)
+      this.state.loose = 0
     }
     // the water moves on by the real time since the last frame while the scene plays (a check steps it itself)
     const wi = this.scene?.water, fall = o.weather && o.weather.amount > 0 ? o.weather : undefined
