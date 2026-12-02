@@ -12,12 +12,13 @@ import type { MadeProp } from './garden.ts'
 /**
  * What the library is made of (named materials, docs/scene-descriptions.md rule 18), shared by the props that use them.
  * Each paint is as it was; `ramp` is the shade and full-light color the new pixel renderer leans it to, for a room at
- * dawn: violet shade and a warm low sun. The tree's blossoming crown, the books and the glass have none.
+ * dawn: violet shade and a warm low sun. The flagstones, the tree's blossoming crown, the books and the glass have none:
+ * a ramp takes one hue, and the moss between the flags would go brown.
  */
 const STONE_RAMP: [string, string] = ['#2a2448', '#f4caa0']
 const GREEN_RAMP: [string, string] = ['#14363e', '#c4d478']
 const WOOD_RAMP: [string, string] = ['#3e1a2c', '#f0a868']
-const FLAGSTONE: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'bricks', size: [0.34, 0.3], colors: ['#5a5668', '#888294', '#5a5668', '#383444', '#225044'], line: '#14302c' }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#383444', '#5a5668', '#1a1824'] } }, ramp: STONE_RAMP }
+const FLAGSTONE: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'bricks', size: [0.34, 0.3], colors: ['#5a5668', '#888294', '#5a5668', '#383444', '#225044'], line: '#14302c' }, side: { kind: 'bands', axis: 'y', size: 0.07, colors: ['#383444', '#5a5668', '#1a1824'] } } }
 const RUIN_WALL: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'patches', size: 0.1, colors: ['#3a7c5c', '#888294'] }, side: { kind: 'bricks', size: [0.2, 0.1], colors: ['#888294', '#5a5668', '#888294', '#b8b0bc'], line: '#383444' } }, ramp: STONE_RAMP }
 const OLD_WALL: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'patches', size: 0.12, colors: ['#3a7c5c', '#888294', '#225044'] }, side: { kind: 'bricks', size: [0.24, 0.12], colors: ['#5a5668', '#888294', '#5a5668', '#383444'], line: '#1a1824' }, under: '#1a1824' }, ramp: STONE_RAMP }
 const FALLEN_STONE: MaterialDoc = { paint: { kind: 'faces', top: { kind: 'patches', size: 0.08, colors: ['#888294', '#b8b0bc', '#3a7c5c'] }, side: '#5a5668', under: '#1a1824' }, ramp: STONE_RAMP }
