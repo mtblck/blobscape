@@ -141,6 +141,8 @@ export interface Lighting {
   haze?: { color: Vec3; from: number; to: number; at: number }
   /** The point the sun's shadow map is laid about (moved onto its own texels, so shadows do not swim); left out, the world's origin. */
   sunAt?: Vec3
+  /** How many texels the sun's shadow map is across (2048 left out): fewer costs a slow graphics card less and gives coarser shadows. */
+  sunSize?: number
 }
 
 /** A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen. */
@@ -2307,6 +2309,8 @@ export class SurfelView {
   private standA = new Float32Array(MAX_STAND_INS * 4)
   private standB = new Float32Array(MAX_STAND_INS * 4)
   private standCount = 0
+  /** How many texels across the sun's shadow map is just now. */
+  private sunSize = SHADOW_SIZE
 
   /**
    * The moving things' stand-ins where they stand now (surfels.ts `fitStandIns`, posed): `count` capsules, each its two
@@ -2456,16 +2460,21 @@ export class SurfelView {
     const persp = f.persp ?? 0
     const far = this.reach * 1.5 + 1
     const depth = 1 / (far + Math.hypot(origin[0], origin[1], origin[2]) + (persp > 0 ? unit / persp : 0))
-    const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunUnit = ((this.sunReach || this.reach) * 2.1) / SHADOW_SIZE, sunDepth = 1 / far
+    const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunSize = Math.max(256, Math.min(SHADOW_SIZE, Math.round(lighting?.sunSize ?? SHADOW_SIZE))), sunUnit = ((this.sunReach || this.reach) * 2.1) / sunSize, sunDepth = 1 / far
     // the sun's map about a point moved onto whole texels of its own, so its shadows stay put as that point moves
     const sunAt = lighting?.sunAt ? onTexels(lighting.sunAt, sun, sunUnit) : [0, 0, 0]
     if (lighting) {
+      if (sunSize !== this.sunSize) {
+        this.sunSize = sunSize
+        gl.bindTexture(gl.TEXTURE_2D, this.shadow.depth)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, sunSize, sunSize, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo)
-      this.surfels(SHADOW_SIZE, SHADOW_SIZE, sunAt, sun, sunUnit, sunDepth, f.reach, { whole: true })
+      this.surfels(sunSize, sunSize, sunAt, sun, sunUnit, sunDepth, f.reach, { whole: true })
       // the glass as the sun sees it: the nearest pane on each of its rays, which colors the light that goes on through
       if (this.count > this.solid) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunGlass.fbo)
-        this.surfels(GLASS_SHADOW_SIZE, GLASS_SHADOW_SIZE, sunAt, sun, sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE), sunDepth, f.reach, { whole: true, sun: true, paintCell: f.paint === false ? 0 : sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE) })
+        this.surfels(GLASS_SHADOW_SIZE, GLASS_SHADOW_SIZE, sunAt, sun, sunUnit * (sunSize / GLASS_SHADOW_SIZE), sunDepth, f.reach, { whole: true, sun: true, paintCell: f.paint === false ? 0 : sunUnit * (sunSize / GLASS_SHADOW_SIZE) })
       }
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.art.fbo)
@@ -2607,7 +2616,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(p, 'uAmbient'), lighting.ambient)
       gl.uniform1f(this.u(p, 'uSunUnit'), sunUnit)
       gl.uniform1f(this.u(p, 'uSunDepth'), sunDepth)
-      gl.uniform1f(this.u(p, 'uSunHalf'), SHADOW_SIZE / 2)
+      gl.uniform1f(this.u(p, 'uSunHalf'), sunSize / 2)
       gl.uniform1f(this.u(p, 'uShade'), lighting.shadow)
       gl.uniform1f(this.u(p, 'uGlow'), lighting.glow)
       const lamps = lighting.lamps.slice(0, MAX_LAMPS)

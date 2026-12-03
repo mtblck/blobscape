@@ -22879,6 +22879,12 @@
        "doc": "How hard the sun's shadows are, 0 to 1."
       },
       {
+       "name": "shadowSize",
+       "optional": true,
+       "type": "number",
+       "doc": "How many texels the sun's shadow map is across, 256 to 2048 (2048 left out): fewer costs a slow graphics card less and gives coarser shadows."
+      },
+      {
        "name": "lamps",
        "type": "number",
        "doc": "How strong the scene's own lamps are: 0 for none."

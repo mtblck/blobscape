@@ -7,12 +7,13 @@ import { href } from './routes.ts'
 import { Stick } from './Stick.tsx'
 import { detailAsked, labelNames, writeDetail } from '../shared/detail.ts'
 import { ZOOMS } from './diorama/viewGestures.tsx'
-import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, sunAngles, type LooseActor, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT_PIXEL_LOOK, PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, sunAngles, type LooseActor, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 import { CHASE_FOV, CHASE_FOV_NARROW, chaseView, chased, followed, steerChase, type Chase, type Push } from './forest/pixelForest.ts'
 import { Pond, RIPPLE, WATER_LEVEL } from './pond/pond.ts'
 import { POND_SCENE } from './pond/scene.ts'
 import { steer, type Input } from './pond/wade.ts'
+import { benchStage, type BenchCase } from './pixelBench.ts'
 import { POND_DETAIL, copyPondPose, pondLamps, pondLookAt, waterStir, withPond, type PondCutJob, type PondDetailId } from './pond/pixelPond.ts'
 
 /**
@@ -63,6 +64,11 @@ const NIGHT: [Vec3, Vec3] = [[0.024, 0.035, 0.055], [0.07, 0.1, 0.13]]
 /** The moon: the description's light, dimmed for a night where the candles count. */
 const MOON = { ...sunAngles(POND_SCENE.light!.from!), sunPower: 0.55, skyLight: 0.32, lamps: 1.4 }
 /**
+ * The moon's shadow map on a touchscreen, in texels across (2048 elsewhere): the ruin fills the whole map, and drawing it
+ * was about half of a frame in software.
+ */
+const PHONE_SHADOW = 1024
+/**
  * How large a flame's blobs are drawn as loose things: they were made to be soft splats, and drawn whole and hard to
  * their full reach a niche of eleven flames was one peach-colored cloud.
  */
@@ -105,6 +111,7 @@ export function PondNext() {
   const [seconds, setSeconds] = useState(0)
   const [failed, setFailed] = useState<string>()
   const [note, setNote] = useState('')
+  const [bench, setBench] = useState<string[]>()
 
   const canvas = useRef<HTMLCanvasElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -236,6 +243,40 @@ export function PondNext() {
       water: () => ({ stir: waterStir(p), still: p.water.still }),
       drip: (x, z) => p.drip(x, z),
     }
+    // `?bench=1`: times a frame with one thing switched off at a time, for a device that draws slowly (pixelBench.ts)
+    if (params.get('bench') === '1' && !offscreen) {
+      const light = { ...MOON, ...pixelStyle('pixel').light, lampShadow: 1, shadowSize: 2048 }, extras = [{ ...(p.flames as LooseActor), grow: FLAME_GROW }, p.falling.actor as LooseActor]
+      const lit = (name: string, l: Parameters<PixelStage['setLight']>[0]): BenchCase => ({ name, on: () => st.setLight(l), off: () => { st.setLight(null); st.setLight(light) } })
+      const looked = (name: string, l: Partial<typeof DEFAULT_PIXEL_LOOK>): BenchCase => ({ name, on: () => st.setLook(l), off: () => st.setLook({ size: 2, paint: true, settle: DEFAULT_PIXEL_LOOK.settle, halo: DEFAULT_PIXEL_LOOK.halo, water: DEFAULT_PIXEL_LOOK.water }) })
+      const cases: BenchCase[] = [
+        { name: 'as it is', on: () => {}, off: () => {} },
+        lit('lamps cast no shadows', { lampShadow: 0 }),
+        lit('no lamps', { lamps: 0, lampShadow: 0 }),
+        lit('no dark corners', { corners: 0 }),
+        lit('moon shadow map 1024', { shadowSize: 1024 }),
+        lit('moon shadow map 512', { shadowSize: 512 }),
+        lit('no light at all (no shadow map)', null),
+        looked('water: no mirror, no caustics', { water: { ...DEFAULT_PIXEL_LOOK.water, mirror: 0, caustics: 0 } }),
+        looked('no glow halo', { halo: 0 }),
+        looked('discs not settled', { settle: 0 }),
+        looked('no paint a pixel at a time', { paint: false }),
+        looked('pixel size 4', { size: 4 }),
+        looked('pixel size 1', { size: 1 }),
+        { name: 'no flames or rain', on: () => st.setExtras([]), off: () => st.setExtras(extras) },
+      ]
+      let bt = 0
+      const timer = setTimeout(() => {
+        st.pause()
+        st.setLight(light)
+        const said: string[] = [`${ready.scene.count.toLocaleString('en-US')} surfels, art ${st.info.art.join(' × ')}`]
+        const t0 = performance.now()
+        for (let i = 0; i < 60; i++) advance(1 / 30, { forward: 1, turn: 0 })
+        said.push(`${((performance.now() - t0) / 60).toFixed(1).padStart(6)} ms          the page's own step (wading), no drawing`)
+        setBench([...said])
+        void benchStage(st, () => st.frame((bt += 1 / 30)), cases, (line) => { said.push(line); setBench([...said]) }).then(() => { said.push('done'); setBench([...said]) })
+      }, 1500)
+      return () => clearTimeout(timer)
+    }
   }, [ready, offscreen, ripple]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the camera, the view's height and zoom. Back from the chase, the flat view looks the way the chase did, turned to the nearest whole step
@@ -254,7 +295,7 @@ export function PondNext() {
     const st = stage.current
     if (!st) return
     st.setStyle(style)
-    if (style.light !== null) st.setLight({ ...MOON, ...style.light, lampShadow: shadows ? 1 : 0 })
+    if (style.light !== null) st.setLight({ ...MOON, ...style.light, lampShadow: shadows ? 1 : 0, shadowSize: coarse ? PHONE_SHADOW : 2048 })
     st.setLook(motion ? { size, hold: motion } : { size })
     if (calm) st.setLook({ hold: 0, screen: calmScreen(style) })
     if (offscreen && ready) st.frame(st.time)
@@ -331,6 +372,7 @@ export function PondNext() {
                 : 'An elf wading in a shallow pond in front of ruined arches, candles burning in a niche, seen from above. Arrow keys or W, A, S and D wade the way they point on the screen; E waves; a tap on the water, or Enter, lets a drop fall.'} />
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="pond-next-failed">Could not draw the pond: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>}
             {waiting && !failed && <LoadingMark testid="pond-next-loading" />}
+            {bench && <pre className="absolute inset-x-1 top-1 z-10 overflow-auto rounded bg-black/80 p-2 font-mono text-[10px] leading-tight text-white" data-testid="pond-next-bench">{bench.join('\n')}</pre>}
             <div data-stick><Stick testid="pond-next-stick" onChange={(v) => { stick.current = { x: v.turn, y: v.forward } }} /></div>
             <div className="absolute right-3 bottom-3">
               <Button onClick={() => pond.current?.wave()} className="rounded-full bg-paper/85 font-medium text-ink shadow-sm backdrop-blur-sm hover:bg-paper">Wave</Button>

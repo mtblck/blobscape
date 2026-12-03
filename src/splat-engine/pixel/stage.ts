@@ -69,6 +69,8 @@ export interface PixelLight {
   skyLight: number
   /** How hard the sun's shadows are, 0 to 1. */
   shadows: number
+  /** How many texels the sun's shadow map is across, 256 to 2048 (2048 left out): fewer costs a slow graphics card less and gives coarser shadows. */
+  shadowSize?: number
   /** How strong the scene's own lamps are: 0 for none. */
   lamps: number
   /** How much of a lamp's light what stands in its way takes, 0 to 1. */
@@ -876,7 +878,7 @@ export class PixelStage {
       glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
       haze: this.haze ? { ...this.haze, at: this.hazeAt } : undefined,
-      sunAt: this.sunAt,
+      sunAt: this.sunAt, sunSize: l.shadowSize,
     }
   }
 
