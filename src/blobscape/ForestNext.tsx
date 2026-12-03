@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
@@ -77,6 +78,7 @@ export function ForestNext() {
   const offscreen = params.get('offscreen') === '1'
   const [season, setSeason] = useState<Season>(() => SEASONS.find((s) => s.id === params.get('season'))?.id ?? 'summer')
   const [look, setLook] = useState(() => LOOKS.find((l) => l.id === params.get('look'))?.id ?? 'forest')
+  const [stepped, setStepped] = useState(false)
   const [detail, setDetail] = useState(() => detailAsked(DETAIL, labelNames)?.id ?? (coarse ? 0.35 : 1))
   // under reduced motion the forest stands grown and still; both can be turned back on
   const [sprout, setSprout] = useState(!calm)
@@ -168,6 +170,9 @@ export function ForestNext() {
     }, 30))
     Promise.all([cut, grown]).then(([scene, f]) => {
       if (gone) return
+      // more discs than a phone is handed (diorama/phoneBudget.ts): never sent to the card, the next detail down is cut
+      const at = DETAIL.findIndex((d) => d.id === detail)
+      if (coarse && overPhone(scene.count) && at > 0) { clearInterval(clock); setStepped(true); setDetail(DETAIL[at - 1].id); return }
       clearInterval(clock)
       forest.current = f
       setReady({ scene, forest: f })
@@ -361,7 +366,8 @@ export function ForestNext() {
                   </p>
                 </div>
                 <Field label="Detail">
-                  <Select testId="forest-next-detail" value={String(detail)} onChange={(v) => { const d = DETAIL.find((x) => String(x.id) === v)!; setDetail(d.id); writeDetail(d.label.toLowerCase()) }} options={DETAIL.map((d) => ({ id: String(d.id), label: d.label }))} />
+                  <Select testId="forest-next-detail" value={String(detail)} onChange={(v) => { const d = DETAIL.find((x) => String(x.id) === v)!; setStepped(false); setDetail(d.id); writeDetail(d.label.toLowerCase()) }} options={DETAIL.map((d) => ({ id: String(d.id), label: d.label }))} />
+                  {stepped && <p className="mt-1.5 text-xs text-ink-faint" data-testid="forest-next-detail-held">{PHONE_STEPPED}</p>}
                 </Field>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <p className="text-xs leading-relaxed text-ink-faint">

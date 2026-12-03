@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
@@ -85,6 +86,7 @@ export function PondNext() {
   const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, [])
   const offscreen = params.get('offscreen') === '1'
   const [look, setLook] = useState(() => LOOKS.find((l) => l.id === params.get('look'))?.id ?? 'forest')
+  const [stepped, setStepped] = useState(false)
   const [detail, setDetail] = useState<PondDetailId>(() => (detailAsked(POND_DETAIL as unknown as { id: string; label: string }[], labelNames)?.id as PondDetailId | undefined) ?? (coarse ? 'light' : 'full'))
   const [flicker, setFlicker] = useState(!calm)
   const [shadows, setShadows] = useState(true)
@@ -175,6 +177,9 @@ export function PondNext() {
     }, 30))
     Promise.all([cut, made]).then(([c, p]) => {
       if (gone) return
+      // more discs than a phone is handed (diorama/phoneBudget.ts): never sent to the card, the next detail down is cut
+      const at = POND_DETAIL.findIndex((d) => d.id === detail)
+      if (coarse && overPhone(c.scene.count) && at > 0) { clearInterval(clock); setStepped(true); setDetail(POND_DETAIL[at - 1].id); return }
       clearInterval(clock)
       pond.current = p
       setReady({ ...c, pond: p })
@@ -440,7 +445,8 @@ export function PondNext() {
                   </p>
                 </div>
                 <Field label="Detail">
-                  <Select testId="pond-next-detail" value={detail} onChange={(v) => { const d = POND_DETAIL.find((x) => x.id === v)!; setDetail(d.id); writeDetail(d.id) }} options={POND_DETAIL.map((d) => ({ id: d.id, label: d.label }))} />
+                  <Select testId="pond-next-detail" value={detail} onChange={(v) => { const d = POND_DETAIL.find((x) => x.id === v)!; setStepped(false); setDetail(d.id); writeDetail(d.id) }} options={POND_DETAIL.map((d) => ({ id: d.id, label: d.label }))} />
+                  {stepped && <p className="mt-1.5 text-xs text-ink-faint" data-testid="pond-next-detail-held">{PHONE_STEPPED}</p>}
                 </Field>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <p className="text-xs leading-relaxed text-ink-faint">

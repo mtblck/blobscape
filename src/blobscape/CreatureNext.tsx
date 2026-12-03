@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
 import { ResetViewButton, useViewGestures, ViewButtons, type DragKind } from './diorama/viewGestures.tsx'
@@ -41,6 +42,7 @@ export function CreatureNext() {
   const [entry, setEntry] = useState<Entry>(() => entryOf(params))
   const [look, setLook] = useState(() => entry.looks.find((l) => l.id === params.get('look'))?.id ?? entry.looks[0].id)
   // a phone starts on the lightest cut
+  const [stepped, setStepped] = useState(false)
   const [detail, setDetail] = useState(() => (coarse ? entry.details[0].value : entry.start))
   const moves = useMemo(() => entry.moves(look), [entry, look])
   const [move, setMove] = useState(() => moves.find((m) => m.name === params.get('move'))?.name ?? moves[0]?.name ?? STILL)
@@ -110,6 +112,9 @@ export function CreatureNext() {
       const m = ev.data
       stop()
       if ('error' in m) { setFailed(m.error); return }
+      // more discs than a phone is handed (diorama/phoneBudget.ts): never sent to the card, the next detail down is cut
+      const at = entry.details.findIndex((d) => d.value === detail)
+      if (coarse && overPhone(m.scene.count) && at > 0) { setStepped(true); setDetail(entry.details[at - 1].value); return }
       setCut({ scene: m.scene, entry })
       setFailed(undefined)
     }
@@ -237,7 +242,8 @@ export function CreatureNext() {
                   <p className="text-xs leading-relaxed text-ink-faint">{entry.blurb}</p>
                 </div>
                 <Field label="Detail">
-                  <Select testId="creature-next-detail" value={String(detail)} onChange={(v) => setDetail(Number(v))} options={entry.details.map((d) => ({ id: String(d.value), label: d.label }))} />
+                  <Select testId="creature-next-detail" value={String(detail)} onChange={(v) => { setStepped(false); setDetail(Number(v)) }} options={entry.details.map((d) => ({ id: String(d.value), label: d.label }))} />
+                  {stepped && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creature-next-detail-held">{PHONE_STEPPED}</p>}
                 </Field>
               </div>
             ),

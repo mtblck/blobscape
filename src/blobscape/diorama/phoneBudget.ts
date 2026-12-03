@@ -6,6 +6,12 @@
 /** The most discs a touchscreen is handed. */
 export const PHONE_DISCS = 420_000
 
+/** Whether a cut is more than a touchscreen is handed. */
+export const overPhone = (count: number) => count > PHONE_DISCS
+
+/** What a page says under Detail when it stepped down for a phone. */
+export const PHONE_STEPPED = 'The detail picked was too heavy for a phone, so this is the finest it holds.'
+
 /** A cut's discs times its spacing squared: about the same at any spacing, so one cut tells the count of another. */
 export const densityOf = (count: number, spacing: number) => count * spacing * spacing
 

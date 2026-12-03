@@ -1,4 +1,5 @@
 import type React from 'react'
+import { densityOf, heldSpacing, overPhone } from './diorama/phoneBudget.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Slider } from '../shared/ui.tsx'
@@ -144,7 +145,15 @@ export function SceneCreatorNext() {
   const shown = useMemo(() => shownOf(opened.kind === 'project' && project ? { ...opened, project } : opened), [opened, project])
   const cp = shown.cp
   const [detail, setDetail] = useState<string>(coarse ? 'standard' : 'fine')
-  const spacing = FINEST / DETAILS.find((d) => d.id === detail)!.by
+  // on a touchscreen a heavy scene is cut only as fine as the phone holds (diorama/phoneBudget.ts): once every piece's
+  // cut is counted and they pass the budget together, all are cut again at a spacing that fits
+  const [held, setHeld] = useState(0)
+  // a phone: the sun's map a quarter the texels and drawn every other frame, as on the pond and Diorama
+  const phoneSun = coarse ? { shadowSize: 1024, ...(offscreen ? {} : { shadowEvery: 2 }) } : {}
+  const spacing = Math.max(FINEST / DETAILS.find((d) => d.id === detail)!.by, held)
+  // another land is another scene: it is counted afresh
+  const landKey = JSON.stringify(project?.land ?? null)
+  useEffect(() => { setHeld(0) }, [landKey])
   // how it is drawn (the shared Style panel's values), kept with the scene on the shelf
   const [look, setLook] = useState<KeptLook>(() => ({ ...KEPT_LOOK, style: pixelStyle(params.get('style')).id, palette: paletteAsked(params.get('palette')) }))
   const style = look.style, size = look.size
@@ -263,6 +272,8 @@ export function SceneCreatorNext() {
     const have = keys.map((k) => cuts.current.get(k))
     setWaiting(have.filter((h) => !h).length)
     if (have.some((h) => !h)) return
+    const discs = have.reduce((n, h) => n + h!.scene.count, 0)
+    if (coarse && overPhone(discs)) { setHeld(heldSpacing(spacing, densityOf(discs, spacing))); return }
     let joined: JoinedScene
     try {
       joined = joinPixelScenes(have.map((h, k) => (h!.placed || k === 0 ? h!.scene : placePixelScene(h!.scene, placer(cp.props[k - 1].prop.foot, cp.props[k - 1].placed)))))
@@ -438,9 +449,9 @@ export function SceneCreatorNext() {
   useEffect(() => {
     const st = stage.current
     if (!st || !cp) return
-    if (hour === undefined) { const sun = sunDraft ?? sunNow(cp, project?.light); st.setLight({ sunTurn: sun.turn, sunHeight: sun.height, sunPower: 1 }); return }
+    if (hour === undefined) { const sun = sunDraft ?? sunNow(cp, project?.light); st.setLight({ sunTurn: sun.turn, sunHeight: sun.height, sunPower: 1, ...phoneSun }); return }
     const day = daylight(hour), up = day.sunHeight > 0, way = up ? day.sun : day.moon
-    st.setLight({ sunTurn: (Math.atan2(way[0], way[2]) * 180) / Math.PI, sunHeight: Math.max(8, (Math.asin(Math.max(-1, Math.min(1, way[1]))) * 180) / Math.PI), sunPower: up ? Math.max(0.35, Math.min(1, day.sunHeight / 25)) : 0.5 })
+    st.setLight({ sunTurn: (Math.atan2(way[0], way[2]) * 180) / Math.PI, sunHeight: Math.max(8, (Math.asin(Math.max(-1, Math.min(1, way[1]))) * 180) / Math.PI), sunPower: up ? Math.max(0.35, Math.min(1, day.sunHeight / 25)) : 0.5, ...phoneSun })
   }, [hour, cp, project?.light, style, sunDraft])
 
   // the style, its settings, the pixel size and stop motion (held still where the device asks for less motion)
@@ -1342,8 +1353,9 @@ export function SceneCreatorNext() {
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">View</h2>
                   <Field label="Detail">
-                    <Select testId="creator-next-detail" value={detail} onChange={setDetail} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
-                    {coarse && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-next-detail-hint">Fine can be slow on a phone, or fail.</p>}
+                    <Select testId="creator-next-detail" value={detail} onChange={(d) => { setHeld(0); setDetail(d) }} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
+                    {held > 0 && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-next-detail-held">This scene is too heavy for a phone at this detail, so it is drawn as fine as a phone holds.</p>}
+                    {coarse && !held && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-next-detail-hint">Fine can be slow on a phone, or fail.</p>}
                   </Field>
                   <ViewButtons stage={stage} zoomBy={gestures.zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 </div>
