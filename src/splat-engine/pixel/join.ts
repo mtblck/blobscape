@@ -1,7 +1,7 @@
 import type { Bone } from '../rig.ts'
 import type { PixelScene } from './cut.ts'
 import { PAINT, PAINT_WIDTH } from './paint.ts'
-import { MAX_IDS, SURFEL_FLOATS } from './surfels.ts'
+import { MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, surfelField, type StandIn } from './surfels.ts'
 
 /** Several cuts joined into one for a stage, and where each piece's bones, parts and surfels are in it. */
 export interface JoinedScene {
@@ -18,8 +18,10 @@ const BRANCHES = new Set<number>([PAINT.near, PAINT.faces, PAINT.split])
  * Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:
  * each piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root
  * bones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance
- * field (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's,
- * and the grid's spacing (which blocks are whole cells of) is the first piece's.
+ * field (what stands in a lamp's way) is the first piece's that has one with every other piece's still surfels laid
+ * into it (`surfelField`, on that field's grid), so props set down cast the lamps' shadows too; the moving things'
+ * stand-ins are every piece's, the biggest kept. The water and the windows are the first piece's that has them (the
+ * land's), and the grid's spacing (which blocks are whole cells of) is the first piece's.
  *
  * A surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.
  */
@@ -90,10 +92,23 @@ export function joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene {
     }
   })
   const land = (pick: (p: PixelScene) => unknown) => pieces.find((p) => pick(p))
+  // which bones are still, and which of their surfels go into the field: a piece whose own field is the base is in it already
+  const base = land((p) => p.field)
+  const still = new Uint8Array(bones.length), into = new Uint8Array(bones.length)
+  pieces.forEach((p, i) => {
+    for (let k = 0; k < p.bones.length; k++) {
+      still[places[i].bone + k] = p.still?.[k] ?? 0
+      into[places[i].bone + k] = p !== base && p.still?.[k] ? 1 : 0
+    }
+  })
+  const field = pieces.length > 1 && into.some((v) => v) ? surfelField(data, solid, { still: into, base: base?.field }) : base?.field
+  const standIns: StandIn[] = pieces.flatMap((p, i) => (p.standIns ?? []).map((c) => ({ ...c, bone: c.bone + places[i].bone })))
+    .sort((p, q) => q.r * q.r * (Math.hypot(q.b[0] - q.a[0], q.b[1] - q.a[1], q.b[2] - q.a[2]) + q.r) - p.r * p.r * (Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1], p.b[2] - p.a[2]) + p.r))
+    .slice(0, MAX_STAND_INS)
   return {
     scene: {
-      count, solid, data, reach, bones, spacing: pieces[0]?.spacing,
-      field: land((p) => p.field)?.field,
+      count, solid, data, reach, bones, spacing: pieces[0]?.spacing, still, standIns,
+      field,
       paints: materials > 0 ? { data: table, rows, materials } : undefined,
       water: land((p) => p.water)?.water,
       windows: pieces.flatMap((p) => p.windows),

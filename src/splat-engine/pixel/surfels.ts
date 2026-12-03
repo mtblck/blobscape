@@ -35,8 +35,8 @@ export const MAX_IDS = 4096
 
 /** What a surfel is, in the low four bits of its kind (a `face` is a square, one face of a cube, whose axes' cross is the way out of the cube: blocks.ts): only still or bone-carried surfaces yet; motion kinds come with weather. */
 export const KIND = { surface: 0, face: 1 } as const
-/** Flags over the kind. */
-export const FLAG = { noOutline: 1, water: 2, glass: 4, outward: 8 } as const
+/** Flags over the kind. The first four reach the renderer; `noShadow` (a part that casts no shadow) is read on the CPU only, when a distance field or stand-ins are made from the surfels. */
+export const FLAG = { noOutline: 1, water: 2, glass: 4, outward: 8, noShadow: 16 } as const
 
 export const packBones = (first: number, second: number, share: number) => first + second * 256 + Math.round(Math.max(0, Math.min(1, share)) * 255) * 65536
 export const packColor = (r: number, g: number, b: number) => r + g * 256 + b * 65536
@@ -64,8 +64,8 @@ export interface GlassPart {
 /** What a solid surfel carries for its part's paint: how much of its own color is kept over it, and whether it is on the near side of a `near` paint. */
 export type Dressing = (part: number, center: [number, number, number], facing: [number, number, number], color: [number, number, number]) => { dress: number; near: boolean }
 
-/** `glass` says which parts are glass, `materialOf` each part's paint in the table (0 for none), `dressing` what rides on each painted surfel. */
-export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[], dressing?: Dressing): Surfels {
+/** `glass` says which parts are glass, `materialOf` each part's paint in the table (0 for none), `dressing` what rides on each painted surfel, `shadowless` which parts cast no shadow. */
+export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[], dressing?: Dressing, shadowless?: ReadonlySet<number>): Surfels {
   const n = b.blobs.count
   const { center, scale, quat, color, opacity } = b.blobs
   const { joints, weights } = b.skin
@@ -112,6 +112,7 @@ export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, mate
     // its material is its part's paint as a program the renderer reads (paint.ts); 0 is this surfel's own color
     f[o + 11] = packIds(b.partOf[i], materialOf?.[b.partOf[i]] ?? 0)
     let flags = through ? FLAG.glass : 0
+    if (shadowless?.has(b.partOf[i])) flags |= FLAG.noShadow
     if (g?.sdf) {
       // which side of the disc is the outside of the glass: the way the shape's distance grows
       const e = Math.max(s[a], s[c]) * 0.5, [px, py, pz] = [center[i * 3], center[i * 3 + 1], center[i * 3 + 2]]
@@ -155,6 +156,11 @@ export interface DistanceField {
   /** The distance a byte of 255 stands for. */
   reach: number
   data: Uint8Array
+  /**
+   * How many cells next to a surface a march passes over before what it meets counts (a field made from surfels: its
+   * surfaces are a cell or so thick and their facings rough, so a lamp's march would start inside the surface it lights).
+   */
+  skin?: number
 }
 
 /** How many cells out a distance is kept to. */
@@ -297,4 +303,167 @@ export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
     at++
   }
   return at
+}
+
+/** The most stand-ins a scene keeps for its moving things (`fitStandIns`). */
+export const MAX_STAND_INS = 24
+/** Fewer surfels than this on a bone and it gets no stand-in. */
+const STAND_IN_LEAST = 12
+
+/**
+ * A moving thing's stand-in for the lamps' shadows: a capsule from `a` to `b` of radius `r` in the rest pose, riding
+ * the bone at index `bone` (its skin matrix carries it to where the bone stands now).
+ */
+export interface StandIn { bone: number; a: [number, number, number]; b: [number, number, number]; r: number }
+
+/** Whether a surfel stands in light's way: solid, giving no light, and not flagged as casting none. */
+function blocks(f: Float32Array, o: number): boolean {
+  return !(f[o + 13] > 0) && !(Math.floor(f[o + 12] / 16) & FLAG.noShadow)
+}
+
+/**
+ * The still part of a cut as a distance field, made from its surfels where there are no shapes to ask (a scan, a mesh
+ * covered in blobs, a rigged file, props set down in Scene Creator): every cell a solid surfel's disc touches is marked,
+ * and distances are spread out from the marked cells (a 3-4-5 chamfer, in two sweeps), kept to `FIELD_REACH` cells. A
+ * marked cell's neighbors read a little inside, so a surface one cell thick still stops a march. Only surfels whose
+ * heaviest bone is `still` (all, when left out) and that block light count. With `base`, its grid is kept and the
+ * field is the nearer of the two at each cell (the union of what both hold); otherwise the grid is laid over what is
+ * marked, `across` cells along its longest side.
+ */
+export function surfelField(data: Float32Array, solid: number, { still, across = 128, base }: { still?: ArrayLike<number>; across?: number; base?: DistanceField } = {}): DistanceField | undefined {
+  const picked: number[] = []
+  for (let i = 0; i < solid; i++) {
+    const o = i * SURFEL_FLOATS
+    if (!blocks(data, o)) continue
+    if (still && !still[Math.round(data[o + 3]) & 255]) continue
+    picked.push(o)
+  }
+  if (!picked.length) return base
+  let min: [number, number, number], size: [number, number, number], cell: number
+  if (base) ({ min, size, cell } = { min: [...base.min] as [number, number, number], size: [...base.size] as [number, number, number], cell: base.cell })
+  else {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+    for (const o of picked) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], data[o + k]); hi[k] = Math.max(hi[k], data[o + k]) }
+    cell = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / (across - 4)
+    if (!(cell > 0) || !Number.isFinite(cell)) return undefined
+    min = lo.map((v) => v - 2 * cell) as [number, number, number]
+    size = [0, 1, 2].map((k) => Math.max(1, Math.min(across, Math.ceil((hi[k] - lo[k]) / cell) + 4))) as [number, number, number]
+  }
+  const [nx, ny, nz] = size, plane = nx * ny, FAR = 65535
+  const d = new Uint16Array(nx * ny * nz).fill(FAR)
+  const mark = (x: number, y: number, z: number) => {
+    const i = Math.floor((x - min[0]) / cell), j = Math.floor((y - min[1]) / cell), k = Math.floor((z - min[2]) / cell)
+    if (i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz) d[k * plane + j * nx + i] = 0
+  }
+  for (const o of picked) {
+    const ul = Math.hypot(data[o + 4], data[o + 5], data[o + 6]), vl = Math.hypot(data[o + 8], data[o + 9], data[o + 10])
+    // the disc reaches about one and a half of its axes: sampled finely enough that no cell it crosses is missed
+    const nu = Math.min(8, Math.ceil((3 * ul) / cell)), nv = Math.min(8, Math.ceil((3 * vl) / cell))
+    for (let a = -nu; a <= nu; a++) for (let b = -nv; b <= nv; b++) {
+      const s = nu ? (1.5 * a) / nu : 0, t = nv ? (1.5 * b) / nv : 0
+      if (s * s + t * t > 2.25) continue
+      mark(data[o] + data[o + 4] * s + data[o + 8] * t, data[o + 1] + data[o + 5] * s + data[o + 9] * t, data[o + 2] + data[o + 6] * s + data[o + 10] * t)
+    }
+  }
+  // two sweeps of the chamfer: a step across a face costs 3, across an edge 4, across a corner 5 (a cell is 3)
+  const CAP = (FIELD_REACH + 2) * 3
+  // the thirteen neighbors a sweep has already been past, as offsets and costs (the backward sweep takes them negated)
+  const steps: [number, number, number, number][] = []
+  for (let dz = -1; dz <= 0; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    if (dz === 0 && (dy > 0 || (dy === 0 && dx >= 0))) continue
+    const n = Math.abs(dx) + Math.abs(dy) + Math.abs(dz)
+    steps.push([dx, dy, dz, n === 1 ? 3 : n === 2 ? 4 : 5])
+  }
+  const sweep = (way: 1 | -1) => {
+    const offs = steps.map(([dx, dy, dz]) => (dz * plane + dy * nx + dx) * way), costs = steps.map((q) => q[3])
+    const z0 = way > 0 ? 0 : nz - 1, y0 = way > 0 ? 0 : ny - 1, x0 = way > 0 ? 0 : nx - 1
+    for (let z = z0; z >= 0 && z < nz; z += way) for (let y = y0; y >= 0 && y < ny; y += way) {
+      const edge = z === z0 || y === 0 || y === ny - 1
+      for (let x = x0; x >= 0 && x < nx; x += way) {
+        const at = z * plane + y * nx + x
+        let best = d[at]
+        if (!best) continue
+        if (!edge && x > 0 && x < nx - 1) {
+          for (let q = 0; q < 13; q++) { const v = d[at + offs[q]] + costs[q]; if (v < best) best = v }
+        } else {
+          for (let q = 0; q < 13; q++) {
+            const [dx, dy, dz] = steps[q], qx = x + dx * way, qy = y + dy * way, qz = z + dz * way
+            if (qx < 0 || qy < 0 || qz < 0 || qx >= nx || qy >= ny || qz >= nz) continue
+            const v = d[at + offs[q]] + costs[q]
+            if (v < best) best = v
+          }
+        }
+        d[at] = Math.min(best, CAP)
+      }
+    }
+  }
+  sweep(1)
+  sweep(-1)
+  const reach = base ? base.reach : FIELD_REACH * cell, out = base ? base.data.slice() : new Uint8Array(d.length).fill(255)
+  for (let i = 0; i < d.length; i++) {
+    // a marked cell's middle is on the surface; a neighbor's reads a quarter of a cell off it
+    const dist = Math.max(0, d[i] / 3 - 0.75) * cell
+    const v = dist >= reach ? 255 : Math.round((dist / reach) * 255)
+    if (v < out[i]) out[i] = v
+  }
+  return { size, min, cell, reach, data: out, skin: SURFEL_SKIN }
+}
+
+/**
+ * How many cells off the surface being lit a lamp's march through a field made from surfels passes over: a surfel's
+ * cells are marked through its whole disc, so a surface reads as solid up to a cell or two over where it is drawn, and a
+ * march that grazed it from closer shaded the surface with itself.
+ */
+const SURFEL_SKIN = 3.5
+
+/**
+ * Stand-ins for the moving things' lamp shadows: on each bone not `still` (every bone, when left out), a capsule along
+ * the long way of the solid surfels it carries (their mean and their spread's main axis), a little thinner than they
+ * are, so the thing does not shade itself. At most `most`, the biggest kept.
+ */
+export function fitStandIns(data: Float32Array, solid: number, { still, most = MAX_STAND_INS }: { still?: ArrayLike<number>; most?: number } = {}): StandIn[] {
+  const by = new Map<number, number[]>()
+  for (let i = 0; i < solid; i++) {
+    const o = i * SURFEL_FLOATS, bone = Math.round(data[o + 3]) & 255
+    if (still?.[bone] || !blocks(data, o)) continue
+    let list = by.get(bone)
+    if (!list) by.set(bone, list = [])
+    list.push(o)
+  }
+  const out: (StandIn & { size: number })[] = []
+  for (const [bone, list] of by) {
+    if (list.length < STAND_IN_LEAST) continue
+    const n = list.length, m = [0, 0, 0]
+    for (const o of list) for (let k = 0; k < 3; k++) m[k] += data[o + k] / n
+    // the spread, and its main axis by a few rounds of power iteration
+    const c = [0, 0, 0, 0, 0, 0] // xx xy xz yy yz zz
+    for (const o of list) {
+      const x = data[o] - m[0], y = data[o + 1] - m[1], z = data[o + 2] - m[2]
+      c[0] += x * x; c[1] += x * y; c[2] += x * z; c[3] += y * y; c[4] += y * z; c[5] += z * z
+    }
+    let ax = [1, 0.7, 0.4]
+    for (let r = 0; r < 24; r++) {
+      const v = [c[0] * ax[0] + c[1] * ax[1] + c[2] * ax[2], c[1] * ax[0] + c[3] * ax[1] + c[4] * ax[2], c[2] * ax[0] + c[4] * ax[1] + c[5] * ax[2]]
+      const l = Math.hypot(v[0], v[1], v[2])
+      if (!(l > 1e-12)) break
+      ax = v.map((e) => e / l)
+    }
+    const along: number[] = [], off: number[] = []
+    for (const o of list) {
+      const x = data[o] - m[0], y = data[o + 1] - m[1], z = data[o + 2] - m[2]
+      const t = x * ax[0] + y * ax[1] + z * ax[2]
+      along.push(t)
+      off.push(Math.hypot(x - ax[0] * t, y - ax[1] * t, z - ax[2] * t))
+    }
+    along.sort((p, q) => p - q)
+    off.sort((p, q) => p - q)
+    // the thing's surface lies about its middle distance off the axis: the capsule a little inside it
+    const r = off[Math.floor(n * 0.5)] * 0.8
+    if (!(r > 0)) continue
+    let t0 = along[Math.floor(n * 0.05)] + r * 0.5, t1 = along[Math.floor(n * 0.95)] - r * 0.5
+    if (t1 < t0) t0 = t1 = (t0 + t1) / 2
+    const a = [0, 1, 2].map((k) => m[k] + ax[k] * t0) as [number, number, number], b = [0, 1, 2].map((k) => m[k] + ax[k] * t1) as [number, number, number]
+    out.push({ bone, a, b, r, size: r * r * (t1 - t0 + (4 / 3) * r) })
+  }
+  return out.sort((p, q) => q.size - p.size).slice(0, most).map(({ bone, a, b, r }) => ({ bone, a, b, r }))
 }

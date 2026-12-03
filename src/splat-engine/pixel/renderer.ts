@@ -1,5 +1,5 @@
 import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
-import { FLAG, KIND, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
+import { FLAG, KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
 import { CAUSTIC_LEAST, CAUSTIC_MOST, CAUSTIC_REFLECT } from '../caustics.ts'
@@ -823,7 +823,10 @@ uniform float uRamps;
 uniform float uGlassShade;
 uniform sampler3D uField;
 uniform vec3 uFieldMin, uFieldSpan;
-uniform float uFieldReach, uFieldCell, uLampShadow, uCorners;
+uniform float uFieldReach, uFieldCell, uLampShadow, uCorners, uFieldSkin;
+// the moving things' stand-ins where they stand now: each a capsule, its two ends and its radius
+uniform int uStandIns;
+uniform vec4 uStandA[${MAX_STAND_INS}], uStandB[${MAX_STAND_INS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uUnit, uDepth;
 uniform vec2 uHalf;
@@ -913,11 +916,42 @@ float lampReaches(vec3 w, vec3 n, vec3 lamp) {
   for (int i = 0; i < 28; i++) {
     if (t >= end) break;
     float d = nearest(from + way * t);
+    // a field made from surfels: what lies within its skin of the surface being lit (measured off the surface, so a ray
+    // grazing a rough floor does not shade the floor with its own ridges) is that surface
+    if (uFieldSkin > 0. && (t < uFieldSkin * uFieldCell || dot(way, n) * t + uFieldCell * 1.5 < uFieldSkin * uFieldCell)) { t += uFieldCell * 0.6; continue; }
     if (d < uFieldCell * 0.3) return 0.;
-    open = min(open, 5. * d / t);
+    // a field made from surfels reads a little short near anything (its discs are marked whole): its soft edge starts
+    // half a cell further off, or a rough floor grazed by the march dims in stripes
+    open = min(open, 5. * (uFieldSkin > 0. ? d + uFieldCell * 0.5 : d) / t);
     t += max(d, uFieldCell * 0.6);
   }
   return clamp(open, 0., 1.);
+}
+// how much of a lamp the moving things' stand-ins leave a point: for each capsule, how near the line to the lamp passes
+// its axis (the closest points of two segments), softer the further along the line it is. A capsule the point lies on
+// or in (the thing being lit is that thing) or that holds the lamp (a lantern carried on a bone) is passed over.
+float standInsLeave(vec3 w, vec3 n, vec3 lamp) {
+  vec3 from = w + n * uFieldCell * 1.5, d1 = lamp - from;
+  float far = length(d1), open = 1.;
+  for (int i = 0; i < uStandIns; i++) {
+    vec3 a = uStandA[i].xyz, d2 = uStandB[i].xyz - a;
+    float r = uStandA[i].w;
+    if (r <= 0.) continue;
+    // how far the point and the lamp are from the capsule's axis
+    float l2 = dot(d2, d2);
+    vec3 pw = a + d2 * (l2 > 1e-10 ? clamp(dot(w - a, d2) / l2, 0., 1.) : 0.), pl = a + d2 * (l2 > 1e-10 ? clamp(dot(lamp - a, d2) / l2, 0., 1.) : 0.);
+    if (distance(w, pw) < r * 1.6 + uFieldCell * 2. || distance(lamp, pl) < r * 1.2 + uFieldCell) continue;
+    // closest points of the line to the lamp and the axis
+    vec3 rr = from - a;
+    float a1 = dot(d1, d1), e = l2, f = dot(d2, rr), c = dot(d1, rr), b = dot(d1, d2), den = a1 * e - b * b;
+    float s = den > 1e-10 ? clamp((b * f - c * e) / den, 0., 1.) : 0.;
+    float t = e > 1e-10 ? (b * s + f) / e : 0.;
+    if (t < 0.) { t = 0.; s = clamp(-c / a1, 0., 1.); } else if (t > 1.) { t = 1.; s = clamp((b - c) / a1, 0., 1.); }
+    float gap = distance(from + d1 * s, a + d2 * t) - r, along = s * far;
+    // the shadow's edge softens with distance from what casts it, as the field's march does
+    open = min(open, clamp(gap / max(0.12 * along * (1. - s) + uFieldCell, 1e-4), 0., 1.));
+  }
+  return open;
 }
 // Sunbeams: light in the air behind each of the scene's windows. A beam is the window's opening carried along the
 // sun's way down to the floor; where a pixel's line of sight runs through it, a short walk counts how much of that
@@ -1030,7 +1064,7 @@ void main() {
     float fade = max(1. - d2 / (r2 * 4.), 0.);
     // the engine's falloff; facing wrapped a little, since a lamp is not a point
     float got = (fade * fade / (1. + d2 / r2)) * max(dot(n, to) * inversesqrt(max(d2, 1e-6)) * 0.8 + 0.2, 0.);
-    if (got > 0.004 && uLampShadow > 0.) got *= mix(1., lampReaches(w, n, uLampAt[i].xyz), uLampShadow);
+    if (got > 0.004 && uLampShadow > 0.) got *= mix(1., (uFieldReach > 0. ? lampReaches(w, n, uLampAt[i].xyz) : 1.) * (uStandIns > 0 ? standInsLeave(w, n, uLampAt[i].xyz) : 1.), uLampShadow);
     light += uLampColor[i] * got * mix(1., open, 0.5);
     // the same lamp seen in the water: its light thrown back up off the surface onto quay walls, posts and the underside
     // of a bridge, gathered into bright lines and spread into dim patches by how the ripples curve where it bounces
@@ -2015,6 +2049,22 @@ export class SurfelView {
     gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 32, 32, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut)
   }
 
+  private standA = new Float32Array(MAX_STAND_INS * 4)
+  private standB = new Float32Array(MAX_STAND_INS * 4)
+  private standCount = 0
+
+  /**
+   * The moving things' stand-ins where they stand now (surfels.ts `fitStandIns`, posed): `count` capsules, each its two
+   * ends and its radius as eight numbers (a, r, b, 0). Tested in the lamps' shadows beside the distance field.
+   */
+  setStandIns(capsules: Float32Array, count: number) {
+    this.standCount = Math.min(count, MAX_STAND_INS)
+    for (let i = 0; i < this.standCount; i++) {
+      this.standA.set(capsules.subarray(i * 8, i * 8 + 4), i * 4)
+      this.standB.set(capsules.subarray(i * 8 + 4, i * 8 + 8), i * 4)
+    }
+  }
+
   /** Takes the scene's distance field, or none: lamps then cast no shadows. */
   setField(f?: DistanceField) {
     const gl = this.gl
@@ -2255,14 +2305,24 @@ export class SurfelView {
     gl.activeTexture(gl.TEXTURE5)
     gl.bindTexture(gl.TEXTURE_3D, this.field)
     gl.uniform1i(this.u(p, 'uField'), 5)
-    const fd = this.hasField
-    gl.uniform1f(this.u(p, 'uLampShadow'), fd && lighting ? lighting.lampShadow : 0)
+    const fd = this.hasField, stand = this.standCount
+    gl.uniform1f(this.u(p, 'uLampShadow'), (fd || stand) && lighting ? lighting.lampShadow : 0)
     gl.uniform1f(this.u(p, 'uCorners'), lighting?.corners ?? 0)
     if (fd) {
       gl.uniform3fv(this.u(p, 'uFieldMin'), fd.min)
       gl.uniform3f(this.u(p, 'uFieldSpan'), fd.size[0] * fd.cell, fd.size[1] * fd.cell, fd.size[2] * fd.cell)
       gl.uniform1f(this.u(p, 'uFieldReach'), fd.reach)
       gl.uniform1f(this.u(p, 'uFieldCell'), fd.cell)
+      gl.uniform1f(this.u(p, 'uFieldSkin'), fd.skin ?? 0)
+    } else {
+      // no field: the stand-ins alone, measured in cells of a share of the scene's reach
+      gl.uniform1f(this.u(p, 'uFieldReach'), 0)
+      gl.uniform1f(this.u(p, 'uFieldCell'), this.reach / 64)
+    }
+    gl.uniform1i(this.u(p, 'uStandIns'), stand)
+    if (stand) {
+      gl.uniform4fv(this.u(p, 'uStandA'), this.standA)
+      gl.uniform4fv(this.u(p, 'uStandB'), this.standB)
     }
     if (lighting) {
       gl.uniform3fv(this.u(p, 'uSunRight'), sun.right)

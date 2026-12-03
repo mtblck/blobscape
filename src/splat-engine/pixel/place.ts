@@ -9,7 +9,7 @@ import { SURFEL_FLOATS } from './surfels.ts'
  * and every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays
  * on the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the
  * cost of a copy. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,
- * water, windows) is kept only by a placement that changes nothing. Its grid's spacing is sized with it, so blocks
+ * water, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks
  * stay whole cells of the cut.
  */
 export function placePixelScene(scene: PixelScene, t: Placer): PixelScene {
@@ -40,5 +40,7 @@ export function placePixelScene(scene: PixelScene, t: Placer): PixelScene {
     if (table.length % (PAINT_WIDTH * 4) !== 0) throw new Error('a paint table is whole rows')
     paints = { data: table, rows: paints.rows, materials: paints.materials }
   }
-  return { count: scene.count, solid: scene.solid, data, reach, bones, paints, windows: [], seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size }
+  // the stand-ins ride the same bones, set down with the thing; which bones are still does not change
+  const standIns = scene.standIns?.map((c) => ({ bone: c.bone, a: t.point(c.a) as [number, number, number], b: t.point(c.b) as [number, number, number], r: c.r * t.size }))
+  return { count: scene.count, solid: scene.solid, data, reach, bones, paints, windows: [], seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size, still: scene.still, standIns }
 }

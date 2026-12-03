@@ -3,7 +3,7 @@ import type { Built } from '../body.ts'
 import { Skeleton, type Bone } from '../rig.ts'
 import type { CompiledScene } from '../sceneDoc.ts'
 import { clearGlass, surfaced, unlit, type Shape } from '../voxel.ts'
-import { distanceField, surfelsOf, type DistanceField, type Dressing, type GlassPart, type WaterInfo } from './surfels.ts'
+import { distanceField, fitStandIns, surfelField, surfelsOf, type DistanceField, type Dressing, type GlassPart, type StandIn, type WaterInfo } from './surfels.ts'
 import type { WindowBeam } from './renderer.ts'
 import { paintTable, type PaintTable } from './paint.ts'
 
@@ -26,6 +26,10 @@ export interface PixelScene {
   bones: Bone[]
   /** The still shapes as a coarse grid of distances, which lamps' shadows are marched through. @internal */
   field?: DistanceField
+  /** A byte a bone: 1 where the bone never moves (what stands on it can go into a distance field), 0 where it may. @internal */
+  still?: Uint8Array
+  /** Capsules riding the moving bones, which stand in for them in the lamps' shadows. @internal */
+  standIns?: StandIn[]
   /** The parts' paints as programs the renderer works out a pixel at a time, and how many there are. @internal */
   paints?: Pick<PaintTable, 'data' | 'rows' | 'materials'>
   /** The scene's water, where it has some. @internal */
@@ -64,9 +68,8 @@ const INK_UNDER = 0.6, INK_SHADE = 0.7
 const LOOKS = 12
 const hexLinear = (h: string): [number, number, number] => [1, 3, 5].map((i) => (parseInt(h.slice(i, i + 2), 16) / 255) ** 2.2) as [number, number, number]
 
-/** The shapes that stay put and stand in light's way: parts that neither glow nor are glass nor cast no shadow, on bones the pose never moves. */
-function stillShapes(src: PixelCutSource, c: CompiledScene, spacing: number, bones: Bone[]): Shape[] {
-  const parts = c.spec(spacing).parts
+/** Which bones the pose moves (a byte a bone), looked at across the loop; none where there is no pose. */
+function movingBones(src: PixelCutSource, bones: Bone[]): Uint8Array {
   const moves = new Uint8Array(bones.length)
   if (src.pose) {
     const sk = new Skeleton(bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] })))
@@ -79,6 +82,12 @@ function stillShapes(src: PixelCutSource, c: CompiledScene, spacing: number, bon
       }
     }
   }
+  return moves
+}
+
+/** The shapes that stay put and stand in light's way: parts that neither glow nor are glass nor cast no shadow, on bones the pose never moves. */
+function stillShapes(c: CompiledScene, spacing: number, bones: Bone[], moves: Uint8Array): Shape[] {
+  const parts = c.spec(spacing).parts
   const at = new Map(bones.map((b, i) => [b.name, i]))
   return parts.filter((p) => !p.glow && !p.noShadow && !p.glass && (p.opacity ?? 1) >= 0.9 && !moves[at.get(p.bone) ?? 0]).map((p) => p.shape)
 }
@@ -141,11 +150,21 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
     }
     return { dress, near: !!src?.near?.(at) }
   })
-  const s = surfelsOf(built, glass, paints?.materialOf, dressing)
+  const shadowless = new Set<number>()
+  parts?.forEach((p, i) => { if (p.noShadow) shadowless.add(i) })
+  const s = surfelsOf(built, glass, paints?.materialOf, dressing, shadowless)
   const bones = built.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'] }))
+  // what never moves: bones a pose leaves alone, or the one bone of a thing with no pose (a scan, a still model); a
+  // thing with bones and no pose of its own (a creature set down in Scene Creator) is taken as moving
+  const moves = src.pose ? movingBones(src, bones) : new Uint8Array(bones.length).fill(bones.length === 1 ? 0 : 1)
+  const still = moves.map((m) => 1 - m)
+  // the lamps' shadows: from the description's still shapes, or where there are none from the still surfels; the
+  // moving things by stand-ins that ride their bones
+  const field = live ? (c ? distanceField(stillShapes(c, spacing, bones, moves)) : surfelField(s.data, s.solid, { still })) : undefined
   return {
-    count: s.count, solid: s.solid, data: s.data, reach: s.reach, spacing, bones,
-    field: live && c ? distanceField(stillShapes(src, c, spacing, bones)) : undefined,
+    count: s.count, solid: s.solid, data: s.data, reach: s.reach, spacing, bones, still,
+    field,
+    standIns: live ? fitStandIns(s.data, s.solid, { still }) : undefined,
     paints: paints && paints.materials > 0 ? { data: paints.data, rows: paints.rows, materials: paints.materials } : undefined,
     water: c ? waterOf(c) : undefined,
     windows: (c?.windows ?? []).map((w) => ({ at: [...w.at], half: [...w.half] as [number, number], facing: w.facing, floor: w.floor ?? 0, color: hexLinear(w.color), seen: w.seen ?? 0.5 })),

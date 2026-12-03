@@ -315,6 +315,7 @@ export class PixelStage {
   private changed = new Set<LooseActor>()
   private looseTick = 0
   private last = 0
+  private standOut = new Float32Array(0)
   private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
@@ -814,6 +815,19 @@ export class PixelStage {
       }
       sk.update()
       v.setBones(rustling(sk.matrix, sk), sk.bones.length, whole && rustling(whole, sk))
+      // the moving things' stand-ins carried by their bones to where they stand now, for the lamps' shadows
+      const si = this.scene?.standIns
+      if (si?.length) {
+        const m = sk.matrix, out = this.standOut.length === si.length * 8 ? this.standOut : (this.standOut = new Float32Array(si.length * 8))
+        si.forEach((c, i) => {
+          const o = c.bone * 16, size = Math.hypot(m[o], m[o + 1], m[o + 2])
+          for (const [p, at] of [[c.a, 0], [c.b, 4]] as const) for (let k = 0; k < 3; k++) out[i * 8 + at + k] = m[o + k] * p[0] + m[o + 4 + k] * p[1] + m[o + 8 + k] * p[2] + m[o + 12 + k]
+          // a bone sized to nothing (a thing not out yet) casts nothing
+          out[i * 8 + 3] = c.r * size
+          out[i * 8 + 7] = 0
+        })
+        v.setStandIns(out, si.length)
+      } else v.setStandIns(this.standOut, 0)
     }
     // loose things, read where their bones stand now (whatever poses them has run with the scene's pose)
     if (this.extras.length || this.loose.length) {
