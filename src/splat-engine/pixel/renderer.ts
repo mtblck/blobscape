@@ -274,6 +274,8 @@ export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
 /** The most frames a new frame waits for the card to finish the last. */
 const WAIT_MOST = 30
+/** How many frames may be with the graphics card, unfinished, when another is drawn. */
+const IN_FLIGHT = 2
 /** Surfels a row of the loose things' table. */
 export const LOOSE_ROW = 256
 export const MAX_LAMPS = 16
@@ -1890,7 +1892,7 @@ export class SurfelView {
   private readonly cloudCells: WebGLTexture
   private readonly auroraRows: WebGLTexture
   private auroraData = new Float32Array(0)
-  private mark_: WebGLSync | null = null
+  private marks: WebGLSync[] = []
   private base!: WebGLTexture
   private hasBase = false
   private baseData = new Float32Array(0)
@@ -3210,8 +3212,8 @@ export class SurfelView {
 
   private leaveMark() {
     const gl = this.gl
-    if (this.mark_) gl.deleteSync(this.mark_)
-    this.mark_ = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    const m = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    if (m) this.marks.push(m)
     this.waited = 0
     gl.flush()
   }
@@ -3246,17 +3248,19 @@ export class SurfelView {
   }
 
   /**
-   * Whether the graphics card has finished the last frame drawn. A page can hand frames over faster than a phone's card
-   * draws them, and each brings what it sent up with it; the backlog grows until the browser drops the context. So a
-   * mark is left after each frame and the next waits for it (never more than `WAIT_MOST` frames, in case a card never says).
+   * Whether the graphics card can take another frame. A page can hand frames over faster than a phone's card draws
+   * them, and each brings what it sent up with it; the backlog grows until the browser drops the context. So a mark is
+   * left after each frame, and a new one is drawn only while fewer than `IN_FLIGHT` are unfinished (never waiting more
+   * than `WAIT_MOST` frames, in case a card never says). Waiting for every frame cost a phone about every other frame:
+   * a mark is seldom signalled by the very next animation frame, even when the card took half a frame's time.
    */
   caughtUp(): boolean {
     const gl = this.gl
-    if (!this.mark_) return true
-    const st = gl.clientWaitSync(this.mark_, 0, 0)
-    if (st === gl.TIMEOUT_EXPIRED && ++this.waited < WAIT_MOST) return false
-    gl.deleteSync(this.mark_)
-    this.mark_ = null
+    while (this.marks.length && gl.clientWaitSync(this.marks[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(this.marks.shift()!)
+    if (this.marks.length < IN_FLIGHT) { this.waited = 0; return true }
+    if (++this.waited < WAIT_MOST) return false
+    for (const m of this.marks) gl.deleteSync(m)
+    this.marks = []
     this.waited = 0
     return true
   }
