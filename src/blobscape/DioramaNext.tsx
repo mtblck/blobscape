@@ -14,6 +14,7 @@ import { PathControls } from './diorama/PathControls.tsx'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
 import { OPENED, meshScene, type OpenedMesh, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
+import { densityOf, heldSpacing } from './diorama/phoneBudget.ts'
 import { TransitionOverlay } from './diorama/transitionOverlay.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
 import type { SceneDoc } from '../splat-engine/sceneDoc.ts'
@@ -43,6 +44,8 @@ declare global {
  */
 const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** Detail: how many times finer than the old page's Finest the scene is cut, each way. */
+// each scene's discs times spacing squared, as its cuts have shown (diorama/phoneBudget.ts)
+const densities = new Map<string, number>()
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }, { id: 'finest', label: 'Finest', by: 3 }] as const
 /** What a transition closes onto on its way through: near black, a little to the blue. */
 const COVER: [number, number, number] = [0.04, 0.06, 0.15]
@@ -148,6 +151,7 @@ export function DioramaNext() {
   // a gloomy sky by day lights the lamps that wait for the dark: the one thing weather cuts the scene again for
   const lampsOn = timeNow && !timeOf(timeNow).dark && gloomy(weather) ? 'always' as const : undefined
   const by = DETAILS.find((d) => d.id === detail)!.by
+  const [held, setHeld] = useState(false)
 
   useEffect(() => {
     if (crashRemembered(sessionStore(), 'diorama')) {
@@ -202,11 +206,15 @@ export function DioramaNext() {
   useEffect(() => {
     if (!checked) return
     const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
-    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing: FINEST / by, time: timeNow, lamps: lampsOn }
+    // on a touchscreen a heavy scene is cut only as fine as the phone holds (diorama/phoneBudget.ts)
+    const known = coarse && which !== OPENED ? densities.get(which) : undefined
+    let spacing = coarse ? heldSpacing(FINEST / by, known) : FINEST / by
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing, time: timeNow, lamps: lampsOn }
+    setHeld(spacing > FINEST / by)
     const began = performance.now()
     setFailed(undefined)
     setCutting({ seconds: 0 })
-    const clock = setInterval(() => setCutting({ seconds: Math.round((performance.now() - began) / 1000) }), 1000)
+    let clock = setInterval(() => setCutting({ seconds: Math.round((performance.now() - began) / 1000) }), 1000)
     const stop = () => { clearInterval(clock); setCutting(undefined) }
     worker.onerror = (e) => { stop(); fail(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`) }
     worker.onmessage = (ev: MessageEvent<PixelCutDone | { id: number; error: string }>) => {
@@ -214,6 +222,20 @@ export function DioramaNext() {
       stop()
       if ('error' in m) { setFailed(m.error); return }
       if (!st) return
+      if (coarse) {
+        const density = densityOf(m.scene.count, spacing)
+        if (which !== OPENED) densities.set(which, density)
+        // more than a phone is handed: it is never sent to the card, and the scene is cut again within the budget
+        const lighter = heldSpacing(spacing, density)
+        if (lighter > spacing * 1.01) {
+          spacing = lighter
+          setHeld(true)
+          setCutting({ seconds: Math.round((performance.now() - began) / 1000) })
+          clock = setInterval(() => setCutting({ seconds: Math.round((performance.now() - began) / 1000) }), 1000)
+          worker.postMessage({ ...job, spacing })
+          return
+        }
+      }
       const of = diorama
       const scene = timeNow && of.timed ? of.timed(timeNow, lampsOn) : of
       const start = scene.views[0].orbit
@@ -281,6 +303,8 @@ export function DioramaNext() {
     st.setLight(style.light === null ? null : {
       ...l, sunTurn: sun.turn ?? from.turn, sunHeight: sun.height ?? from.height, sunPower: sun.power ?? l.sunPower, skyLight: sun.sky ?? l.skyLight,
       shadows: sun.shadows ?? l.shadows, lamps: sun.lamps ?? l.lamps, beams: sun.beams ?? l.beams,
+      // a phone: the sun's map a quarter the texels and drawn every other frame, as on the pond, where it halved a frame
+      ...(coarse ? { shadowSize: 1024, ...(offscreen ? {} : { shadowEvery: 2 }) } : {}),
     })
     if (calm) st.setLook({ hold: 0, screen: calmScreen(style) })
   }, [style, size, motion, sun, timeNow, which, shownId])
@@ -645,7 +669,8 @@ export function DioramaNext() {
               <div className={TAB_SECTIONS}>
                 <Field label="Detail">
                   <Select testId="diorama-next-detail" value={detail} onChange={(id) => setDetail(id as typeof detail)} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
-                  {coarse && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-hint">Fine and Finest can be slow on a phone, or fail.</p>}
+                  {coarse && held && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-held">This scene is too heavy for a phone at this detail, so it is drawn as fine as a phone holds.</p>}
+                  {coarse && !held && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-hint">Fine and Finest can be slow on a phone, or fail.</p>}
                 </Field>
                 <ViewButtons stage={stage} zoomBy={zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
