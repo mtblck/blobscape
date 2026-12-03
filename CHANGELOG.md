@@ -7,6 +7,17 @@ makes the tag and the GitHub release (see docs/releasing.md).
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-03
+
+- Scene Creator: Open a file takes a scene description again (the .json Diorama opens), its marked things as props.
+- Engine docs: the pixel renderer, `@blobscape/engine/pixel`, has its own part on the docs page, every name in it anchored `pixel.<name>` and its types linking to its own entries first.
+- Engine: `@blobscape/engine/pixel` and the main entry now share their engine code in common chunks instead of each carrying a copy, so the package is about 430 kB smaller and a class from one entry is the same class in the other; the pixel entry still needs no three.js.
+- Engine: in `@blobscape/engine/pixel`, six names that meant something else in the main entry are renamed (and `DEFAULT_LOOK` with them) (`PixelLook` to `PixelStageLook`, `DEFAULT_LIGHT` and `DEFAULT_LOOK` to `DEFAULT_PIXEL_LIGHT` and `DEFAULT_PIXEL_LOOK`, `Lamp`, `WaterLook`, `GlassLook` and `CutoutLook` to `PixelLamp`, `PixelWaterLook`, `PixelGlassLook` and `PixelCutoutLook`; the old names still work for one release), `Vec3` and `Rgb` are now the main entry's own, and every setting says whether it is in art pixels, CSS pixels or the scene's units and whether a color is sRGB or linear.
+- Engine: `@blobscape/engine/pixel` now plays a scene with its water, fires, weather, snow lying, moon and stars and sky effects: `playableScene` makes a description ready to cut and play, in a time of day if asked, and `ScenePlay` hands all of it to a `PixelStage` each frame (the scene player, `pixelPlayerFor` and `pixelView` are exported too).
+- Scene Creator: a splat scan opens as the land of a new scene on the new renderer again, from Open a file or from Scan Studio's Open in Scene Creator, with its scanned light taken out and props standing on its tabletop.
+- Scene Creator: a splat scan opened as the land has a daytime sky behind it in place of black to white, snow lies on its tabletop, and a kept scan scene keeps a picture in Your scenes.
+- Scene Creator zooms and moves its view as Diorama does (wheel, pinch, Reset view), picks its scenes and lands from card pickers, and its other choices are dropdowns.
+
 ## [0.7.0] - 2026-12-02
 
 - Diorama has a new scene, Canal at night: lamplight thrown off the moving water runs in bright lines over weathered stone quays and under a footbridge, ivy and flowers tremble leaf by leaf, and smoke curls from a chimney. Any scene with water can now throw its lamps' light back off it, and any scene can make leaves rustle and chimneys smoke.
@@ -356,7 +367,8 @@ Our own renderer for animated splats, built on three.js with WebGPU and a WebGL 
 
 Some pixel-scene ideas come from Silicon Jungle's play kits (ideas, not code). The code is MIT licensed.
 
-[Unreleased]: https://github.com/mtblck/blobscape/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/mtblck/blobscape/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/mtblck/blobscape/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/mtblck/blobscape/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/mtblck/blobscape/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/mtblck/blobscape/compare/v0.4.0...v0.5.0
