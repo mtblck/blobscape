@@ -309,6 +309,61 @@ export default [
       }
     },
   },
+  {
+    name: 'creature-next',
+    about: 'Splat Creatures on the new pixel renderer (?engine=new): the fox drawn as surfels, one moment twice is one picture, another moment of its move and another move change the picture, the frog bends its legs, axe',
+    entries: ['src/blobscape/CreatureNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      const c = await open('/experiments/creature/?engine=new&offscreen=1&creature=fox', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const fresh = () => p.waitForFunction(() => window.__creatureNext?.ready && window.__creatureNext !== window.__oldHook && !document.querySelector('[data-testid=creature-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!(await fresh())) {
+        fails.push(`creature-next: never ready (status "${await p.getByTestId('creature-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      const grab = (t) => p.evaluate(grabIn, { t, hook: '__creatureNext', view: 'creature-next-view' })
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const swap = async (call) => {
+        await p.evaluate(() => { window.__oldHook = window.__creatureNext })
+        await p.evaluate(call)
+        return fresh()
+      }
+      const info = await p.evaluate(() => ({ surfels: window.__creatureNext.surfels, bones: window.__creatureNext.bones.length, moves: window.__creatureNext.moves() }))
+      const first = await grab(0.5)
+      // the floor fills most of the view, so the share counted as scene says little: ask for many colors and a surfel count
+      if (!(info.surfels > 10000 && first.colors > 24)) fails.push(`creature-next: the fox looks blank ${JSON.stringify({ ...first, ...info })}`)
+      else ok(`creature-next: the fox drawn at ${first.w} × ${first.h} from ${info.surfels} surfels on ${info.bones} bones, ${first.colors} colors`)
+      await keep('__once')
+      await grab(0.5)
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`creature-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('creature-next: one moment drawn twice is the same picture')
+      await grab(0.85)
+      const later = await differ('__once')
+      if (!(later > 0.005)) fails.push(`creature-next: the fox's move hardly changes the picture (${pct(later)})`)
+      else ok(`creature-next: a quarter second on in its move the fox has moved (${pct(later)} of pixels)`)
+      const other = info.moves.find((m) => m !== info.moves[0])
+      if (other) {
+        await swap((m) => window.__creatureNext.move(m), other)
+        await grab(0.5)
+        const moved = await differ('__once')
+        if (!(moved > 0.005)) fails.push(`creature-next: the move "${other}" draws as "${info.moves[0]}" did (${pct(moved)})`)
+        else ok(`creature-next: the move "${other}" changes the picture (${pct(moved)} of pixels)`)
+      }
+      await p.screenshot({ path: join(shots, 'blobscape-creature-next.png') })
+      // the frog: a creature with bent legs, whose skin stretches between its bones
+      if (await swap(() => window.__creatureNext.show('frog'))) {
+        const frog = await grab(0.5)
+        if (!(frog.colors > 24)) fails.push(`creature-next: the frog looks blank ${JSON.stringify(frog)}`)
+        else ok(`creature-next: the frog drawn (${frog.colors} colors)`)
+        await p.screenshot({ path: join(shots, 'blobscape-creature-next-frog.png') })
+      } else fails.push('creature-next: the frog never came')
+      if (await p.getByTestId('creature-next-failed').count()) fails.push(`creature-next: the failure line shows "${await p.getByTestId('creature-next-failed').innerText()}"`)
+      await axe(p, 'creature-next')
+      await c.ctx.close()
+    },
+  },
   // every scene on the new page, a lane of them in one page each: opened through the page's own scene list (no
   // reload, no transition), drawn, and not blank, with nothing said in the console or the failure line
   ...Array.from({ length: LANES }, (_, lane) => ({
