@@ -1,1 +1,0 @@
-Scene Creator: a splat scan opens as the land of a new scene on the new renderer again, from Open a file or from Scan Studio's Open in Scene Creator, with its scanned light taken out and props standing on its tabletop.

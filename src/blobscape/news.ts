@@ -30,6 +30,26 @@ const CHANGES = 'https://github.com/mtblck/blobscape/blob/main/CHANGELOG.md'
 
 export const POSTS: Post[] = [
   {
+    id: 'release-0-7-1',
+    date: '2026-12-03',
+    version: '0.7.1',
+    title: 'Scene Creator catches up: zoom, pickers and scans',
+    summary: 'Scene Creator zooms and moves its view as Diorama does, picks scenes and lands from cards you can search, and opens a splat scan as a land again. The engine package\'s pixel renderer now plays a whole scene.',
+    search: 'Blobscape 0.7.1: Scene Creator gains zoom gestures, scene and land pickers and splat scans as lands; the pixel renderer package plays whole scenes.',
+    image: { src: '/news/sharp-pixels.webp', alt: 'A windmill with striped sails on a small floating island as crisp pixel art, with apple trees, three sheep, a wheat field, hay bales and a wooden fence under a blue sky.' },
+    body: [
+      'A day after the new renderer, a round of things [Scene Creator](/scene-creator/) was missing on it.',
+      '## The view',
+      'The wheel and a trackpad pinch zoom toward the cursor in whole steps, two fingers pinch and slide on a phone, and Reset view sits at the corner of the picture, all as on [Diorama](/experiments/diorama/). Tapping a prop still picks it and dragging it still moves it.',
+      '## Pickers and dropdowns',
+      'Starting from a scene opens the same wall of cards Diorama has, with a search. Starting on an empty land has one of its own, with every land\'s picture. The rows of chips for time of day, sky effect, packs, detail and export are dropdowns now.',
+      '## Scans and descriptions',
+      'A splat scan opens as the land of a new scene again, from Open a file or straight from [Scan Studio](/experiments/scan-studio/), with its scanned light taken out, a day sky behind it and snow that lies on it. Open a file also takes a scene description, its marked things as props.',
+      '## For the engine package',
+      '`@blobscape/engine/pixel` now plays a scene with its water, fires, weather and sky effects in a few lines (`playableScene`, `ScenePlay`), shares its code with the main entry instead of carrying a copy, and has its own part in the [engine docs](/engine/docs/). Seven of its names changed so they no longer clash with the main entry\'s; the old ones work for one more release.',
+    ],
+  },
+  {
     id: 'release-0-7-0',
     date: '2026-12-02',
     version: '0.7.0',
