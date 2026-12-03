@@ -7620,9 +7620,15 @@
      "type": "0.3"
     },
     {
+     "name": "CLOUD_REACH",
+     "kind": "const",
+     "doc": "How far out the clouds reach round the view's target, beside how far rain and snow do (`fallReach`).",
+     "type": "1.6"
+    },
+    {
      "name": "cloudBase",
      "kind": "const",
-     "doc": "The height of the clouds' flat undersides for a view: what falls starts there, so rain comes down from under the clouds.",
+     "doc": "The height of the clouds' flat undersides for a view: what falls starts there, so rain comes down from under the\nclouds. High enough that, seen along the view as it starts (its height that of a view of `STAGE_FOV`), the clouds'\nnearest edge stands near the top of the picture: a view looking down sees the clouds' plane as a band whose near\nedge comes down the picture as the view steepens, and at 28° their base at a share of the distance put cloud over\nthe middle of a small scene (Matt saw it, 2026-12-03). Shallow views keep their base.",
      "type": "(camera: View) => number"
     },
     {
@@ -7894,6 +7900,12 @@
        "optional": true,
        "type": "{ at: [number, number]; much: number }",
        "doc": "Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. Left out with no storm."
+      },
+      {
+       "name": "drift",
+       "optional": true,
+       "type": "[number, number]",
+       "doc": "Where a loop must join: how far they drift in a whole loop, in grid sides along x and z. Left out as the scene plays."
       }
      ]
     },
@@ -7971,10 +7983,10 @@
       },
       {
        "name": "falling",
-       "doc": "What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and\nsnow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its\nfall, along x and z), the square it falls over and the height it comes in at.",
+       "doc": "What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and\nsnow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its\nfall, along x and z), the square it falls over and the height it comes in at. Where `clock.joined` (a loop must\njoin), also the loop, the moment of it and the wind at any moment of it.",
        "signatures": [
         {
-         "code": "falling(t: number, s: SkyState): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number }"
+         "code": "falling(t: number, s: SkyState, clock?: { joined?: boolean }): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number; loop?: { length: number; t: number; wind: (t: number) => [number, number] } }"
         }
        ]
       },
@@ -22769,6 +22781,16 @@
          "code": "lights(t: number): PixelLamp[]"
         }
        ]
+      },
+      {
+       "name": "morphs",
+       "optional": true,
+       "doc": "A creature's morph weights at a time, one a morph in the order its cut lists them (`cutPixelCreature`); left out, none.",
+       "signatures": [
+        {
+         "code": "morphs(t: number): ArrayLike<number>"
+        }
+       ]
       }
      ]
     },
@@ -23157,6 +23179,12 @@
        "optional": true,
        "type": "{ at: [number, number]; much: number }",
        "doc": "Lightning inside the clouds just now: where on the ground it is over (x, z, the scene's units) and how bright, 0 to 1."
+      },
+      {
+       "name": "drift",
+       "optional": true,
+       "type": "[number, number]",
+       "doc": "Where a loop must join: how far the clouds drift in a loop, in grid sides along x and z, so what falls can be told\nwhere they stand at other moments of it (`PixelFalling.loop`). Left out, they are taken to stand where they are."
       }
      ]
     },
@@ -23194,6 +23222,12 @@
        "name": "top",
        "type": "number",
        "doc": "The height it comes in at, in the scene's units."
+      },
+      {
+       "name": "loop",
+       "optional": true,
+       "type": "{ length: number; t: number; wind: (t: number) => [number, number] }",
+       "doc": "Where a loop must join (an export, a frame drawn on demand): the loop's length in seconds, the moment of it, and the\nwind at any moment of it. What falls is then run once through the loop and laid over itself where it ends\n(fallSim.ts `FallLoop`), so it joins, in place of being stepped by the clock. Left out, it is stepped."
       }
      ]
     },
@@ -23394,10 +23428,10 @@
       },
       {
        "name": "setWaterField",
-       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.",
+       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.\n\nWhere the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1\n(`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles\nabout to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.",
        "signatures": [
         {
-         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike> } | undefined): void"
+         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike>; glow?: Float32Array<ArrayBufferLike>; swell?: Float32Array<ArrayBufferLike> } | undefined): void"
         }
        ]
       },
@@ -23751,7 +23785,7 @@
     {
      "name": "pixelPlayerFor",
      "kind": "function",
-     "doc": "A `PixelPlayer` for a scene on a stage, with a `ScenePlayer` worked from its pose each frame: it poses the scene and\nmoves its fires, weather, snow lying, moon and stars and sky effect, lights it, and hands the stage the backdrop of the\nmoment, the haze, the clouds, what falls, the aurora, the meteors and the scene's water (its swells, the wind's waves,\nthe rain's rings, foam and spray). `bones` are the cut's (`PixelScene.bones`). Hand the stage both:\n\n  const p = pixelPlayerFor(stage, scene, cut.bones, { sky, weather: true })\n  stage.setScene(cut, p.player)\n  stage.setExtras(p.scenePlayer.extras)\n\nThe stage draws the water's surface, the sunbeams through windows, the clouds, the rain and snow and the sky effects\nitself, and takes a room's near walls away itself, so the sun still sees them. Lava and a potion are not water to it:\ntheir surfaces are drawn as loose blobs.",
+     "doc": "A `PixelPlayer` for a scene on a stage, with a `ScenePlayer` worked from its pose each frame: it poses the scene and\nmoves its fires, weather, snow lying, moon and stars and sky effect, lights it, and hands the stage the backdrop of the\nmoment, the haze, the clouds, what falls, the aurora, the meteors and the scene's water (its swells, the wind's waves,\nthe rain's rings, foam and spray). `bones` are the cut's (`PixelScene.bones`). Hand the stage both:\n\n  const p = pixelPlayerFor(stage, scene, cut.bones, { sky, weather: true })\n  stage.setScene(cut, p.player)\n  stage.setExtras(p.scenePlayer.extras)\n\nThe stage draws the water's surface, the sunbeams through windows, the clouds, the rain and snow and the sky effects\nitself, and takes a room's near walls away itself, so the sun still sees them. A pool of lava or potion is drawn the\nsame way, from its glow (or its dye, froth and swell) a cell.",
      "signatures": [
       {
        "code": "pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: T, bones: readonly Bone[], options: PixelPlayOptions): PixelPlaying<T>"
@@ -24276,10 +24310,10 @@
       },
       {
        "name": "falling",
-       "doc": "What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where there is no weather.",
+       "doc": "What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where\nthere is no weather. Where a loop must join (`held`, `offscreen`) it says so, with the loop and its wind, so the host\ncan make what falls join too.",
        "signatures": [
         {
-         "code": "falling(): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number } | undefined"
+         "code": "falling(): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number; loop?: { length: number; t: number; wind: (t: number) => [number, number] } } | undefined"
         }
        ]
       },
@@ -24645,6 +24679,12 @@
        "doc": "How far the furthest surfel is from the origin, in the scene's units."
       },
       {
+       "name": "sunReach",
+       "optional": true,
+       "type": "number",
+       "doc": "How far about the origin the sun's shadow map reaches, where that is less than `reach`: a creature on a wide floor\nkeeps the map fitted to itself, so its shadow is crisp (what lies outside the map is in the sun). Left out, `reach`."
+      },
+      {
        "name": "spacing",
        "optional": true,
        "type": "number",
@@ -24748,6 +24788,117 @@
    ]
   },
   {
+   "id": "pixel-creature",
+   "title": "Cutting a creature into surfels",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelCreature",
+     "kind": "interface",
+     "doc": "A rigged body to cut: an engine `Creature`, with what some carry.",
+     "extends": [
+      "Creature"
+     ],
+     "props": [
+      {
+       "name": "partOf",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "Which part each blob came from (lines between parts, and what a tap picks)."
+      },
+      {
+       "name": "glow",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "How much of its own light each blob gives, a byte a blob (the dragon's eyes and breath)."
+      },
+      {
+       "name": "morphs",
+       "optional": true,
+       "type": "Morph[]",
+       "doc": "Its blend shapes, on its rest blobs."
+      },
+      {
+       "name": "spacing",
+       "optional": true,
+       "type": "number",
+       "doc": "The grid it was cut on, where it was sculpted (blocks are whole cells of it)."
+      }
+     ]
+    },
+    {
+     "name": "PixelFloor",
+     "kind": "interface",
+     "doc": "A floor of flat surfels under a creature, in tiles of two colors.",
+     "props": [
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half its side, in the creature's units."
+      },
+      {
+       "name": "tile",
+       "optional": true,
+       "type": "number",
+       "doc": "A tile's side; 0 for one color."
+      },
+      {
+       "name": "colors",
+       "optional": true,
+       "type": "[[number, number, number], [number, number, number]]",
+       "doc": "Its two colors, sRGB 0 to 1."
+      },
+      {
+       "name": "y",
+       "optional": true,
+       "type": "number",
+       "doc": "Its height."
+      }
+     ]
+    },
+    {
+     "name": "PixelCreatureOptions",
+     "kind": "interface",
+     "doc": "How a creature is cut for the pixel renderer.",
+     "props": [
+      {
+       "name": "live",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True (as a rule) cuts it with no light in its colors, for the stage to light; false keeps the light it was made with."
+      },
+      {
+       "name": "floor",
+       "optional": true,
+       "type": "PixelFloor",
+       "doc": "A floor to stand it on, on a bone of its own after the creature's."
+      }
+     ]
+    },
+    {
+     "name": "cutPixelCreature",
+     "kind": "function",
+     "doc": "Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs\nset down on their shapes' surfaces), and its blobs become surfels that bend with all four of their bones, stretch\nbetween them, and take its morphs. The cut's bones are the creature's, a `PixelPlayer` poses them as the creature's\nmoves do, and gives its morphs' weights with `morphs`. Picking gives the bone a surfel leans on most.\n\nA creature may have at most 255 bones (with a floor, 254): a skin names its bones in a byte each.",
+     "signatures": [
+      {
+       "code": "cutPixelCreature(make: () => PixelCreature, options?: PixelCreatureOptions): PixelScene"
+      }
+     ]
+    },
+    {
+     "name": "morphTargetWeights",
+     "kind": "function",
+     "doc": "Each morph target's weight for the morphs' weights (in-betweens shared as morph.ts `targetWeights` shares them),\nfrom how many targets each morph has.",
+     "signatures": [
+      {
+       "code": "morphTargetWeights(targets: readonly number[], weights: ArrayLike<number>, out?: Float32Array<ArrayBuffer>): Float32Array"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "pixel-join",
    "title": "Joining cut scenes",
    "group": "pixel",
@@ -24773,7 +24924,7 @@
     {
      "name": "joinPixelScenes",
      "kind": "function",
-     "doc": "Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:\neach piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root\nbones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance\nfield (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's,\nand the grid's spacing (which blocks are whole cells of) is the first piece's.\n\nA surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.",
+     "doc": "Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:\neach piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root\nbones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance\nfield (what stands in a lamp's way) is the first piece's that has one with every other piece's still surfels laid\ninto it (`surfelField`, on that field's grid), so props set down cast the lamps' shadows too; the moving things'\nstand-ins are every piece's, the biggest kept. The water and the windows are the first piece's that has them (the\nland's), and the grid's spacing (which blocks are whole cells of) is the first piece's.\n\nA creature's skin and morphs (creature.ts) come with it: where any piece has a skin, every surfel has a skin record.\n\nA surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.",
      "signatures": [
       {
        "code": "joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene"
@@ -24791,7 +24942,7 @@
     {
      "name": "placePixelScene",
      "kind": "function",
-     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing. Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.",
+     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy; a creature's skin and morphs (creature.ts) go with it. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.",
      "signatures": [
       {
        "code": "placePixelScene(scene: PixelScene, t: Placer): PixelScene"
@@ -26003,6 +26154,12 @@
    "group": "pixel",
    "doc": "",
    "entries": [
+    {
+     "name": "MAX_PIXEL_MORPH_TARGETS",
+     "kind": "const",
+     "doc": "The most morph targets (in-betweens counted) a creature's cut may carry: the renderer's weights are uniforms.",
+     "type": "16"
+    },
     {
      "name": "LooseActor",
      "kind": "interface",
