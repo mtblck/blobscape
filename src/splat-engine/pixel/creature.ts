@@ -260,6 +260,38 @@ export function keptAxes(u: number[], v: number[], w: number[]): [number[], numb
 }
 
 /**
+ * The flat disc that best fits a morphed blob's three axes: its facing is the blob's thinnest way (the longest of the
+ * axes' cross products, turned to the side u × v faces), its two axes the blob's spread in the plane across that, the
+ * longer first. Where two of the three run nearly together (a spike's disc as the spike grows) taking the two longest
+ * gave a sliver; this gives the disc. The twin of the renderer's (change both).
+ */
+export function fittedAxes(u: number[], v: number[], w: number[]): [number[], number[]] {
+  const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const c1 = cross(u, v)
+  let n = c1
+  for (const c of [cross(v, w), cross(w, u)]) if (dot(c, c) > dot(n, n)) n = c
+  const ln = Math.hypot(n[0], n[1], n[2])
+  if (!ln) return [u, v]
+  const sign = dot(n, c1) < 0 ? -1 : 1
+  n = n.map((x) => (x / ln) * sign)
+  const flat = [u, v, w].map((x) => { const d = dot(n, x); return x.map((y, r) => y - n[r] * d) })
+  let e1 = flat[0]
+  for (const f of flat) if (dot(f, f) > dot(e1, e1)) e1 = f
+  const l1 = Math.hypot(e1[0], e1[1], e1[2]) || 1
+  e1 = e1.map((x) => x / l1)
+  const e2 = cross(n, e1)
+  let a = 0, b = 0, c = 0
+  for (const f of flat) { const x = dot(e1, f), y = dot(e2, f); a += x * x; b += x * y; c += y * y }
+  const half = (a + c) / 2, d = Math.sqrt(((a - c) * (a - c)) / 4 + b * b), th = 0.5 * Math.atan2(2 * b, a - c)
+  let p1 = e1.map((x, r) => Math.cos(th) * x + Math.sin(th) * e2[r])
+  if (dot(p1, u) < 0) p1 = p1.map((x) => -x)
+  const p2 = cross(n, p1)
+  const s1 = Math.sqrt(half + d), s2 = Math.sqrt(Math.max(half - d, 0))
+  return [p1.map((x) => x * s1), p2.map((x) => x * s2)]
+}
+
+/**
  * Where surfel `i` of a creature's cut stands for skin matrices `m` (sixteen floats a bone): its middle and its two
  * axes, after its morphs (`morph` and each target's weight `tw`, as `morphTargetWeights` gives) and its four bones with
  * the stretch between them. The CPU twin of the renderer's vertex stage for a skinned surfel (change both).
@@ -276,7 +308,7 @@ export function skinnedSurfel(data: ArrayLike<number>, skin: ArrayLike<number>, 
       const q = (t * morph.count + i) * MORPH_FLOATS
       for (let r = 0; r < 3; r++) { rest[r] += w * morph.data[q + r]; ru[r] += w * morph.data[q + 4 + r]; rv[r] += w * morph.data[q + 8 + r]; rw[r] += w * morph.data[q + 12 + r] }
     }
-    ;[ru, rv] = keptAxes(ru, rv, rw)
+    if (Array.prototype.some.call(morph.tw, (x: number) => x !== 0)) [ru, rv] = fittedAxes(ru, rv, rw)
   }
   const j = [skin[o], skin[o + 1], skin[o + 2], skin[o + 3]]
   const w = [1 - skin[o + 4] - skin[o + 5] - skin[o + 6], skin[o + 4], skin[o + 5], skin[o + 6]]

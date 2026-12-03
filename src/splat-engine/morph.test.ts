@@ -100,7 +100,8 @@ test('the pufferfish: spikes rest as nubs and grow out, their blobs stretching w
   const reach = (b: typeof rest) => { let m = 0; for (let i = 0; i < b.count; i++) m = Math.max(m, Math.abs(b.center[i * 3 + 1] - 1)); return m }
   const out = rest.clone()
   applyMorphs(rest, [fish.spikes], [1], out)
-  assert.ok(reach(out) > reach(rest) + 0.1, `rest ${reach(rest)}, grown ${reach(out)}`)
+  // (by blobs' middles: a spike's last ring of blobs has its middle a little short of the point)
+  assert.ok(reach(out) > reach(rest) + 0.08, `rest ${reach(rest)}, grown ${reach(out)}`)
   assert.ok(Math.abs(spikeLength(1) - 1 / 0.14) < 1e-9 && spikeLength(0) === 1)
   // a spike blob is squashed along the spike at rest and whole when grown, and stays squashed when only centers move
   let i = 0

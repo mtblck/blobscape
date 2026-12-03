@@ -1,7 +1,8 @@
-import { Blobs, type Vec3 } from '../splat-core/blobs.ts'
+import { Blobs, quatToMat, type Vec3 } from '../splat-core/blobs.ts'
 import type { Built } from './body.ts'
 import { applyMorphs, targetFrom, type Morph } from './morph.ts'
 import { neighborPairs, stretch } from './pose.ts'
+import { quatFromAxes } from './fur.ts'
 import { buildVoxels, cone, ellipsoid, sphere, type VoxelPart } from './voxel.ts'
 
 /**
@@ -24,6 +25,9 @@ const PUFFED: Vec3 = [0.8, 0.78, 0.78]
 /** A spike is built at full length, then kept as a nub this share of it. */
 const NUB = 0.14
 const SPIKE = 0.26
+/** A spike's radius at its foot and at its point, and how far a blob on its side reaches up the spike and round it beside the room it has (its
+ * standard deviation over its spacing), and how many times longer than wide a blob's room is. */
+const SPIKE_FOOT = 0.05, SPIKE_TIP = 0.004, SPIKE_LAP = 0.6, SPIKE_ROUND = 0.42, SPIKE_LONG = 3
 /** Where the tail is fixed to the body: it goes where this point of the skin goes when the body puffs. */
 const TAIL_ROOT: Vec3 = [-0.6, 1, 0]
 /** The tail bends from here (just inside the body) to its tip, a length `TAIL_LONG` behind, where it has turned `TAIL_TURN`. */
@@ -113,10 +117,70 @@ export function makePuffer(spacing = 0.028): Puffer {
   const spikeOf = (i: number) => (partOf[i] >= firstSpike && partOf[i] < firstTail ? all[partOf[i] - firstSpike] : undefined)
   const isTail = (i: number) => partOf[i] >= firstTail
 
+  // A spike is finer than the grid it is cut on (four cells across at its base, less than one at its tip), so its cut
+  // is a blunt lump with no point (Matt, 2026-12-03: "they don't all seem to come to a point"). The cut's blobs of each
+  // spike are laid again, by hand, in rings up a cone that does come to a point: each keeps its color and its place in
+  // the lists (lowest first, and round the spike as it stood), flat on the cone's side and wide enough to lap the next.
+  for (let k = 0; k < all.length; k++) {
+    const s = all[k], mine: number[] = []
+    for (let i = 0; i < built.blobs.count; i++) if (partOf[i] === firstSpike + k) mine.push(i)
+    const n = mine.length
+    if (n < 6) continue
+    // two ways square to the spike, to measure round it by
+    const a = s.axis, side: Vec3 = Math.abs(a[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]
+    const e1 = unit([side[1] * a[2] - side[2] * a[1], side[2] * a[0] - side[0] * a[2], side[0] * a[1] - side[1] * a[0]])
+    const e2: Vec3 = [a[1] * e1[2] - a[2] * e1[1], a[2] * e1[0] - a[0] * e1[2], a[0] * e1[1] - a[1] * e1[0]]
+    const C3 = built.blobs.center
+    const high = (i: number) => (C3[i * 3] - s.base[0]) * a[0] + (C3[i * 3 + 1] - s.base[1]) * a[1] + (C3[i * 3 + 2] - s.base[2]) * a[2]
+    const round = (i: number) => { const q: Vec3 = [C3[i * 3] - s.base[0], C3[i * 3 + 1] - s.base[1], C3[i * 3 + 2] - s.base[2]]; return Math.atan2(q[0] * e2[0] + q[1] * e2[1] + q[2] * e2[2], q[0] * e1[0] + q[1] * e1[1] + q[2] * e1[2]) }
+    mine.sort((x, y) => high(x) - high(y))
+    const radius = (h: number) => SPIKE_FOOT + (SPIKE_TIP - SPIKE_FOOT) * (h / SPIKE)
+    // (a flat blob across a cone this narrow sticks out past it, one along it does not: many round, few up)
+    const rings = Math.max(3, Math.round(Math.sqrt((n * SPIKE) / (Math.PI * (SPIKE_FOOT + SPIKE_TIP) * SPIKE_LONG))))
+    // blobs a ring by its girth, three at least, the last ring taking what is left
+    const girth = Array.from({ length: rings }, (_, j) => radius(((j + 0.5) / rings) * SPIKE))
+    const whole = girth.reduce((x, y) => x + y, 0), each = girth.map((g) => Math.max(3, Math.round((n * g) / whole)))
+    for (let j = rings - 1, over = each.reduce((x, y) => x + y, 0) - n; over !== 0; j = (j + rings - 1) % rings) {
+      if (over > 0 && each[j] > 3) { each[j]--; over-- } else if (over < 0) { each[j]++; over++ } else if (each.every((m) => m <= 3)) { each[0] -= over; over = 0 }
+    }
+    const lean = Math.atan2(SPIKE_FOOT - SPIKE_TIP, SPIKE), cl = Math.cos(lean), sl = Math.sin(lean), step = SPIKE / rings
+    let at = 0
+    for (let j = 0; j < rings; j++) {
+      const m = Math.max(1, each[j]), ring = mine.slice(at, at + m).sort((x, y) => round(x) - round(y))
+      at += m
+      const h = (j + 0.5) / rings * SPIKE, r = radius(h), turn = j * 2.4
+      for (let q = 0; q < ring.length; q++) {
+        const i = ring[q], th = turn + (q / ring.length) * Math.PI * 2, c = Math.cos(th), d = Math.sin(th)
+        const out: Vec3 = [e1[0] * c + e2[0] * d, e1[1] * c + e2[1] * d, e1[2] * c + e2[2] * d]
+        const about: Vec3 = [-e1[0] * d + e2[0] * c, -e1[1] * d + e2[1] * c, -e1[2] * d + e2[2] * c]
+        // up the cone's side, and square out of it
+        const up: Vec3 = [a[0] * cl - out[0] * sl, a[1] * cl - out[1] * sl, a[2] * cl - out[2] * sl]
+        const face: Vec3 = [out[0] * cl + a[0] * sl, out[1] * cl + a[1] * sl, out[2] * cl + a[2] * sl]
+        const wide = Math.max(0.0025, ((Math.PI * 2 * r) / ring.length) * SPIKE_ROUND), tall = (step / cl) * SPIKE_LAP
+        built.blobs.set(i, { ...built.blobs.get(i), center: [s.base[0] + a[0] * h + out[0] * r, s.base[1] + a[1] * h + out[1] * r, s.base[2] + a[2] * h + out[2] * r], scale: [wide, tall, Math.min(wide, tall) * 0.05], quat: quatFromAxes(about, up, face) })
+      }
+    }
+  }
+
   // the spikes are cut at full length and kept as nubs: the rest shape is the cut with every spike pulled in
   const along = (p: Vec3, s: Spike, k: number): Vec3 => { const q = sub(p, s.base), h = (q[0] * s.axis[0] + q[1] * s.axis[1] + q[2] * s.axis[2]) * (k - 1); return [p[0] + s.axis[0] * h, p[1] + s.axis[1] * h, p[2] + s.axis[2] * h] }
   const rest = built.blobs.clone()
   applyMorphs(built.blobs, [{ name: 'nubs', targets: [targetFrom(built.blobs, (p, i) => { const s = spikeOf(i); return s ? along(p, s, NUB) : null })] }], [1], rest)
+  // Squashing a blob works its axes out afresh, either way round, and a blob's thin axis is what says which side of it
+  // is the outside: each nub's is turned to point out from its spike's middle line again, or half the spikes are lit
+  // as if from inside.
+  for (let i = 0; i < rest.count; i++) {
+    const s = spikeOf(i)
+    if (!s) continue
+    const b = rest.get(i), m = quatToMat(b.quat), col = (k: number): Vec3 => [m[k], m[3 + k], m[6 + k]]
+    const thin = b.scale[0] <= b.scale[1] && b.scale[0] <= b.scale[2] ? 0 : b.scale[1] <= b.scale[2] ? 1 : 2
+    const q = sub(b.center, s.base), h = q[0] * s.axis[0] + q[1] * s.axis[1] + q[2] * s.axis[2]
+    const out: Vec3 = [q[0] - s.axis[0] * h, q[1] - s.axis[1] * h, q[2] - s.axis[2] * h], t = col(thin)
+    if (t[0] * out[0] + t[1] * out[1] + t[2] * out[2] >= 0) continue
+    const cols = [col(0), col(1), col(2)], other = (thin + 1) % 3
+    for (const k of [thin, other]) cols[k] = [-cols[k][0], -cols[k][1], -cols[k][2]]
+    rest.set(i, { ...b, quat: quatFromAxes(cols[0], cols[1], cols[2]) })
+  }
   const body: Built = { ...built, blobs: rest }
 
   const swell = (p: Vec3): Vec3 => [C[0] + ((p[0] - C[0]) * PUFFED[0]) / BODY[0], C[1] + ((p[1] - C[1]) * PUFFED[1]) / BODY[1], C[2] + ((p[2] - C[2]) * PUFFED[2]) / BODY[2]]

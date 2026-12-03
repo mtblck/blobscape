@@ -78,7 +78,9 @@ test('a creature set down and joined to a land bends, stretches and morphs where
     for (let r = 0; r < 3; r++) if (Math.abs(there.center[r] - want[r]) > 1e-4) assert.fail(`surfel ${k}: middle ${there.center} against ${want}`)
     for (const [a, b] of [[there.u, own.u], [there.v, own.v]]) {
       const w = t.dir(b).map((x) => x * t.size)
-      for (let r = 0; r < 3; r++) if (Math.abs(a[r] - w[r]) > 1e-4) assert.fail(`surfel ${k}: axis ${a} against ${w}`)
+      // an axis either way round is the same disc (a morphed disc's axes are fitted, and their sign is chance)
+      const off = (s: number) => Math.max(...[0, 1, 2].map((r) => Math.abs(a[r] - s * w[r])))
+      if (Math.min(off(1), off(-1)) > 1e-4) assert.fail(`surfel ${k}: axis ${a} against ${w}`)
     }
     if (cut.skin!.subarray(k * SKIN_FLOATS + 7, (k + 1) * SKIN_FLOATS).some((g) => g !== 0)) stretched++
   }

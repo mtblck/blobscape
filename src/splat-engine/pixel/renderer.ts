@@ -354,8 +354,34 @@ void main() {
         rv0 += mw * texelFetch(uMorph, m + ivec2(2, 0), 0).xyz;
         rw0 += mw * texelFetch(uMorph, m + ivec2(3, 0), 0).xyz;
       }
-      float lu = length(ru0), lv = length(rv0), lw = length(rw0);
-      if (lw > min(lu, lv)) { if (lu >= lv) rv0 = rw0; else ru0 = rw0; }
+      // the flat disc that best fits the three morphed axes (creature.ts \`fittedAxes\` is the twin): its facing is the
+      // thinnest way of the blob they make (the longest of their cross products), its two axes the blob's spread in
+      // the plane across that. Taking the two longest of the three gave slivers where two of them ran nearly together
+      // (a pufferfish's spike as it grows: gaps between slices, and tips that never closed)
+      bool moved = false;
+      for (int k = 0; k < ${MAX_PIXEL_MORPH_TARGETS}; k++) { if (k >= uMorphs) break; if (uMorphW[k] != 0.) moved = true; }
+      vec3 c1 = cross(ru0, rv0), c2 = cross(rv0, rw0), c3 = cross(rw0, ru0);
+      vec3 fn = c1;
+      if (dot(c2, c2) > dot(fn, fn)) fn = c2;
+      if (dot(c3, c3) > dot(fn, fn)) fn = c3;
+      if (moved && dot(fn, fn) > 0.) {
+        fn = normalize(fn);
+        if (dot(fn, c1) < 0.) fn = -fn;
+        vec3 pu = ru0 - fn * dot(fn, ru0), pv = rv0 - fn * dot(fn, rv0), pw = rw0 - fn * dot(fn, rw0);
+        vec3 e1 = pu;
+        if (dot(pv, pv) > dot(e1, e1)) e1 = pv;
+        if (dot(pw, pw) > dot(e1, e1)) e1 = pw;
+        e1 = normalize(e1);
+        vec3 e2 = cross(fn, e1);
+        vec3 x1 = vec3(dot(e1, pu), dot(e1, pv), dot(e1, pw)), x2 = vec3(dot(e2, pu), dot(e2, pv), dot(e2, pw));
+        float fa = dot(x1, x1), fb = dot(x1, x2), fc = dot(x2, x2);
+        float half_ = (fa + fc) * .5, fd = sqrt((fa - fc) * (fa - fc) * .25 + fb * fb);
+        float th = .5 * atan(2. * fb, fa - fc);
+        vec3 p1 = cos(th) * e1 + sin(th) * e2;
+        if (dot(p1, ru0) < 0.) p1 = -p1;
+        ru0 = p1 * sqrt(half_ + fd);
+        rv0 = cross(fn, p1) * sqrt(max(half_ - fd, 0.));
+      }
     }
     vec4 s0 = texelFetch(uSkin, at, 0), s1 = texelFetch(uSkin, at + ivec2(1, 0), 0), s2 = texelFetch(uSkin, at + ivec2(2, 0), 0), s3 = texelFetch(uSkin, at + ivec2(3, 0), 0);
     ivec4 j = ivec4(s0);
