@@ -276,6 +276,8 @@ export interface WaterDrop { x: number; z: number; r: number; depth: number }
 const WAIT_MOST = 30
 /** How many frames may be with the graphics card, unfinished, when another is drawn. */
 const IN_FLIGHT = 2
+/** A card that takes longer than this (ms) over a frame is given one at a time, as before `IN_FLIGHT`. */
+const SLOW_FRAME = 150
 /** Surfels a row of the loose things' table. */
 export const LOOSE_ROW = 256
 export const MAX_LAMPS = 16
@@ -1892,7 +1894,9 @@ export class SurfelView {
   private readonly cloudCells: WebGLTexture
   private readonly auroraRows: WebGLTexture
   private auroraData = new Float32Array(0)
-  private marks: WebGLSync[] = []
+  private marks: { sync: WebGLSync; at: number }[] = []
+  /** How long the card lately took to finish a frame, in milliseconds as seen from animation frames. */
+  private lag = 0
   private base!: WebGLTexture
   private hasBase = false
   private baseData = new Float32Array(0)
@@ -3213,7 +3217,7 @@ export class SurfelView {
   private leaveMark() {
     const gl = this.gl
     const m = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
-    if (m) this.marks.push(m)
+    if (m) this.marks.push({ sync: m, at: performance.now() })
     this.waited = 0
     gl.flush()
   }
@@ -3256,10 +3260,17 @@ export class SurfelView {
    */
   caughtUp(): boolean {
     const gl = this.gl
-    while (this.marks.length && gl.clientWaitSync(this.marks[0], 0, 0) !== gl.TIMEOUT_EXPIRED) gl.deleteSync(this.marks.shift()!)
-    if (this.marks.length < IN_FLIGHT) { this.waited = 0; return true }
+    while (this.marks.length && gl.clientWaitSync(this.marks[0].sync, 0, 0) !== gl.TIMEOUT_EXPIRED) {
+      const m = this.marks.shift()!
+      gl.deleteSync(m.sync)
+      const took = performance.now() - m.at
+      this.lag = this.lag ? this.lag + (took - this.lag) * 0.3 : took
+    }
+    // a card far behind (a heavy scene on a phone) gets one frame at a time: two of its frames at once is twice the memory
+    const room = this.lag > SLOW_FRAME ? 1 : IN_FLIGHT
+    if (this.marks.length < room) { this.waited = 0; return true }
     if (++this.waited < WAIT_MOST) return false
-    for (const m of this.marks) gl.deleteSync(m)
+    for (const m of this.marks) gl.deleteSync(m.sync)
     this.marks = []
     this.waited = 0
     return true
