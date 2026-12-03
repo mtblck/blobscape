@@ -477,6 +477,8 @@ void main() {
   // the second layer of glass: the nearest that lies behind the first
   if (uPeelGap > 0. && gl_FragCoord.z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
   oPaint = vColor;
+  // a creature's paint may say \`own\`: the surfel's own color
+  paintOwn = vColor.rgb;
   // a part whose paint the table holds is painted here, a pixel at a time; the rest keep their surfels' own colors
   // Brush strokes laid on the surface: the surface is ruled into strokes that run along it (round an upright form, slantwise
   // over a top), rows set off from one another, and every pixel of a stroke takes the paint found at the stroke's middle,

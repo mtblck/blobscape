@@ -35,6 +35,8 @@ const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
 /** The point of the body's skin in a direction from its middle. */
 const onBody = (d: Vec3): Vec3 => { const k = 1 / Math.hypot(d[0] / BODY[0], d[1] / BODY[1], d[2] / BODY[2]); return [C[0] + d[0] * k, C[1] + d[1] * k, C[2] + d[2] * k] }
+/** The sand of the back. */
+const SAND: Vec3 = [0.96, 0.74, 0.28]
 
 interface Spike { base: Vec3; axis: Vec3 }
 
@@ -96,12 +98,10 @@ export function makePuffer(spacing = 0.028): Puffer {
     parts: [
       {
         shape: ellipsoid(C, BODY), bone: 'body',
-        // sandy on top, pale underneath (its brown spots are gone: Matt, 2026-12-03, they read as a fault, not texture)
-        color: (_p, n) => {
-          const back: Vec3 = [0.96, 0.74, 0.28]
-          const t = Math.min(1, Math.max(0, (n[1] + 0.45) / 0.5))
-          return [0.99 + (back[0] - 0.99) * t, 0.95 + (back[1] - 0.95) * t, 0.86 + (back[2] - 0.86) * t]
-        },
+        // sandy on top, pale underneath (its brown spots are gone: Matt, 2026-12-03, they read as a fault, not texture):
+        // as data (creaturePaint.ts), so the pixel renderer blends it a pixel at a time
+        color: SAND,
+        paint: { kind: 'blend', a: [0.99, 0.95, 0.86], by: { axis: 'y' }, from: -0.45, to: 0.05, over: SAND },
       },
       ...riders.map((r) => r.part),
       { shape: cone([-0.5, 1, 0], [-0.84, 1, 0], 0.15, 0.07), bone: 'tail', color: [0.96, 0.74, 0.28] },

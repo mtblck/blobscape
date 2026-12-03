@@ -1,3 +1,4 @@
+import { grownPainted } from './creaturePaint.ts'
 import { Blobs, type Quat, type Vec3 } from '../splat-core/blobs.ts'
 import { emptySkin } from './rig.ts'
 import type { SculptPart, Sculpted } from './sculpt.ts'
@@ -164,7 +165,7 @@ export function growFur(shell: Sculpted, parts: FurryPart[], total: number): Scu
       made++
     }
   }
-  return { blobs, skin, skeleton: shell.skeleton, partOf, spacing: s }
+  return { blobs, skin, skeleton: shell.skeleton, partOf, spacing: s, painted: grownPainted(shell.painted, n0 + want) }
 }
 
 /** How lit the shell is at cell i: its baked color over the part's own color there. */

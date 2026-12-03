@@ -109,3 +109,31 @@ test('weather stains a wall in streaks under its ledges and solid under its damp
   // a streak is as wide in the scene however small an art pixel is: zooming in deals nothing again
   assert.equal(weatherAt(p, [0.1, 0.37, 0], wall, 0.001), weatherAt(p, [0.1, 0.37, 0], wall, 0.004))
 })
+
+test('a creature\'s paint is laid out as a tree too: a test, its two sides, scales over the surfel\'s own color, raw colors in place', () => {
+  const t = paintTable([{ paint: { kind: 'when', test: { facing: { axis: 'y', below: -0.5 }, place: { axis: 'z', above: 2, from: 0.5 } }, then: [1, 0, 0], else: { kind: 'scales', size: 0.1, over: 'own', seam: { from: 0.8, color: [0, 0, 1], amount: 0.5 } } } }])
+  assert.deepEqual(t.materialOf, [1])
+  const root = texel(t, 4)[0]
+  assert.equal(texel(t, root)[0], PAINT.when)
+  const [, then, other] = texel(t, root + 1)
+  // the test's bounds ride behind the node: facing y under -0.5, place z over 2, with its `from` in the last texel
+  assert.deepEqual(texel(t, root + 3), [1, -1e30, -0.5, 0].map(Math.fround))
+  assert.deepEqual(texel(t, root + 4), [2, 2, 1e30, 0].map(Math.fround))
+  assert.deepEqual(texel(t, root + 10), [0, 0.5, 0, 0])
+  // a plain color written as numbers is kept as they are (sRGB 0 to 1), not read as a hex
+  assert.equal(texel(t, then)[0], PAINT.plain)
+  assert.deepEqual(texel(t, texel(t, then + 2)[0]), [1, 0, 0, 1])
+  assert.equal(texel(t, other)[0], PAINT.scales)
+  assert.equal(texel(t, texel(t, other + 1)[1])[0], PAINT.own)
+  assert.deepEqual(texel(t, other + 3), [0, 0, 1, 0.5])
+})
+
+test('the reader\'s scales are one number all over a scale, staggered row to row, and 1 at the seam', async () => {
+  const { scalesAt } = await import('./paint.ts')
+  const a = scalesAt([0.31, 0.02, 0.29], 0.1), b = scalesAt([0.33, -0.01, 0.31], 0.1)
+  assert.equal(a.id, b.id)
+  assert.ok(a.out < 1 && b.out < 1)
+  // the row above is set off by half a scale: its middle is where this row's seam is
+  assert.ok(scalesAt([0.35, 0.1, 0.35], 0.1).out < 0.01)
+  assert.ok(Math.abs(scalesAt([0.35, 0, 0.3], 0.1).out - 1) < 1e-9)
+})

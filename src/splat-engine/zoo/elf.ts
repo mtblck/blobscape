@@ -8,6 +8,7 @@ import { box, cone, cut, displace, ellipsoid, type Shape } from '../voxel.ts'
 import { between, type SwingSpec } from '../swing.ts'
 import { closestOnSegment, type Capsule } from '../xpbd.ts'
 import type { Species } from './species.ts'
+import { joinPainted, keptPainted, type CreaturePaint } from '../creaturePaint.ts'
 
 /**
  * An elf, standing, facing +z: a humanoid of 29 bones (a spine of three, a
@@ -173,9 +174,9 @@ function bodySpec(c: Colors, s: number, bones: Bone[]): SculptSpec & { parts: Fu
   const parts: FurryPart[] = [
     // body: a chest and a narrower waist under the tunic, belted, flaring to a pleated skirt
     { shape: flatten(smooth(0.06, ellipsoid([0, 1.32, 0], [0.168, 0.13, 0.155]), cone([0, 1.02, 0], [0, 1.25, 0], 0.13, 0.136)), 0.66), color: tunic, bones: ['hips', 'spine', 'chest'] },
-    { shape: flatten(cone([0, 1.0, 0], [0, 1.045, 0], 0.138, 0.14), 0.72), color: (p) => (Math.abs(p[1] - 1.0225) > 0.016 ? DARK_LEATHER : LEATHER), bones: ['hips', 'spine'] },
-    { shape: box([0, 1.022, 0.1], [0.03, 0.026, fat(0.012)], 0.006), color: (p) => (Math.abs(p[0]) < 0.014 && Math.abs(p[1] - 1.022) < 0.011 ? DARK_LEATHER : c.trim), bones: ['hips', 'spine'] },
-    { shape: ellipsoid([0.135, 0.965, 0.03], [0.035, 0.05, 0.045]), color: (p) => (p[1] > 0.985 ? DARK_LEATHER : LEATHER), bones: ['hips'] },
+    { shape: flatten(cone([0, 1.0, 0], [0, 1.045, 0], 0.138, 0.14), 0.72), color: LEATHER, paint: { kind: 'when', test: { place: { axis: 'y', near: 1.0225, within: 0.016 } }, then: LEATHER, else: DARK_LEATHER }, bones: ['hips', 'spine'] },
+    { shape: box([0, 1.022, 0.1], [0.03, 0.026, fat(0.012)], 0.006), color: c.trim, paint: { kind: 'when', test: { place: { axis: 'x', abs: true, below: 0.014 } }, then: { kind: 'when', test: { place: { axis: 'y', near: 1.022, within: 0.011 } }, then: DARK_LEATHER, else: c.trim }, else: c.trim }, bones: ['hips', 'spine'] },
+    { shape: ellipsoid([0.135, 0.965, 0.03], [0.035, 0.05, 0.045]), color: LEATHER, paint: { kind: 'when', test: { place: { axis: 'y', above: 0.985 } }, then: DARK_LEATHER, else: LEATHER }, bones: ['hips'] },
     {
       shape: cut(displace(flatten(cone([0, 0.99, 0], [0, 0.72, 0], 0.132, 0.205), 0.8), (x, y, z) => 0.009 * Math.sin(Math.atan2(x, z) * PLEATS) * Math.max(0, Math.min(1, (0.99 - y) / 0.2)), 0.009), box([0, 0.525, 0], [0.4, 0.21, 0.4])),
       color: (p, n) => (n[1] < -0.6 && p[1] < 0.75 ? mix(dark, [0, 0, 0], 0.4) : skirt(p)), bones: ['hips', 'lThigh', 'rThigh'],
@@ -185,7 +186,7 @@ function bodySpec(c: Colors, s: number, bones: Bone[]): SculptSpec & { parts: Fu
     // a leaf brooch at the throat, and the cords that hold the cloak to it
     { shape: ellipsoid([0, 1.4, 0.1], [0.02, 0.026, fat(0.009)]), color: [0.3, 0.9, 0.5], bones: ['chest'], glow: true },
     // a quiver slung across the back, outside the cloak, with three arrows in it
-    { shape: cone(QUIVER[0], QUIVER[1], 0.045, 0.05), color: (p) => (Math.abs(p[1] - 1.12) < 0.014 || Math.abs(p[1] - 1.44) < 0.014 ? c.trim : LEATHER), bones: ['chest', 'spine'] },
+    { shape: cone(QUIVER[0], QUIVER[1], 0.045, 0.05), color: LEATHER, paint: bands([[1.12, 0.014], [1.44, 0.014]], c.trim, LEATHER), bones: ['chest', 'spine'] },
     ...[[-0.02, 0], [0.012, 0.018], [0.0, -0.02]].flatMap(([dx, dz], k): FurryPart[] => {
       const a: Vec3 = [0.14 + dx, 1.5, -0.19 + dz], b: Vec3 = [0.19 + dx * 1.6, 1.6 + k * 0.012, -0.18 + dz * 1.6]
       return [
@@ -206,8 +207,8 @@ function bodySpec(c: Colors, s: number, bones: Bone[]): SculptSpec & { parts: Fu
     parts.push(
       { shape: cone(at([0.13, 1.47, 0.05]), [0, 1.405, 0.1], fat(0.007)), color: c.trim, bones: ['chest'] },
       // shoulder and sleeve, with a band at the elbow, and a bracer of leather under two straps
-      { shape: smooth(0.02, ellipsoid(at([0.175, 1.43, -0.01]), [0.07, 0.065, 0.07]), cone(at([0.2, 1.42, -0.01]), elbow, 0.05, 0.042)), color: (p) => (Math.abs(p[1] - 1.2) < 0.013 ? c.trim : cloth(tunicC, p)), bones: ['chest', `${side}Shoulder`, `${side}Arm`, `${side}Forearm`] },
-      { shape: cone(elbow, wrist, 0.045, 0.036), color: (p) => (p[1] >= 1.09 ? cloth(tunicC, p) : Math.abs(p[1] - 1.05) < 0.01 || Math.abs(p[1] - 0.975) < 0.01 ? c.trim : LEATHER), bones: [`${side}Arm`, `${side}Forearm`, `${side}Hand`] },
+      { shape: smooth(0.02, ellipsoid(at([0.175, 1.43, -0.01]), [0.07, 0.065, 0.07]), cone(at([0.2, 1.42, -0.01]), elbow, 0.05, 0.042)), color: (p) => cloth(tunicC, p), paint: bands([[1.2, 0.013]], c.trim, 'own'), bones: ['chest', `${side}Shoulder`, `${side}Arm`, `${side}Forearm`] },
+      { shape: cone(elbow, wrist, 0.045, 0.036), color: (p) => cloth(tunicC, p), paint: { kind: 'when', test: { place: { axis: 'y', below: 1.09 } }, then: bands([[1.05, 0.01], [0.975, 0.01]], c.trim, LEATHER), else: 'own' }, bones: [`${side}Arm`, `${side}Forearm`, `${side}Hand`] },
       { shape: smooth(0.008, ellipsoid(at([0.315, 0.905, 0.015]), [0.022, 0.045, 0.038]), cone(at([0.325, 0.87, 0.02]), at([0.335, 0.795, 0.025]), 0.019, 0.012)), color: c.skin, bones: [`${side}Hand`, `${side}Fingers`] },
       { shape: cone(at([0.31, 0.91, 0.04]), at([0.3, 0.86, 0.065]), fat(0.011), fat(0.008)), color: c.skin, bones: [`${side}Hand`] },
     )
@@ -217,9 +218,9 @@ function bodySpec(c: Colors, s: number, bones: Bone[]): SculptSpec & { parts: Fu
       // boots to the knee: a turned-down cuff, two straps, a darker foot and a sole
       {
         shape: smooth(0.012, cone(knee, ankle, 0.06, 0.042), cone([knee[0], knee[1] - 0.005, knee[2]], [knee[0], knee[1] - 0.06, knee[2]], 0.07, 0.066)),
-        color: (p) => (p[1] > 0.455 ? mix(LEATHER, c.trim, p[1] > 0.47 ? 0.12 : 0.6) : Math.abs(p[1] - 0.34) < 0.012 || Math.abs(p[1] - 0.22) < 0.012 ? DARK_LEATHER : LEATHER), bones: [`${side}Thigh`, `${side}Shin`, `${side}Foot`],
+        color: LEATHER, paint: { kind: 'when', test: { place: { axis: 'y', above: 0.455 } }, then: { kind: 'when', test: { place: { axis: 'y', above: 0.47 } }, then: mix(LEATHER, c.trim, 0.12), else: mix(LEATHER, c.trim, 0.6) }, else: bands([[0.34, 0.012], [0.22, 0.012]], DARK_LEATHER, LEATHER) }, bones: [`${side}Thigh`, `${side}Shin`, `${side}Foot`],
       },
-      { shape: flatten(smooth(0.012, cone(at([0.11, 0.07, -0.05]), at([0.11, 0.045, 0.12]), 0.046, 0.04), cone(at([0.11, 0.04, 0.11]), at([0.11, 0.034, 0.185]), 0.037, 0.022)), 1), color: (p) => (p[1] < 0.018 ? [0.1, 0.07, 0.05] : DARK_LEATHER), bones: [`${side}Shin`, `${side}Foot`, `${side}Toe`] },
+      { shape: flatten(smooth(0.012, cone(at([0.11, 0.07, -0.05]), at([0.11, 0.045, 0.12]), 0.046, 0.04), cone(at([0.11, 0.04, 0.11]), at([0.11, 0.034, 0.185]), 0.037, 0.022)), 1), color: DARK_LEATHER, paint: { kind: 'when', test: { place: { axis: 'y', below: 0.018 } }, then: [0.1, 0.07, 0.05], else: DARK_LEATHER }, bones: [`${side}Shin`, `${side}Foot`, `${side}Toe`] },
     )
     // Half the cloak: from under the mantle down the back in folds that deepen toward the hem, wrapping forward a
     // little at the shoulder. Weighted to its two bones so it sways, and so the walk can hold it clear of the legs.
@@ -237,6 +238,11 @@ function bodySpec(c: Colors, s: number, bones: Bone[]): SculptSpec & { parts: Fu
 }
 
 /** `b` without the blobs `drop` picks out. */
+/** Bands round the body at heights (`[height, half its width]`) in `band`, the rest `rest`: trims and straps, as data (creaturePaint.ts). */
+function bands(at: [number, number][], band: CreaturePaint, rest: CreaturePaint): CreaturePaint {
+  return at.reduceRight<CreaturePaint>((r, [y, w]) => ({ kind: 'when', test: { place: { axis: 'y', near: y, within: w } }, then: band, else: r }), rest)
+}
+
 function without(b: Sculpted, drop: (x: number, y: number, z: number) => boolean): Sculpted {
   const keep: number[] = []
   for (let i = 0; i < b.blobs.count; i++) if (!drop(b.blobs.center[i * 3], b.blobs.center[i * 3 + 1], b.blobs.center[i * 3 + 2])) keep.push(i)
@@ -249,7 +255,7 @@ function without(b: Sculpted, drop: (x: number, y: number, z: number) => boolean
     skin.weights.set(b.skin.weights.subarray(i * 4, i * 4 + 4), k * 4)
     partOf[k] = b.partOf[i]
   })
-  return { ...b, blobs, skin, partOf }
+  return { ...b, blobs, skin, partOf, painted: keptPainted(b.painted, keep) }
 }
 
 /** The detailed elf, at exactly `count` blobs. `bones` may add to the elf's own (the hero's sword and orb). */
@@ -261,8 +267,9 @@ export function makeElf(count = 60000, look = 'forest', bones: Bone[] = ELF_BONE
   const hair = growFur(scalp, hairSpec(c, scalp.spacing, bones).parts, Math.round(count * (SHARE.hair + SHARE.strands)))
   const cloth = sculptToCount((s) => bodySpec(c, s, bones), count * (1 - SHARE.face - SHARE.hair - SHARE.strands - SHARE.mantle), 0.04)
   const body = growFur(cloth, bodySpec(c, cloth.spacing, bones).parts, count - face.blobs.count - hair.blobs.count)
-  const b = joinBuilt(joinBuilt(body, hair), face)
-  return { blobs: b.blobs, skin: b.skin, skeleton: body.skeleton }
+  const bh = joinBuilt(body, hair), b = joinBuilt(bh, face)
+  const painted = joinPainted(joinPainted(body.painted, body.blobs.count, hair.painted, hair.blobs.count), bh.blobs.count, face.painted, face.blobs.count)
+  return { blobs: b.blobs, skin: b.skin, skeleton: body.skeleton, painted }
 }
 
 /** The arms hang from an A-pose, so every clip starts by bringing them down to the sides. */

@@ -3102,7 +3102,13 @@
       {
        "name": "color",
        "type": "Vec3 | ((p: Vec3, n: Vec3) => Vec3)",
-       "doc": "Color (0–1, sRGB) or color at a surface point given its outward normal."
+       "doc": "Color (0–1, sRGB) or color at a surface point given its outward normal; with `paint`, what its `'own'` stands for."
+      },
+      {
+       "name": "paint",
+       "optional": true,
+       "type": "CreaturePaint",
+       "doc": "Its paint as data (creaturePaint.ts): one definition, read into each blob here and a pixel at a time by the pixel renderer."
       },
       {
        "name": "bones",
@@ -3204,6 +3210,12 @@
        "optional": true,
        "type": "Uint8Array<ArrayBufferLike>",
        "doc": "How much of its own light each blob gives, a byte a blob (the engine's `Actor.glow`): 255 for `glow` parts; left out, nothing glows."
+      },
+      {
+       "name": "painted",
+       "optional": true,
+       "type": "Painted",
+       "doc": "Which blobs have a paint worked out a pixel at a time (voxel.ts `painted`)."
       }
      ]
     },
@@ -3427,6 +3439,12 @@
        "optional": true,
        "type": "Uint8Array<ArrayBufferLike>",
        "doc": "Blobs of a face laid over another part (voxel.ts `laid`: a pane on its frame), a byte a blob: drawn as blocks, a cell takes their color before the color of what they lie on."
+      },
+      {
+       "name": "painted",
+       "optional": true,
+       "type": "Painted",
+       "doc": "Which blobs have a paint the pixel renderer works out a pixel at a time, and the paints (voxel.ts `painted`)."
       },
       {
        "name": "grid",
@@ -3765,7 +3783,7 @@
      "doc": "Builds the frog with about `count` blobs. `look` picks its colors.",
      "signatures": [
       {
-       "code": "makeFrog(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton }"
+       "code": "makeFrog(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton; painted: Painted | undefined }"
       }
      ]
     },
@@ -3789,7 +3807,7 @@
      "doc": "The detailed elf, at exactly `count` blobs. `bones` may add to the elf's own (the hero's sword and orb).",
      "signatures": [
       {
-       "code": "makeElf(count?: number, look?: string, bones?: Bone[]): { blobs: Blobs; skin: Skin; skeleton: Skeleton }"
+       "code": "makeElf(count?: number, look?: string, bones?: Bone[]): { blobs: Blobs; skin: Skin; skeleton: Skeleton; painted: Painted | undefined }"
       }
      ]
     },
@@ -3813,7 +3831,7 @@
      "doc": "Builds the dragon with about `count` blobs, a small share of them the breath that waits in its mouth. `look` picks\nits colors and what it breathes. `glow` marks the blobs that give their own light (the breath and the eyes), for a\nworld with live lights.",
      "signatures": [
       {
-       "code": "makeDragon(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton; glow: Uint8Array<ArrayBuffer> }"
+       "code": "makeDragon(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton; glow: Uint8Array<ArrayBuffer>; painted: Painted | undefined }"
       }
      ]
     },
@@ -8694,6 +8712,12 @@
        "doc": "The bone that carries it."
       },
       {
+       "name": "paint",
+       "optional": true,
+       "type": "CreaturePaint",
+       "doc": "Its paint as data (creaturePaint.ts), over `color` as what the paint's `'own'` stands for: the cutter reads it into\neach blob's color, and inside `painted` it leaves each blob `color` alone and says which paint it has, for the\npixel renderer to work out a pixel at a time."
+      },
+      {
        "name": "glow",
        "optional": true,
        "type": "boolean",
@@ -9460,9 +9484,19 @@
      ]
     },
     {
+     "name": "painted",
+     "kind": "function",
+     "doc": "Runs `make` with every `buildVoxels` inside it leaving a part's `paint` to be worked out later: its blobs take the\npart's own `color`, and the cut says (`Built.painted`) which blobs have which paint. For a renderer that reads the\npaint a pixel at a time (the pixel renderer).",
+     "signatures": [
+      {
+       "code": "painted<T>(make: () => T): T"
+      }
+     ]
+    },
+    {
      "name": "buildVoxels",
      "kind": "function",
-     "doc": "Builds the scene's blobs, skin and skeleton. Cells sit on one grid shared by\nevery part (multiples of `spacing` from the origin), so parts line up, and\nthe same spec always gives the same blobs.",
+     "doc": "Cuts the parts of a spec into blobs (see `VoxelSpec`).",
      "signatures": [
       {
        "code": "buildVoxels(spec: VoxelSpec): Built"
@@ -24840,6 +24874,12 @@
        "optional": true,
        "type": "Uint16Array<ArrayBufferLike>",
        "doc": "Its bones' numbers, four a blob, in place of the skin's own (which are bytes), for a body of more than 256 bones:\nmany rigs joined into one, as a walk through a forest is. The skin's weights still say how much each counts."
+      },
+      {
+       "name": "painted",
+       "optional": true,
+       "type": "Painted",
+       "doc": "Which blobs have a paint written as data, and the paints (voxel.ts `painted`, creaturePaint.ts): the renderer works\nthose out a pixel at a time in the rest pose. The rest keep their blobs' own colors."
       }
      ]
     },

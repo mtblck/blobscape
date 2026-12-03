@@ -3,6 +3,7 @@ import { quatFromAxes } from './fur.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
 import { Skeleton, emptySkin, setWeights, type Bone } from './rig.ts'
 import type { Built } from './body.ts'
+import { creatureColor, type CreaturePaint } from './creaturePaint.ts'
 
 /**
  * A voxel builder for pixel-art scenes: shapes given as distance functions are
@@ -48,6 +49,12 @@ export interface VoxelPart {
   color: Vec3 | ((p: Vec3, n: Vec3) => Vec3)
   /** The bone that carries it. */
   bone: string
+  /**
+   * Its paint as data (creaturePaint.ts), over `color` as what the paint's `'own'` stands for: the cutter reads it into
+   * each blob's color, and inside `painted` it leaves each blob `color` alone and says which paint it has, for the
+   * pixel renderer to work out a pixel at a time.
+   */
+  paint?: CreaturePaint
   /** Unlit and casting no shadow: lamps, windows, beams of light. */
   glow?: boolean
   /** Laid on other parts (a pane on its frame): none of its cells is left out for lying inside a neighbor, so its face is whole and the face under it is what goes. */
@@ -1029,7 +1036,28 @@ export function bandOf(direct: number, n: number): number {
  * every part (multiples of `spacing` from the origin), so parts line up, and
  * the same spec always gives the same blobs.
  */
+let later = false
+/**
+ * Runs `make` with every `buildVoxels` inside it leaving a part's `paint` to be worked out later: its blobs take the
+ * part's own `color`, and the cut says (`Built.painted`) which blobs have which paint. For a renderer that reads the
+ * paint a pixel at a time (the pixel renderer).
+ */
+export function painted<T>(make: () => T): T {
+  const was = later
+  later = true
+  try { return make() } finally { later = was }
+}
+
+/** Cuts the parts of a spec into blobs (see `VoxelSpec`). */
 export function buildVoxels(spec: VoxelSpec): Built {
+  if (!spec.parts.some((p) => p.paint)) return cutVoxels(spec)
+  const built = cutVoxels({ ...spec, parts: spec.parts.map((p) => (p.paint && !later ? { ...p, color: creatureColor(p.paint, p.color) } : p)) })
+  if (!later) return built
+  const sources: { paint: CreaturePaint }[] = [], index = spec.parts.map((p) => (p.paint ? sources.push({ paint: p.paint }) : 0))
+  return { ...built, painted: { of: Uint16Array.from(built.partOf, (k) => index[k]), sources } }
+}
+
+function cutVoxels(spec: VoxelSpec): Built {
   const s = spec.spacing
   const light: VoxelLight = { ...DEFAULT_LIGHT, ...spec.light, ...(plain ? { ambient: 1, shadow: 0, ramp: 0, crevice: 0, wear: 0, bounce: 0, steps: undefined } : {}) }
   const L = norm(light.dir)

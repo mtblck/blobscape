@@ -2,7 +2,9 @@ import type { Creature } from '../body.ts'
 import type { Morph } from '../morph.ts'
 import { MAX_STRETCH, type Bone } from '../rig.ts'
 import { weightGradients } from '../stretch.ts'
-import { surfaced, unlit } from '../voxel.ts'
+import { painted, surfaced, unlit } from '../voxel.ts'
+import type { Painted } from '../creaturePaint.ts'
+import { paintTable } from './paint.ts'
 import type { PixelScene } from './cut.ts'
 import { KIND, MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, fitStandIns, packBones, packColor, packIds, packKind, surfelsOf } from './surfels.ts'
 
@@ -43,6 +45,11 @@ export interface PixelCreature extends Creature {
    * many rigs joined into one, as a walk through a forest is. The skin's weights still say how much each counts.
    */
   joints?: Uint16Array
+  /**
+   * Which blobs have a paint written as data, and the paints (voxel.ts `painted`, creaturePaint.ts): the renderer works
+   * those out a pixel at a time in the rest pose. The rest keep their blobs' own colors.
+   */
+  painted?: Painted
 }
 
 /** A floor of flat surfels under a creature, in tiles of two colors. */
@@ -91,7 +98,7 @@ const MOST_BONES = 2048
  */
 export function cutPixelCreature(make: () => PixelCreature, { live = true, floor }: PixelCreatureOptions = {}): PixelScene {
   const from = performance.now()
-  const c = surfaced(() => (live ? unlit(make) : make()))
+  const c = surfaced(() => (live ? painted(() => unlit(make)) : make()))
   const n = c.blobs.count
   const partOf = c.partOf ? Uint16Array.from(c.partOf) : new Uint16Array(n)
   const glow = c.glow ? Uint8Array.from(c.glow) : undefined
@@ -133,6 +140,19 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
     for (let q = 1; q < 4; q++) skin[o + 3 + q] = sum > 0 ? weights[i * 4 + q] / sum : 0
     if (grads) for (let q = 0; q < 9; q++) skin[o + 7 + q] = grads[i * 9 + q]
   })
+  // paint worked out a pixel at a time, only where the stage lights the creature (baked colors are paint and light
+  // together): each painted blob's surfel takes its paint's material, beside its part
+  let paints: PixelScene['paints']
+  if (live && c.painted && c.painted.sources.length) {
+    const table = paintTable(c.painted.sources)
+    const of = c.painted.of
+    order.forEach((k, at) => {
+      if (k < 0) return
+      const i = blobOf[k], m = of[i] ? table.materialOf[of[i] - 1] : 0
+      if (m) data[at * SURFEL_FLOATS + 11] = packIds(partOf[i], m)
+    })
+    if (table.materials > 0) paints = { data: table.data, rows: table.rows, materials: table.materials }
+  }
   // morph targets, by surfel, in the order the morphs list them
   let morphs: PixelScene['morphs']
   const all = c.morphs?.filter((m) => m.targets.length) ?? []
@@ -170,7 +190,7 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
     // a floor wider than the creature would spread the sun's map over all of it: the map is kept to the creature
     sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
     standIns: live && bones.length <= 256 ? fitStandIns(data, solid, { still }) : undefined,
-    windows: [], skin, morphs,
+    windows: [], skin, morphs, paints,
     seconds: (performance.now() - from) / 1000,
   }
 }

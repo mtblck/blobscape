@@ -5,6 +5,7 @@ import { cone, ellipsoid, sphere } from '../voxel.ts'
 import type { Bone, Skeleton } from '../rig.ts'
 import { X, aim, dir, env, ramp, set } from '../posing.ts'
 import type { Species } from './species.ts'
+import type { CreaturePaint } from '../creaturePaint.ts'
 
 /**
  * A frog, sitting, facing +z: twenty bones, including a jaw and a tongue of
@@ -67,20 +68,37 @@ const LOOKS: Record<string, Skin & { label: string }> = {
 }
 const MOUTH: Vec3 = [0.62, 0.2, 0.26], TONGUE: Vec3 = [0.96, 0.46, 0.56], GOLD: Vec3 = [0.93, 0.66, 0.12], PUPIL: Vec3 = [0.03, 0.03, 0.03]
 
+const WET: Vec3 = [1, 1, 0.92]
+const EYE_R: Vec3 = [0.036, 0.034, 0.034]
 const step = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t) }
 /** Toward the light a wet skin throws back: between the baked sun and the usual view. */
 const SHINE = dir([-0.2, 0.82, 0.54])
 const HEAD: [Vec3, Vec3] = [[0, 0.225, 0.15], [0.115, 0.058, 0.105]], JAW: [Vec3, Vec3] = [[0, 0.178, 0.155], [0.107, 0.034, 0.095]]
-/** Where p is in an ellipsoid: under 1 inside, 1 on its surface. */
-const within = (p: Vec3, [c, r]: [Vec3, Vec3]) => ((p[0] - c[0]) / r[0]) ** 2 + ((p[1] - c[1]) / r[1]) ** 2 + ((p[2] - c[2]) / r[2]) ** 2
 
 function spec(c: Skin, s: number): SculptSpec {
+  /**
+   * The eye, by how it faces out (`out`): gold in a dark rim, with a wide pupil lying level and a glint. On the pixel
+   * renderer the facing is the eye's own shape's at each pixel (`around`), so the pupil's edge is as fine as the picture.
+   */
+  const eyePaint = (eye: Vec3, out: Vec3): CreaturePaint => ({
+    kind: 'around', at: eye, r: EYE_R,
+    paint: {
+      kind: 'when', test: { way: { dir: out, above: 0.9 }, facing: { axis: 'y', above: out[1] + 0.12 } }, then: [1, 1, 0.95],
+      else: {
+        kind: 'when', test: { way: { dir: out, above: 0.62 }, facing: { axis: 'y', near: out[1], within: 0.17 } }, then: PUPIL,
+        else: {
+          kind: 'when', test: { way: { dir: out, above: 0.36 } }, then: { kind: 'blend', a: GOLD, over: [0.55, 0.3, 0.04], by: { way: out }, from: 0.95, to: 0.4, smooth: true },
+          else: { kind: 'when', test: { way: { dir: out, above: 0.24 } }, then: c.mark, else: mix(c.back, c.cloud, 0.3) },
+        },
+      },
+    },
+  })
   /** No thinner than the grid can catch. */
   const fat = (r: number) => Math.max(r, s * 0.6)
   /** Wet skin: a soft highlight where it faces the light. */
   const wet = (col: Vec3, n: Vec3, much = 0.5): Vec3 => {
     const d = Math.max(0, n[0] * SHINE[0] + n[1] * SHINE[1] + n[2] * SHINE[2])
-    return mix(col, [1, 1, 0.92], much * d ** 14)
+    return mix(col, WET, much * d ** 14)
   }
   /** How high the stripe runs at z: level along the head, then down the flank to the groin. */
   const stripeAt = (z: number) => (z > 0.07 ? 0.229 : 0.229 - (0.07 - z) * 0.62)
@@ -111,6 +129,13 @@ function spec(c: Skin, s: number): SculptSpec {
     else col = mix(col, c.cloud, 0.85 * step(0.25, 0.6, Math.sin(d * 120)))
     return wet(mix(col, c.marks === 'spots' ? c.flank : c.belly, step(0, -0.55, n[1])), n, 0.4)
   }
+  // the stripe where it runs level along the head, as data (`hide` has it, a blob at a time, everywhere): dark, paler
+  // where the skin turns under, and wet
+  const stripeMark: CreaturePaint = { kind: 'shine', over: { kind: 'blend', a: c.belly, over: c.mark, by: { axis: 'y' }, from: 0.1, to: -0.5, smooth: true, toward: true }, way: SHINE, power: 14, much: 0.5, color: WET }
+  // on the stripe's side of the head: on its front, or facing out to either side (below the stripe the head is its
+  // own color: the pale line under it is the flank's, a blob at a time)
+  const onSide = (then: CreaturePaint): CreaturePaint => ({ kind: 'when', test: { place: { axis: 'z', above: 0.2 } }, then, else: { kind: 'when', test: { place: { axis: 'z', above: 0.07 }, facing: { axis: 'x', abs: true, above: 0.3 } }, then, else: 'own' } })
+  const headStripe: CreaturePaint = { kind: 'when', test: { place: { axis: 'y', near: 0.229, within: 0.011 } }, then: onSide(stripeMark), else: 'own' }
   const pad = (tip: Vec3, r: number): SculptPart['shape'] => ellipsoid(tip, [r, fat(r * 0.62), r])
   const parts: SculptPart[] = [
     // The body and skull as one skin: a chest held up on the arms, a back that slopes down over the hips to a rump
@@ -121,17 +146,20 @@ function spec(c: Skin, s: number): SculptSpec {
         ellipsoid([0.068, 0.262, 0.16], [0.042, 0.03, 0.042]), ellipsoid([-0.068, 0.262, 0.16], [0.042, 0.03, 0.042]),
       ),
       // the roof of the mouth, seen when the jaw drops; the lip stays the back's color down to the mouth's line
-      color: (p, n) => (n[1] < -0.3 && within(p, JAW) < 0.92 ? MOUTH : p[2] > 0.07 && p[1] > 0.185 && c.marks !== 'spots' && n[1] < 0.1 && Math.abs(p[1] - 0.229) > 0.011 ? wet(mix(c.back, c.cloud, 0.3), n) : hide(p, n)),
+      color: (p, n) => (p[2] > 0.07 && p[1] > 0.185 && c.marks !== 'spots' && n[1] < 0.1 && Math.abs(p[1] - 0.229) > 0.011 ? wet(mix(c.back, c.cloud, 0.3), n) : hide(p, n)),
+      paint: { kind: 'when', test: { facing: { axis: 'y', below: -0.3 }, inside: { at: JAW[0], r: JAW[1], below: 0.92 } }, then: MOUTH, else: c.marks === 'spots' ? 'own' : headStripe },
       bones: ['body', 'head'],
     },
     // the jaw and throat: pale, with a dark line where the lips meet
     {
       shape: ellipsoid(...JAW), bones: ['jaw'], group: 'jaw',
-      color: (p, n) => {
-        const h = within(p, HEAD)
-        if (h < 0.92) return MOUTH
-        if (h < 1.05 && n[1] > -0.2) return c.mark
-        return wet(c.marks === 'spots' ? mix(c.belly, c.flank, 0.3) : c.belly, n, 0.3)
+      color: MOUTH,
+      paint: {
+        kind: 'when', test: { inside: { at: HEAD[0], r: HEAD[1], below: 0.92 } }, then: MOUTH,
+        else: {
+          kind: 'when', test: { inside: { at: HEAD[0], r: HEAD[1], below: 1.05 }, facing: { axis: 'y', above: -0.2 } }, then: c.mark,
+          else: { kind: 'shine', over: c.marks === 'spots' ? mix(c.belly, c.flank, 0.3) : c.belly, way: SHINE, power: 14, much: 0.3, color: WET },
+        },
       },
     },
     // the tongue: thin, with a sticky bulb at its tip, rooted at the back of the mouth
@@ -144,14 +172,8 @@ function spec(c: Skin, s: number): SculptSpec {
     parts.push(
       // the eye: gold in a dark rim, with a wide pupil lying level and a glint
       {
-        shape: ellipsoid(eye, [0.036, 0.034, 0.034]), bones: ['head'], group: 'eyes', glow: true,
-        color: (_p, n) => {
-          const d = n[0] * out[0] + n[1] * out[1] + n[2] * out[2]
-          if (d > 0.9 && n[1] > out[1] + 0.12) return [1, 1, 0.95]
-          if (d > 0.62 && Math.abs(n[1] - out[1]) < 0.17) return PUPIL
-          if (d > 0.36) return mix(GOLD, [0.55, 0.3, 0.04], step(0.95, 0.4, d))
-          return d > 0.24 ? c.mark : mix(c.back, c.cloud, 0.3)
-        },
+        shape: ellipsoid(eye, EYE_R), bones: ['head'], group: 'eyes', glow: true,
+        color: GOLD, paint: eyePaint(eye, out),
       },
       // a nostril, and the round drum of the ear behind the eye
       { shape: sphere(at([0.03, 0.238, 0.246]), fat(0.005)), color: c.mark, bones: ['head'] },
@@ -192,7 +214,7 @@ function spec(c: Skin, s: number): SculptSpec {
 export function makeFrog(count = 10000, look = 'green') {
   const c = LOOKS[look] ?? LOOKS.green
   const b = sculptToCount((s) => spec(c, s), count, 0.012)
-  return { blobs: b.blobs, skin: b.skin, skeleton: b.skeleton }
+  return { blobs: b.blobs, skin: b.skin, skeleton: b.skeleton, painted: b.painted }
 }
 
 /** Breathing through the throat, now and then a glance. Loops every three seconds. */
