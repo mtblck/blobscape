@@ -193,7 +193,13 @@ export interface DungeonCutJob { id: number; detail: number; look: string; most?
 export function cutDungeon(detail: number, look: string): DungeonCut {
   let body: DungeonBody | undefined
   // built inside the cut, so the hero is made with no light in its colors as every creature on the renderer is
-  const make = () => (body = dungeonBody(new Dungeon({ detail, look, difficulty: 'normal', light: 'live' })))
+  // which bones cast the lamps' shadows is known once the dungeon is made, which is inside the cut
+  const casts = new Uint8Array(2048)
+  const make = () => {
+    const d = new Dungeon({ detail, look, difficulty: 'normal', light: 'live' })
+    casts.set(dungeonCasts(d))
+    return (body = dungeonBody(d))
+  }
   const n = slabTiles(detail)
   // the walls' bones are the walls' slot's, one a side: known before the body is made, since the hero's bones never change
   const wallBone = HERO_BONES + 1
@@ -207,10 +213,48 @@ export function cutDungeon(detail: number, look: string): DungeonCut {
     const k = 0.85 + (((xi * 7 + zi * 13) % 5) / 4) * 0.3
     lid.push({ at: [-HALF + (xi + 0.5) * CEILING_SLAB, WALL_H, -HALF + (zi + 0.5) * CEILING_SLAB], u: [h, 0, 0], v: [0, 0, h], color: [CEILING[0] * k, CEILING[1] * k, CEILING[2] * k] })
   }
-  const scene = cutPixelCreature(make, { floor: { half: HALF, tile: SLAB / n, colorAt: (x, z, xi, zi) => flagstone(x, z, xi, zi, n) }, faces: [...walls, ...lid], still: stillBones(), casts: new Uint8Array(HERO_BONES).fill(1) })
+  const scene = cutPixelCreature(make, { floor: { half: HALF, tile: SLAB / n, colorAt: (x, z, xi, zi) => flagstone(x, z, xi, zi, n) }, faces: [...walls, ...lid], still: stillBones(), casts })
   let floor = 0
   for (const f of scene.from!) if (f < 0) floor++
   return { scene, blobFirst: body!.blobFirst, detail, tiles: { floor: floor - walls.length - lid.length, walls: walls.length } }
+}
+
+/**
+ * Which of the body's bones cast the lamps' shadows, a byte a bone (`cutPixelCreature`'s `casts`): bones with one
+ * number cast as one thing. The hero is five things (its trunk with head, hair and cloak, each arm, each leg) and its
+ * sword a sixth; a slime is one (its body's bones, not its shards); a crate, urn or barrel is one, its body and all its
+ * pieces, riding its body's bone (`propCasting` says when it has been broken and casts no more).
+ */
+export function dungeonCasts(d: Dungeon): Uint8Array {
+  const slots = slotsOf(d), first = firstBones(d)
+  const casts = new Uint8Array(first[first.length - 1] + bonesOf(slots[slots.length - 1]))
+  let next = 2
+  slots.forEach((slot, k) => {
+    if (slot === 'walls' || slot === d.floor || slot === d.pillars) return
+    const names = slot.skeleton.bones.map((b) => b.name)
+    if (slot === d.hero) {
+      const group = new Map<string, number>()
+      names.forEach((name, i) => {
+        if (name === 'sword') { casts[first[k] + i] = 1; return }
+        if (name === 'orb') return
+        const arm = /^(.)(Arm|Forearm|Hand|Fingers)$/.exec(name), leg = /^(.)(Thigh|Shin|Foot|Toe)$/.exec(name)
+        const key = arm ? arm[1] + 'arm' : leg ? leg[1] + 'leg' : 'trunk'
+        if (!group.has(key)) group.set(key, next++)
+        casts[first[k] + i] = group.get(key)!
+      })
+      return
+    }
+    const g = next++
+    names.forEach((name, i) => { if (name !== 'root' && !name.startsWith('shard')) casts[first[k] + i] = g })
+  })
+  return casts
+}
+
+/** For each prop, the bone its stand-in rides (its body's): a broken prop casts no shadow (`PixelPlayer.casts`). */
+export function propCasting(d: Dungeon, first: readonly number[]): Map<number, number> {
+  const slots = slotsOf(d), at = new Map<number, number>()
+  d.props.forEach((p, i) => at.set(first[slots.indexOf(p)] + p.skeleton.bones.findIndex((b) => b.name !== 'root'), i))
+  return at
 }
 
 /** The hero's bones: the elf's and two more, the sword's and the orb's (hero.ts). */

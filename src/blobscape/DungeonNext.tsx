@@ -13,7 +13,7 @@ import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './s
 import { CHASE_FOV, CHASE_FOV_NARROW, chaseView, chased, followed, steerChase, steerForest, type Chase, type Push } from './forest/pixelForest.ts'
 import { Dungeon } from './dungeon/dungeon.ts'
 import { GOLD_HEAL, MAX_HP, MAX_MP, SPELL_COST, type Difficulty, type GameEvent, type Input } from './dungeon/game.ts'
-import { DUNGEON_DETAIL, DungeonClock, copyDungeonPose, cutAway, dungeonLamps, firstBones, FOLLOW, FOLLOW_STILL, FloorTiles, heroLookAt, keptInside, looseOf, mortarOf, WallTiles, paintColors, pillarMap, type Act, type DungeonCut, type DungeonCutJob, type DungeonDetailId } from './dungeon/pixelDungeon.ts'
+import { DUNGEON_DETAIL, DungeonClock, copyDungeonPose, cutAway, dungeonLamps, firstBones, FOLLOW, FOLLOW_STILL, FloorTiles, heroLookAt, keptInside, looseOf, mortarOf, WallTiles, paintColors, pillarMap, propCasting, type Act, type DungeonCut, type DungeonCutJob, type DungeonDetailId } from './dungeon/pixelDungeon.ts'
 import { ActionButton, Bars, Overlay, say } from './DungeonRun.tsx'
 
 /**
@@ -51,6 +51,9 @@ declare global {
 const PACE = { run: 1.7, turn: 3 }
 /** In the chase view the whole picture turns with the hero, so it turns less fast there. */
 const CHASE_PACE = { run: 1.7, turn: 1.6 }
+
+/** The chase view's `thin`: the hero stands about 0.6 of the way from the eye to what it looks at. */
+const CHASE_THIN: [number, number] = [0.22, 0.5]
 
 /** What is held: a push in the picture or the game's own forward and turn, and any of the buttons. */
 type Held = (Push | { forward: number; turn: number }) & Partial<Record<Act, boolean>>
@@ -254,6 +257,7 @@ export function DungeonNext() {
       if (hudAt > 0.1) { hudAt = 0; hudNow() }
     }
     const fov = () => { const b = box.current; return b && b.clientWidth < b.clientHeight ? CHASE_FOV_NARROW : CHASE_FOV }
+    const broken = propCasting(d, first)
     const player: PixelPlayer = {
       // the fight never loops: its clock just runs on
       loop: 1e6,
@@ -270,6 +274,8 @@ export function DungeonNext() {
       // from above the near walls are taken away; the chase view stands inside the hall and keeps them all
       cutAway: (sk, eye) => { cutAway(d, sk, first, cameraNow.current === 'chase' ? undefined : eye) },
       lights: () => dungeonLamps(d),
+      // a crate, urn or barrel that has been broken casts no more shadow
+      casts: (bone) => { const i = broken.get(bone); return i === undefined || d.game.props[i].phase === 'whole' },
       target: () => { const s = k.shake(); return [cam[0] + s[0], cam[1] + s[1], cam[2] + s[2]] },
       camera: () => (cameraNow.current === 'chase' ? { ...chaseView(chase), fov: fov() } : undefined),
     }
@@ -316,9 +322,11 @@ export function DungeonNext() {
     st.setStyle(style)
     if (style.light !== null) st.setLight({ ...HALL, ...style.light, ...SUNLESS, lampShadow: shadows ? 1 : 0, shadowSize: coarse ? PHONE_SHADOW : 2048, shadowEvery: coarse && !offscreen ? 2 : 1 })
     st.setLook(motion ? { size, hold: motion } : { size })
+    // in the chase view what comes between the eye and the hero (a slime close behind, a pillar) thins out
+    st.setLook({ thin: camera === 'chase' ? CHASE_THIN : undefined })
     if (calm) st.setLook({ hold: 0, screen: calmScreen(style) })
     if (offscreen && ready) st.frame(st.time)
-  }, [style, size, motion, ready, shadows]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [style, size, motion, ready, shadows, camera]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { stage.current?.setPalette(paletteColors(theme), themeBy) }, [theme, themeBy])
   // paused, the picture holds still too
   useEffect(() => { if (!offscreen) { if (paused) stage.current?.pause(); else stage.current?.play() } }, [paused, ready, offscreen])

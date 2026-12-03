@@ -41,6 +41,8 @@ export interface Finish {
   reach: number
   /** How far a disc is pushed back at its edge, a share of its reach there (stage.ts `settle`); left out, none. */
   settle?: number
+  /** In a view with perspective, the shares of the eye's distance between which discs thin out toward the eye (stage.ts `thin`); left out, none do. */
+  thin?: [number, number]
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
   /** The lines drawn on the picture, of four kinds; left out, none. */
@@ -337,6 +339,7 @@ uniform int uPerRow, uFirst, uSkinned, uMorphs, uMorphRows;
 uniform float uMorphW[${MAX_PIXEL_MORPH_TARGETS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uInvUnit, uDepth, uReach, uGlass, uSettle;
+uniform vec2 uThin;
 uniform vec2 uHalf;
 ${VIEW_GLSL}
 out vec2 vQ;
@@ -462,6 +465,9 @@ void main() {
   if (uPersp > 0.) {
     k = 1. + uPersp * uInvUnit * ac;
     if (k < ${NEAR_SHARE.toFixed(3)}) { gl_Position = vec4(2., 2., 2., 1.); return; }
+    // what stands between the eye and what it follows thins out toward the eye, a disc at a time by its number, so the
+    // same discs are gone every frame (a screen door, not a fade); square faces (floors, walls) stay whole
+    if (uThin.y > 0. && !face && k < uThin.y && fract(float(gl_InstanceID) * 0.7548776662) > smoothstep(uThin.x, uThin.y, k)) { gl_Position = vec4(2., 2., 2., 1.); return; }
   }
   vec2 sc = vec2(dot(c, uRight), dot(c, uUp)) * uInvUnit / k;
   vec2 su = vec2(dot(u, uRight), dot(u, uUp)) * uInvUnit / k, sv = vec2(dot(v, uRight), dot(v, uUp)) * uInvUnit / k;
@@ -1941,6 +1947,7 @@ export class SurfelView {
   private flat = false
   /** How far the picture's discs are pushed back at their edge (Finish `settle`); the sun's maps are drawn with none. */
   private settle = 0
+  private thin: [number, number] = [0, 0]
   private mark = { kind: 0, size: 4 }
   private stroke: StrokeLook | undefined
   private readonly field: WebGLTexture
@@ -2451,6 +2458,7 @@ export class SurfelView {
     // glass discs reach a little further, so no gaps open between them on a curved wall
     gl.uniform1f(this.u(p, 'uReach'), glass ? reach * 1.3 : reach)
     gl.uniform1f(this.u(p, 'uSettle'), glass ? 0 : this.settle)
+    gl.uniform2f(this.u(p, 'uThin'), this.thin[0], this.thin[1])
     gl.uniform2f(this.u(p, 'uHalf'), width / 2, height / 2)
     gl.bindVertexArray(this.vao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
@@ -2504,6 +2512,7 @@ export class SurfelView {
     this.stroke = f.strokes
     this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
     this.settle = f.settle ?? 0
+    this.thin = f.thin ?? [0, 0]
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell, persp })
     this.settle = 0
     const glass = f.glass && this.count > this.solid ? f.glass : undefined

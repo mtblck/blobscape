@@ -22827,6 +22827,16 @@
        ]
       },
       {
+       "name": "casts",
+       "optional": true,
+       "doc": "Whether what rides a bone casts the lamps' shadows now, asked each frame for each stand-in's bone (a crate that has been broken casts none); left out, all do.",
+       "signatures": [
+        {
+         "code": "casts(bone: number): boolean"
+        }
+       ]
+      },
+      {
        "name": "target",
        "optional": true,
        "doc": "A point the view follows, for a player that moves through its scene (a walk): asked each frame right after `pose`,\nit becomes the view's target, moved onto whole art pixels so the picture never slides by part of one, and the sun's\nshadow map is laid about it in place of the world's origin (keep the cut's `sunReach` to what is near it). Left out,\nthe view stays where it is put.",
@@ -23003,6 +23013,12 @@
        "name": "settle",
        "type": "number",
        "doc": "How far each disc is pushed back toward its edge, as a share of its reach at its edge, so that where two overlap on a\nrounded surface the one whose middle is nearer shows (0 leaves each at its own plane, where the further one shows)."
+      },
+      {
+       "name": "thin",
+       "optional": true,
+       "type": "[number, number]",
+       "doc": "In a view with perspective, what stands near the eye thins out, a disc at a time: whole from the second share of\nthe eye's distance to what it looks at, gone by the first (`[0.2, 0.5]`), so a thing between the eye and what it\nfollows does not hide it. Square faces (a floor, walls) stay whole. Left out, nothing thins."
       },
       {
        "name": "lines",
@@ -25137,7 +25153,7 @@
        "name": "casts",
        "optional": true,
        "type": "ArrayLike<number>",
-       "doc": "A byte a bone of the creature, 1 where what the bone carries casts the lamps' shadows through a stand-in. A cut of\nmore than 256 bones has stand-ins only for the bones named here (a hall's hero among hundreds of pooled bones);\na smaller one has them for every moving bone unless this names some."
+       "doc": "A byte a bone of the creature, 1 where what the bone carries casts the lamps' shadows through a stand-in. A cut of\nmore than 256 bones has stand-ins only for the bones named here (a hall's hero among hundreds of pooled bones);\na smaller one has them for every moving bone unless this names some. Bones that share a number over 1 cast as\none thing: one stand-in round all they carry, riding the first of them (a crate cut into pieces on bones of their\nown, a slime's body on three). With this given a cut keeps up to 96 stand-ins, of which the stage's lamps look at\nthe nearest few each frame."
       },
       {
        "name": "still",

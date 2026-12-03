@@ -100,7 +100,10 @@ export interface PixelCreatureOptions {
   /**
    * A byte a bone of the creature, 1 where what the bone carries casts the lamps' shadows through a stand-in. A cut of
    * more than 256 bones has stand-ins only for the bones named here (a hall's hero among hundreds of pooled bones);
-   * a smaller one has them for every moving bone unless this names some.
+   * a smaller one has them for every moving bone unless this names some. Bones that share a number over 1 cast as
+   * one thing: one stand-in round all they carry, riding the first of them (a crate cut into pieces on bones of their
+   * own, a slime's body on three). With this given a cut keeps up to 96 stand-ins, of which the stage's lamps look at
+   * the nearest few each frame.
    */
   casts?: ArrayLike<number>
   /**
@@ -145,6 +148,17 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   // a surfel's own record and the stretch's neighbors take the bones as bytes: within one rig of a joined body (one
   // part or more of its own) they still tell its bones apart
   const bytes = c.joints ? { joints: Uint8Array.from(c.joints, (j) => j & 255), weights: c.skin.weights } : c.skin
+  // bones that cast the lamps' shadows as one thing: each reads as the first bone with its number
+  let lead: Int32Array | undefined
+  if (casts) {
+    const first = new Map<number, number>()
+    lead = Int32Array.from({ length: Math.max(casts.length, c.skeleton.bones.length) }, (_, b) => {
+      const g = casts[b] ?? 0
+      if (g < 2) return b
+      if (!first.has(g)) first.set(g, b)
+      return first.get(g)!
+    })
+  }
   const s = surfelsOf({ blobs: c.blobs, skin: bytes, skeleton: c.skeleton, partOf, glow }, undefined, undefined, undefined, undefined, blobOf)
   const grads = weightGradients(c.blobs, bytes, partOf)
   const bones: Bone[] = c.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'], tail: b.tail && ([...b.tail] as Bone['head']) }))
@@ -248,8 +262,9 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
     sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
     standIns: live && (bones.length <= 256 || casts) ? fitStandIns(data, solid, {
       still: casts ? still.map((s, b) => (s || !casts[b] ? 1 : 0)) : still,
-      // a surfel's heaviest bone, in full, from its skin
-      boneOf: (i) => { const o = i * SKIN_FLOATS; let best = skin[o], w = 1 - skin[o + 4] - skin[o + 5] - skin[o + 6]; for (let q = 1; q < 4; q++) if (skin[o + 3 + q] > w) { w = skin[o + 3 + q]; best = skin[o + q] } return best },
+      most: casts ? 96 : undefined,
+      // a surfel's heaviest bone, in full, from its skin; bones that cast as one thing all read as the first of them
+      boneOf: (i) => { const o = i * SKIN_FLOATS; let best = skin[o], w = 1 - skin[o + 4] - skin[o + 5] - skin[o + 6]; for (let q = 1; q < 4; q++) if (skin[o + 3 + q] > w) { w = skin[o + 3 + q]; best = skin[o + q] } return lead ? lead[best] : best },
     }) : undefined,
     windows: [], skin, morphs, paints, field, from: source,
     seconds: (performance.now() - from) / 1000,

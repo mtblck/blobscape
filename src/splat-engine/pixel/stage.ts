@@ -6,7 +6,7 @@ import type { Rgb } from '../../splat-core/pixel.ts'
 import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import { KIND, MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
+import { KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
 import { SKIN_FLOATS, morphTargetWeights, skinnedSurfel } from './creature.ts'
@@ -36,6 +36,8 @@ export interface PixelPlayer {
   sky: [Vec3, Vec3]
   /** A creature's morph weights at a time, one a morph in the order its cut lists them (`cutPixelCreature`); left out, none. */
   morphs?(t: number): ArrayLike<number>
+  /** Whether what rides a bone casts the lamps' shadows now, asked each frame for each stand-in's bone (a crate that has been broken casts none); left out, all do. */
+  casts?(bone: number): boolean
   /**
    * Where the view starts: what it looks at (the scene's units), from which way (azimuth and elevation in degrees),
    * how far off the eye stands and how much of the world the picture's height shows (both in the scene's units).
@@ -129,6 +131,12 @@ export interface PixelStageLook {
    * rounded surface the one whose middle is nearer shows (0 leaves each at its own plane, where the further one shows).
    */
   settle: number
+  /**
+   * In a view with perspective, what stands near the eye thins out, a disc at a time: whole from the second share of
+   * the eye's distance to what it looks at, gone by the first (`[0.2, 0.5]`), so a thing between the eye and what it
+   * follows does not hide it. Square faces (a floor, walls) stay whole. Left out, nothing thins.
+   */
+  thin?: [number, number]
   /** The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`). */
   lines: LineLook
   /** How strong the halo round what glows is: 0 for none, 1 as it comes. */
@@ -363,6 +371,7 @@ export class PixelStage {
   private looseTick = 0
   private last = 0
   private standOut = new Float32Array(0)
+  private standAll = new Float32Array(0)
   private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
@@ -963,15 +972,25 @@ export class PixelStage {
       // the moving things' stand-ins carried by their bones to where they stand now, for the lamps' shadows
       const si = this.scene?.standIns
       if (si?.length) {
-        const m = sk.matrix, out = this.standOut.length === si.length * 8 ? this.standOut : (this.standOut = new Float32Array(si.length * 8))
+        const m = sk.matrix, all = this.standAll.length === si.length * 8 ? this.standAll : (this.standAll = new Float32Array(si.length * 8))
+        const live: number[] = []
         si.forEach((c, i) => {
           const o = c.bone * 16, size = Math.hypot(m[o], m[o + 1], m[o + 2])
-          for (const [p, at] of [[c.a, 0], [c.b, 4]] as const) for (let k = 0; k < 3; k++) out[i * 8 + at + k] = m[o + k] * p[0] + m[o + 4 + k] * p[1] + m[o + 8 + k] * p[2] + m[o + 12 + k]
-          // a bone sized to nothing (a thing not out yet) casts nothing
-          out[i * 8 + 3] = c.r * size
-          out[i * 8 + 7] = 0
+          for (const [q, at] of [[c.a, 0], [c.b, 4]] as const) for (let k = 0; k < 3; k++) all[i * 8 + at + k] = m[o + k] * q[0] + m[o + 4 + k] * q[1] + m[o + 8 + k] * q[2] + m[o + 12 + k]
+          // a bone sized to nothing (a thing not out yet) casts nothing, nor one the player says does not
+          all[i * 8 + 3] = c.r * size
+          all[i * 8 + 7] = 0
+          if (size > 1e-3 && (!p.casts || p.casts(c.bone))) live.push(i)
         })
-        v.setStandIns(out, si.length)
+        // the lamps look at no more than `MAX_STAND_INS`: where more are out, those nearest what the view looks at
+        if (live.length > MAX_STAND_INS) {
+          const far = (i: number) => Math.hypot(all[i * 8] - this.at.target[0], all[i * 8 + 1] - this.at.target[1], all[i * 8 + 2] - this.at.target[2])
+          live.sort((x, y) => far(x) - far(y))
+          live.length = MAX_STAND_INS
+        }
+        const out = this.standOut.length === MAX_STAND_INS * 8 ? this.standOut : (this.standOut = new Float32Array(MAX_STAND_INS * 8))
+        live.forEach((i, j) => out.set(all.subarray(i * 8, i * 8 + 8), j * 8))
+        v.setStandIns(out, live.length)
       } else v.setStandIns(this.standOut, 0)
     }
     // loose things, read where their bones stand now (whatever poses them has run with the scene's pose)
@@ -1028,7 +1047,7 @@ export class PixelStage {
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
-      persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,
