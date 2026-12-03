@@ -132,6 +132,8 @@ export interface Lighting {
   mistTop: number
   /** Haze: what lies far off fades into its color (linear), from `from` to `to` units past the plane through `at` (a depth along the way the view looks). */
   haze?: { color: Vec3; from: number; to: number; at: number }
+  /** The point the sun's shadow map is laid about (moved onto its own texels, so shadows do not swim); left out, the world's origin. */
+  sunAt?: Vec3
 }
 
 /** A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen. */
@@ -874,7 +876,7 @@ uniform vec4 uStandA[${MAX_STAND_INS}], uStandB[${MAX_STAND_INS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uUnit, uDepth;
 uniform vec2 uHalf;
-uniform vec3 uSunRight, uSunUp, uSunFwd, uSunWay, uSunColor, uAmbient;
+uniform vec3 uSunRight, uSunUp, uSunFwd, uSunWay, uSunColor, uAmbient, uSunAt;
 uniform float uSunUnit, uSunDepth, uSunHalf, uShade, uLive, uGlow;
 uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
@@ -919,7 +921,7 @@ float underCloud(vec3 w) {
   return 1. - uCloudAt.z * smoothstep(0., 0.4, over) * min(1., cell.g * 1.8);
 }
 float sunReaches(vec3 w, vec3 n) {
-  vec3 q = w + n * (uSunUnit * 2. + uUnit);
+  vec3 q = w + n * (uSunUnit * 2. + uUnit) - uSunAt;
   vec2 s = vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf;
   float z = dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 - 0.0006;
   ivec2 at = ivec2(floor(s));
@@ -935,7 +937,7 @@ float sunReaches(vec3 w, vec3 n) {
 // the color the sun's light has left when it reaches a point through glass (white where no glass is in its way): each
 // pane keeps its own color's share, and a hollow thing is two panes
 vec3 throughGlass(vec3 w, vec3 n) {
-  vec3 q = w + n * (uSunUnit * 4. + uUnit);
+  vec3 q = w + n * (uSunUnit * 4. + uUnit) - uSunAt;
   float scale = float(textureSize(uSunGlass, 0).x) / (uSunHalf * 2.);
   ivec2 at = ivec2(floor((vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf) * scale));
   at = clamp(at, ivec2(0), textureSize(uSunGlass, 0) - 1);
@@ -1031,8 +1033,9 @@ vec3 beamsAlong(vec3 from, float until) {
     float step = (leave - enter) / 10., lit = 0.;
     for (int k = 0; k < 10; k++) {
       vec3 q = from + uFwd * (enter + (float(k) + 0.5 + bayerAt(uCell)) * step);
-      ivec2 px = ivec2(floor(vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf));
-      lit += texelFetch(uShadow, clamp(px, ivec2(0), ivec2(int(uSunHalf) * 2 - 1)), 0).r < dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 ? 0. : 1.;
+      vec3 qs = q - uSunAt;
+      ivec2 px = ivec2(floor(vec2(dot(qs, uSunRight), dot(qs, uSunUp)) / uSunUnit + uSunHalf));
+      lit += texelFetch(uShadow, clamp(px, ivec2(0), ivec2(int(uSunHalf) * 2 - 1)), 0).r < dot(qs, uSunFwd) * uSunDepth * 0.5 + 0.5 ? 0. : 1.;
     }
     sum += uWinColor[i] * (lit / 10.) * (leave - enter) * uWinHalf[i].w;
   }
@@ -1675,6 +1678,14 @@ function program(gl: WebGL2RenderingContext, vert: string, frag: string): WebGLP
 const norm = (v: readonly number[]): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
 const cross = (a: readonly number[], b: readonly number[]): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 
+/** A point moved onto the sun map's whole texels (along its right, up and the way it looks), so a map laid about it as it moves keeps its texels on the world. */
+export function onTexels(p: readonly number[], b: Basis, unit: number): Vec3 {
+  const r = Math.round((p[0] * b.right[0] + p[1] * b.right[1] + p[2] * b.right[2]) / unit) * unit
+  const u = Math.round((p[0] * b.up[0] + p[1] * b.up[1] + p[2] * b.up[2]) / unit) * unit
+  const f = Math.round((p[0] * b.fwd[0] + p[1] * b.fwd[1] + p[2] * b.fwd[2]) / unit) * unit
+  return [0, 1, 2].map((i) => b.right[i] * r + b.up[i] * u + b.fwd[i] * f) as Vec3
+}
+
 /** The sun's own view of the scene: looking down its light, across and up any way at right angles to it. */
 export function sunBasis(sun: readonly number[]): Basis {
   const way = norm(sun), fwd: Vec3 = [-way[0], -way[1], -way[2]]
@@ -2292,13 +2303,15 @@ export class SurfelView {
     const far = this.reach * 1.5 + 1
     const depth = 1 / (far + Math.hypot(origin[0], origin[1], origin[2]))
     const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunUnit = ((this.sunReach || this.reach) * 2.1) / SHADOW_SIZE, sunDepth = 1 / far
+    // the sun's map about a point moved onto whole texels of its own, so its shadows stay put as that point moves
+    const sunAt = lighting?.sunAt ? onTexels(lighting.sunAt, sun, sunUnit) : [0, 0, 0]
     if (lighting) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo)
-      this.surfels(SHADOW_SIZE, SHADOW_SIZE, [0, 0, 0], sun, sunUnit, sunDepth, f.reach, { whole: true })
+      this.surfels(SHADOW_SIZE, SHADOW_SIZE, sunAt, sun, sunUnit, sunDepth, f.reach, { whole: true })
       // the glass as the sun sees it: the nearest pane on each of its rays, which colors the light that goes on through
       if (this.count > this.solid) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunGlass.fbo)
-        this.surfels(GLASS_SHADOW_SIZE, GLASS_SHADOW_SIZE, [0, 0, 0], sun, sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE), sunDepth, f.reach, { whole: true, sun: true, paintCell: f.paint === false ? 0 : sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE) })
+        this.surfels(GLASS_SHADOW_SIZE, GLASS_SHADOW_SIZE, sunAt, sun, sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE), sunDepth, f.reach, { whole: true, sun: true, paintCell: f.paint === false ? 0 : sunUnit * (SHADOW_SIZE / GLASS_SHADOW_SIZE) })
       }
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.art.fbo)
@@ -2431,6 +2444,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(p, 'uSunRight'), sun.right)
       gl.uniform3fv(this.u(p, 'uSunUp'), sun.up)
       gl.uniform3fv(this.u(p, 'uSunFwd'), sun.fwd)
+      gl.uniform3fv(this.u(p, 'uSunAt'), sunAt)
       gl.uniform3fv(this.u(p, 'uSunWay'), norm(lighting.sun))
       gl.uniform3fv(this.u(p, 'uSunColor'), lighting.sunColor)
       gl.uniform3fv(this.u(p, 'uAmbient'), lighting.ambient)

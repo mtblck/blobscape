@@ -38,6 +38,11 @@ export interface PixelCreature extends Creature {
   morphs?: Morph[]
   /** The grid it was cut on, where it was sculpted (blocks are whole cells of it). */
   spacing?: number
+  /**
+   * Its bones' numbers, four a blob, in place of the skin's own (which are bytes), for a body of more than 256 bones:
+   * many rigs joined into one, as a walk through a forest is. The skin's weights still say how much each counts.
+   */
+  joints?: Uint16Array
 }
 
 /** A floor of flat surfels under a creature, in tiles of two colors. */
@@ -71,6 +76,8 @@ const FLOOR_COLORS: [[number, number, number], [number, number, number]] = [[0.8
 const FLOOR_ACROSS = 64
 /** How much further than the creature's own reach the sun's map reaches (a jump, a swung tail), about the origin. */
 const SUN_ROOM = 1.6
+/** The most bones a cut may have: each is a row of a texture, and every device takes textures this tall. */
+const MOST_BONES = 2048
 
 /**
  * Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs
@@ -78,7 +85,9 @@ const SUN_ROOM = 1.6
  * between them, and take its morphs. The cut's bones are the creature's, a `PixelPlayer` poses them as the creature's
  * moves do, and gives its morphs' weights with `morphs`. Picking gives the bone a surfel leans on most.
  *
- * A creature may have at most 255 bones (with a floor, 254): a skin names its bones in a byte each.
+ * A creature's skin names its bones in a byte each, so 256 at most (with a floor, 255), unless it gives their numbers in
+ * full (`joints`): then up to 2048. A cut of more than 256 bones is never drawn as cubes and has no stand-ins for the
+ * lamps' shadows, since a surfel's own record names two bones in a byte each.
  */
 export function cutPixelCreature(make: () => PixelCreature, { live = true, floor }: PixelCreatureOptions = {}): PixelScene {
   const from = performance.now()
@@ -87,10 +96,15 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   const partOf = c.partOf ? Uint16Array.from(c.partOf) : new Uint16Array(n)
   const glow = c.glow ? Uint8Array.from(c.glow) : undefined
   const blobOf = new Int32Array(n)
-  const s = surfelsOf({ blobs: c.blobs, skin: c.skin, skeleton: c.skeleton, partOf, glow }, undefined, undefined, undefined, undefined, blobOf)
-  const grads = weightGradients(c.blobs, c.skin, partOf)
+  const joints = c.joints ?? c.skin.joints
+  // a surfel's own record and the stretch's neighbors take the bones as bytes: within one rig of a joined body (one
+  // part or more of its own) they still tell its bones apart
+  const bytes = c.joints ? { joints: Uint8Array.from(c.joints, (j) => j & 255), weights: c.skin.weights } : c.skin
+  const s = surfelsOf({ blobs: c.blobs, skin: bytes, skeleton: c.skeleton, partOf, glow }, undefined, undefined, undefined, undefined, blobOf)
+  const grads = weightGradients(c.blobs, bytes, partOf)
   const bones: Bone[] = c.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'], tail: b.tail && ([...b.tail] as Bone['head']) }))
-  if (bones.length + (floor ? 1 : 0) > 256) throw new Error(`a creature cut for the pixel renderer may have at most ${floor ? 255 : 256} bones; this one has ${bones.length}`)
+  const most = c.joints ? MOST_BONES : 256
+  if (bones.length + (floor ? 1 : 0) > most) throw new Error(`a creature cut for the pixel renderer may have at most ${most - (floor ? 1 : 0)} bones; this one has ${bones.length}`)
   const floorBone = bones.length
   const tiles = floor ? floorSurfels(floor, floorBone) : undefined
   const count = s.count + (tiles?.count ?? 0)
@@ -101,7 +115,7 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   for (let k = 0; k < s.solid; k++) order.push(k)
   for (let k = 0; k < (tiles?.count ?? 0); k++) order.push(-1 - k)
   for (let k = s.solid; k < s.count; k++) order.push(k)
-  const { joints, weights } = c.skin
+  const { weights } = c.skin
   order.forEach((k, at) => {
     const o = at * SKIN_FLOATS
     if (k < 0) {
@@ -155,7 +169,7 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
     spacing: c.spacing ?? s.reach / 60, bones, still,
     // a floor wider than the creature would spread the sun's map over all of it: the map is kept to the creature
     sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
-    standIns: live ? fitStandIns(data, solid, { still }) : undefined,
+    standIns: live && bones.length <= 256 ? fitStandIns(data, solid, { still }) : undefined,
     windows: [], skin, morphs,
     seconds: (performance.now() - from) / 1000,
   }

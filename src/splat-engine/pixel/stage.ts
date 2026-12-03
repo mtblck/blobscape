@@ -9,7 +9,7 @@ import type { ScreenLook } from './screens.ts'
 import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
-import { morphTargetWeights, skinnedSurfel } from './creature.ts'
+import { SKIN_FLOATS, morphTargetWeights, skinnedSurfel } from './creature.ts'
 import type { PixelStyle } from './styles.ts'
 
 /**
@@ -41,6 +41,13 @@ export interface PixelPlayer {
    * how far off the eye stands and how much of the world the picture's height shows (both in the scene's units).
    */
   view: { target: Vec3; azimuth: number; elevation: number; distance: number; height: number }
+  /**
+   * A point the view follows, for a player that moves through its scene (a walk): asked each frame right after `pose`,
+   * it becomes the view's target, moved onto whole art pixels so the picture never slides by part of one, and the sun's
+   * shadow map is laid about it in place of the world's origin (keep the cut's `sunReach` to what is near it). Left out,
+   * the view stays where it is put.
+   */
+  target?(t: number): Vec3
 }
 
 /** The light a stage works out for each art pixel. Every field has a default; `setLight` takes any of them. */
@@ -124,7 +131,7 @@ export interface PixelStageLook {
   strokes: StrokeLook | undefined
   /** Stop motion: the scene is held on this many frames a second; 0 for every frame. */
   hold: number
-  /** Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. */
+  /** Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. A scene of more than 256 bones is never cubes. */
   blocks: { size: number } | undefined
   /** A style that is a pass over the finished picture at the screen's own size (dots, letters, tiles, a picture tube); or the art as it is. */
   screen: ScreenLook | undefined
@@ -329,6 +336,7 @@ export class PixelStage {
   private meteors: { streaks: Float32Array; count: number; out: number } | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
+  private sunAt: Vec3 | undefined
   private loose = new Float32Array(0)
   private hostLights: PixelLamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
@@ -449,7 +457,9 @@ export class PixelStage {
 
   /** Hands the renderer a scene's surfels, or its cubes where the look is blocks. */
   private surfelsOf(scene: PixelScene, blocks: PixelStageLook['blocks']) {
-    if (!blocks) {
+    // a surfel's own record names its bones in a byte each, which is what cubes ride: a scene of more bones than that
+    // (a walk joined from many rigs, whose skin names its bones in full) stays surfels
+    if (!blocks || scene.bones.length > 256) {
       this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid)
       this.renderer.setSunReach(scene.sunReach)
       // a creature's surfels bend with all four of their bones (creature.ts); cubes ride one bone whole
@@ -703,11 +713,15 @@ export class PixelStage {
     const skin = this.look.blocks ? undefined : scene.skin, ms = scene.morphs
     const morph = skin && ms ? { data: ms.data, count: scene.count, tw: this.morphWeights } : undefined
     for (let k = 0; k < scene.solid; k++) {
-      const s = k * SURFEL_FLOATS, bone = d[s + 3] % 256, b = bone * 16
+      const s = k * SURFEL_FLOATS, b = (d[s + 3] % 256) * 16
+      let bone = d[s + 3] % 256
       let cx: number, cy: number, cz: number, r: number
       if (skin) {
         // a creature's surfel, where its four bones and its morphs put it
         const at = skinnedSurfel(d, skin, k, m, morph)
+        // the heaviest of its four bones, named in full (a scene may have more bones than a byte names)
+        const q = k * SKIN_FLOATS, w = [1 - skin[q + 4] - skin[q + 5] - skin[q + 6], skin[q + 4], skin[q + 5], skin[q + 6]]
+        bone = skin[q + w.indexOf(Math.max(...w))]
         cx = at.center[0] - o[0]; cy = at.center[1] - o[1]; cz = at.center[2] - o[2]
         r = Math.max(Math.hypot(at.u[0], at.u[1], at.u[2]), Math.hypot(at.v[0], at.v[1], at.v[2])) * reach
       } else {
@@ -806,6 +820,7 @@ export class PixelStage {
       glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
       haze: this.haze ? { ...this.haze, at: this.hazeAt } : undefined,
+      sunAt: this.sunAt,
     }
   }
 
@@ -820,15 +835,21 @@ export class PixelStage {
     // paused, the scene holds the moment it was last drawn at
     const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : this.last)
     this.last = live
+    // stop motion holds the scene on whole frames
+    const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
+    // the scene is posed before the view is placed, so a view that follows something sees it where it is this frame
+    if (sk) p.pose(sk, t)
+    const follow = p.target?.(t)
+    if (follow) this.at.target = [follow[0], follow[1], follow[2]]
     // the view rocks to either side once a loop, where it is asked to: by the scene's own time, so a loop still joins
     const rocked = this.at.azimuth + (this.swing ? Math.sin((live / p.loop) * Math.PI * 2) * this.swing : 0)
     const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit }
     const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
+    // a followed view is moved onto whole art pixels: the picture is never slid by part of one
+    if (follow) s.shift = [0, 0]
+    this.sunAt = follow && s.origin
     this.hazeAt = this.at.target[0] * b.fwd[0] + this.at.target[1] * b.fwd[1] + this.at.target[2] * b.fwd[2]
-    // stop motion holds the scene on whole frames
-    const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
     if (sk) {
-      p.pose(sk, t)
       // a wall the view has taken away still stands in the sun's way: the light is worked out with every wall in place
       let whole: Float32Array | undefined
       if (p.cutAway) {
