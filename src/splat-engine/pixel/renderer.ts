@@ -334,6 +334,7 @@ ${VIEW_GLSL}
 out vec2 vQ;
 out float vAlong;
 flat out float vSettle;
+flat out float vTie;
 out vec4 vColor;
 out vec3 vNormal;
 flat out float vWhole, vBack;
@@ -503,6 +504,9 @@ void main() {
   // a blade): strands lie over one another, not side by side on a surface, and pushed back a coat read as scales
   float lu0 = length(u0), lv0 = length(v0);
   vSettle = whole > 0.5 || max(lu0, lv0) > 1.6 * min(lu0, lv0) ? 0. : uSettle * max(length(u), length(v)) * uDepth * 0.5;
+  // a disc that does not settle (a strand, a long leaf) lying in one plane with another is at the very same depth as it,
+  // and which showed was chance a pixel a frame: each stands back by a hair of its own (up to a thousandth of a unit), so one always wins
+  vTie = uSettle > 0. && vSettle == 0. && whole < 0.5 ? fract(float(gl_InstanceID) * 0.6180339887) * 0.001 * uDepth * 0.5 : 0.;
   // how far along the view each corner is: the depth written, even in the world for both kinds of view
   vAlong = ac + zu * corner.x + zv * corner.y;
   if (exact) {
@@ -527,6 +531,7 @@ flat in vec4 vIds;
 flat in int vMaterial;
 flat in vec2 vDress;
 flat in float vSettle;
+flat in float vTie;
 flat in vec3 vRestFacing;
 in vec3 vRest;
 ${PAINT_GLSL}
@@ -568,7 +573,7 @@ void main() {
   // two overlap, the one whose middle is further would show, and colors that change between neighbors interleave in
   // teeth. Pushed back by the square of the distance from its middle, the nearer middle shows, as if each pixel took
   // the disc it lies most in. Only the order of overlaps changes: what is covered stays covered.
-  gl_FragDepth = z + dot(vQ, vQ) * vSettle;
+  gl_FragDepth = z + dot(vQ, vQ) * vSettle + vTie;
   oPaint = vColor;
   // a creature's paint may say \`own\`: the surfel's own color
   paintOwn = vColor.rgb;
