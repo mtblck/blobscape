@@ -6,7 +6,7 @@ import { painted, surfaced, unlit } from '../voxel.ts'
 import type { Painted } from '../creaturePaint.ts'
 import { paintTable } from './paint.ts'
 import type { PixelScene } from './cut.ts'
-import { KIND, MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, fitStandIns, packBones, packColor, packIds, packKind, surfelsOf } from './surfels.ts'
+import { KIND, MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, fitStandIns, packBones, packColor, packIds, packKind, surfelField, surfelsOf } from './surfels.ts'
 
 /**
  * Creatures as surfels: a rigged body (bones, a skin of up to four bones a blob, maybe morphs) cut into hard surfels
@@ -70,6 +70,11 @@ export interface PixelCreatureOptions {
   live?: boolean
   /** A floor to stand it on, on a bone of its own after the creature's. */
   floor?: PixelFloor
+  /**
+   * A byte a bone of the creature, 1 where the bone never moves (a hall's walls, its floor): the surfels that ride only
+   * such bones are made into a distance field, through which the stage's lamps cast shadows. Left out, there is none.
+   */
+  still?: ArrayLike<number>
 }
 
 /**
@@ -96,7 +101,7 @@ const MOST_BONES = 2048
  * full (`joints`): then up to 2048. A cut of more than 256 bones is never drawn as cubes and has no stand-ins for the
  * lamps' shadows, since a surfel's own record names two bones in a byte each.
  */
-export function cutPixelCreature(make: () => PixelCreature, { live = true, floor }: PixelCreatureOptions = {}): PixelScene {
+export function cutPixelCreature(make: () => PixelCreature, { live = true, floor, still: stillBones }: PixelCreatureOptions = {}): PixelScene {
   const from = performance.now()
   const c = surfaced(() => (live ? painted(() => unlit(make)) : make()))
   const n = c.blobs.count
@@ -123,17 +128,21 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   for (let k = 0; k < (tiles?.count ?? 0); k++) order.push(-1 - k)
   for (let k = s.solid; k < s.count; k++) order.push(k)
   const { weights } = c.skin
+  // which of the creature's blobs each surfel came from (-1 for the floor's)
+  const source = new Int32Array(count)
   order.forEach((k, at) => {
     const o = at * SKIN_FLOATS
     if (k < 0) {
       data.set(tiles!.data.subarray((-1 - k) * SURFEL_FLOATS, (-k) * SURFEL_FLOATS), at * SURFEL_FLOATS)
       skin[o] = skin[o + 1] = skin[o + 2] = skin[o + 3] = floorBone
+      source[at] = -1
       return
     }
     const d = at * SURFEL_FLOATS
     data.set(s.data.subarray(k * SURFEL_FLOATS, (k + 1) * SURFEL_FLOATS), d)
     if (Math.hypot(data[d + 4], data[d + 5], data[d + 6]) > STRAND_FROM * Math.hypot(data[d + 8], data[d + 9], data[d + 10])) for (let q = 8; q < 11; q++) data[d + q] *= STRAND_THIN
     const i = blobOf[k]
+    source[at] = i
     let sum = 0
     for (let q = 0; q < 4; q++) sum += weights[i * 4 + q]
     for (let q = 0; q < 4; q++) skin[o + q] = joints[i * 4 + q]
@@ -183,14 +192,29 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   }
   if (floor) bones.push({ name: 'floor', parent: -1, head: [0, 0, 0] })
   const still = new Uint8Array(bones.length)
+  if (stillBones) for (let b = 0; b < floorBone; b++) still[b] = stillBones[b] ? 1 : 0
   if (floor) still[floorBone] = 1
+  // the still surfels (every bone they ride with any weight is still) as a distance field, for the lamps' shadows
+  let field: PixelScene['field']
+  if (live && stillBones) {
+    const keep: number[] = []
+    for (let at = 0; at < solid; at++) {
+      const o = at * SKIN_FLOATS, w0 = 1 - skin[o + 4] - skin[o + 5] - skin[o + 6]
+      let ok = true
+      for (let q = 0; q < 4 && ok; q++) if ((q ? skin[o + 3 + q] : w0) > 0 && !still[skin[o + q]]) ok = false
+      if (ok) keep.push(at)
+    }
+    const sub = new Float32Array(keep.length * SURFEL_FLOATS)
+    keep.forEach((at, j) => sub.set(data.subarray(at * SURFEL_FLOATS, (at + 1) * SURFEL_FLOATS), j * SURFEL_FLOATS))
+    field = surfelField(sub, keep.length)
+  }
   return {
     count, solid, data, reach: Math.max(s.reach, floor ? floor.half * Math.SQRT2 : 0), // a creature made to a count may name no grid: a sixtieth of its own reach then, never of its floor's, for Blocks
     spacing: c.spacing ?? s.reach / 60, bones, still,
     // a floor wider than the creature would spread the sun's map over all of it: the map is kept to the creature
     sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
     standIns: live && bones.length <= 256 ? fitStandIns(data, solid, { still }) : undefined,
-    windows: [], skin, morphs, paints,
+    windows: [], skin, morphs, paints, field, from: source,
     seconds: (performance.now() - from) / 1000,
   }
 }

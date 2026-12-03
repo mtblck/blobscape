@@ -2477,7 +2477,10 @@ export class SurfelView {
     // a map kept from an earlier frame is read where it was laid; another sun, size or reach draws it afresh at once
     const sunKey = lighting ? `${lighting.sun.join()}|${sunSize}|${sunUnit}|${this.count}` : ''
     const kept = lighting && this.sunKept && this.sunKept.key === sunKey && this.sunAge++ % Math.max(1, Math.round(lighting.sunEvery ?? 1)) !== 0 ? this.sunKept : undefined
+    // no sun at all (a hall lit by its lamps alone): its map would light nothing, so it is not drawn
+    const sunless = !!lighting && !(lighting.sunColor[0] > 0 || lighting.sunColor[1] > 0 || lighting.sunColor[2] > 0)
     if (kept) sunAt = kept.at
+    else if (sunless) this.sunKept = undefined
     else if (lighting) {
       this.sunKept = { key: sunKey, at: sunAt }
       this.sunAge = 1

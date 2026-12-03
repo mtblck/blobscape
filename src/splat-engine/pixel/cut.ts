@@ -47,6 +47,12 @@ export interface PixelScene {
   skin?: Float32Array
   /** A creature's morph targets by surfel (creature.ts), each morph's name and how many targets it has. @internal */
   morphs?: { data: Float32Array; names: string[]; targets: number[] }
+  /**
+   * A creature's cut only (`cutPixelCreature`): which of the creature's blobs each surfel came from, by its index among
+   * them (−1 for a floor's tile), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their
+   * surfels by it and hands them to `PixelStage.recolorSurfels`. Placing or joining the cut leaves it out.
+   */
+  from?: Int32Array
 }
 
 /** What is cut: a builder of the scene's blobs at a spacing and, where it was written as a description, the compiled description. */
@@ -237,5 +243,5 @@ export function withPixelWater(scene: PixelScene, pond: PixelPond): PixelScene {
 
 /** The buffers of a cut scene to move, not copy, when it is posted from a worker. */
 export function pixelSceneBuffers(s: PixelScene): ArrayBuffer[] {
-  return [s.data.buffer as ArrayBuffer, ...(s.skin ? [s.skin.buffer as ArrayBuffer] : []), ...(s.morphs ? [s.morphs.data.buffer as ArrayBuffer] : []), ...(s.paints ? [s.paints.data.buffer as ArrayBuffer] : []), ...(s.field ? [s.field.data.buffer as ArrayBuffer] : []), ...(s.water ? [s.water.wet.buffer as ArrayBuffer] : [])]
+  return [s.data.buffer as ArrayBuffer, ...(s.skin ? [s.skin.buffer as ArrayBuffer] : []), ...(s.morphs ? [s.morphs.data.buffer as ArrayBuffer] : []), ...(s.paints ? [s.paints.data.buffer as ArrayBuffer] : []), ...(s.field ? [s.field.data.buffer as ArrayBuffer] : []), ...(s.water ? [s.water.wet.buffer as ArrayBuffer] : []), ...(s.from ? [s.from.buffer as ArrayBuffer] : [])]
 }

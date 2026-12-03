@@ -23407,6 +23407,15 @@
        ]
       },
       {
+       "name": "recolorSurfels",
+       "doc": "Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob\neach came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only\nthe rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).\nThe cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again.",
+       "signatures": [
+        {
+         "code": "recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>): void"
+        }
+       ]
+      },
+      {
        "name": "setLights",
        "doc": "A scene player's host: the lamps of the moment (in place of the player's `lights`; colors linear) and the light\nfrom all round, a number or a linear color, which dims the sun and the sky's light as a time of day or a storm does\n(1 for full). `setScene` forgets them.",
        "signatures": [
@@ -24792,6 +24801,12 @@
        "name": "seconds",
        "type": "number",
        "doc": "How long the cut took, in seconds."
+      },
+      {
+       "name": "from",
+       "optional": true,
+       "type": "Int32Array<ArrayBufferLike>",
+       "doc": "A creature's cut only (`cutPixelCreature`): which of the creature's blobs each surfel came from, by its index among\nthem (−1 for a floor's tile), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their\nsurfels by it and hands them to `PixelStage.recolorSurfels`. Placing or joining the cut leaves it out."
       }
      ]
     },
@@ -25072,6 +25087,12 @@
        "optional": true,
        "type": "PixelFloor",
        "doc": "A floor to stand it on, on a bone of its own after the creature's."
+      },
+      {
+       "name": "still",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "A byte a bone of the creature, 1 where the bone never moves (a hall's walls, its floor): the surfels that ride only\nsuch bones are made into a distance field, through which the stage's lamps cast shadows. Left out, there is none."
       }
      ]
     },

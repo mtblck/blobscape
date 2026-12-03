@@ -658,6 +658,77 @@ export default [
       await c.ctx.close()
     },
   },
+  {
+    name: 'dungeon-next',
+    about: 'Dungeon Run on the new pixel renderer (?engine=new): the hall, the hero and the slimes drawn, one moment twice is one picture, running moves the hero and the view keeps it near the middle, a sword swing and the game moving on, a fire bolt recoloring the floor, the chase view drawn alike twice, axe',
+    entries: ['src/blobscape/DungeonNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe, tabClick }) {
+      const c = await open('/experiments/dungeon-run/?engine=new&offscreen=1&detail=light', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__dungeonNext?.ready && !document.querySelector('[data-testid=dungeon-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`dungeon-next: never ready (status "${await p.getByTestId('dungeon-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      // play on (seconds, input), draw, keep the picture as `window.__last` and say how varied and how bright it is, where the hero is and how the game stands
+      const look = (s, input) => p.evaluate(([s, input]) => {
+        const h = window.__dungeonNext
+        h.frame(s, input)
+        const px = h.read(), colors = new Set()
+        let light = 0
+        for (let i = 0; i < px.length; i += 4) {
+          light += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]
+          if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        }
+        const n = px.length / 4, g = h.dungeon.game
+        window.__last = { w: n, h: 1, px }
+        return { light: light / n / 255, colors: colors.size, x: g.hero.x, z: g.hero.z, hero: h.heroOnScreen(), time: g.time, stained: h.dungeon.stainedBlobs, count: h.count(), surfels: h.surfels, bones: h.bones }
+      }, [s, input])
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(0.3, { forward: 0, turn: 0 })
+      if (!(first.colors > 24 && first.light > 0.02)) fails.push(`dungeon-next: the hall looks blank ${JSON.stringify(first)}`)
+      else ok(`dungeon-next: the hall drawn from ${first.surfels} surfels on ${first.bones} bones (${first.colors} colors)`)
+      await keep('__once')
+      await look(0, { forward: 0, turn: 0 })
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`dungeon-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('dungeon-next: one moment drawn twice is the same picture')
+      // up the picture runs the hero into it (the view looks along +z at first)
+      const ran = await look(1.5, { x: 0, y: 1 })
+      const moved = await differ('__once')
+      const near = ran.hero && Math.abs(ran.hero[0] - 0.5) < 0.15 && Math.abs(ran.hero[1] - 0.5) < 0.25
+      const went = Math.hypot(ran.x - first.x, ran.z - first.z)
+      if (!(went > 1 && ran.z > first.z && moved > 0.05 && near)) fails.push(`dungeon-next: running ${JSON.stringify({ went, moved, hero: ran.hero })}`)
+      else ok(`dungeon-next: the hero runs ${went.toFixed(1)} m up the picture, the picture moves (${pct(moved)} of pixels) and the view keeps it near the middle (${ran.hero.map((x) => x.toFixed(2)).join(', ')})`)
+      // the sword: a swing starts, and the game's clock goes on
+      const swung = await look(0.6, { forward: 0, turn: 0, swing: true })
+      if (!(swung.count.swings > 0 && swung.time > ran.time)) fails.push(`dungeon-next: no swing ${JSON.stringify(swung.count)}`)
+      else ok(`dungeon-next: the sword swings (${swung.count.swings} so far, ${swung.count.hits} hits) and the game runs on (${swung.time.toFixed(1)} s)`)
+      // a fire bolt: it lands, the floor burns, and the floor's surfels take its colors
+      await keep('__before')
+      const burned = await look(1.5, { forward: 0, turn: 0, cast: true })
+      const changed = await differ('__before')
+      if (!(burned.stained > 50 && changed > 0.02)) fails.push(`dungeon-next: a fire bolt left no mark ${JSON.stringify({ stained: burned.stained, changed })}`)
+      else ok(`dungeon-next: a fire bolt burns the floor (${burned.stained} blobs recolored, ${pct(changed)} of pixels changed)`)
+      await p.screenshot({ path: join(shots, 'blobscape-dungeon-next.png') })
+      // the chase view: drawn with perspective from behind the hero, one moment twice is one picture
+      await tabClick(p.getByTestId('dungeon-next-camera'))
+      await p.getByTestId('dungeon-next-camera').selectOption('chase')
+      const chased = await look(0.5, { forward: 0, turn: 0 })
+      if (!(chased.colors > 24 && chased.light > 0.02)) fails.push(`dungeon-next: the chase view looks blank ${JSON.stringify({ ...chased, surfels: undefined })}`)
+      else ok(`dungeon-next: the chase view drawn (${chased.colors} colors)`)
+      await keep('__chase')
+      await look(0, { forward: 0, turn: 0 })
+      const chaseTwice = await differ('__chase')
+      if (chaseTwice !== 0) fails.push(`dungeon-next: in the chase view one moment drawn twice differs in ${pct(chaseTwice)} of pixels`)
+      else ok('dungeon-next: in the chase view one moment drawn twice is the same picture')
+      await p.screenshot({ path: join(shots, 'blobscape-dungeon-next-chase.png') })
+      if (await p.getByTestId('dungeon-next-failed').count()) fails.push(`dungeon-next: the failure line shows "${await p.getByTestId('dungeon-next-failed').innerText()}"`)
+      await axe(p, 'dungeon-next')
+      await c.ctx.close()
+    },
+  },
   // every scene on the new page, a lane of them in one page each: opened through the page's own scene list (no
   // reload, no transition), drawn, and not blank, with nothing said in the console or the failure line
   ...Array.from({ length: LANES }, (_, lane) => ({

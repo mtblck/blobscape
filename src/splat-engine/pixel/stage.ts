@@ -6,7 +6,7 @@ import type { Rgb } from '../../splat-core/pixel.ts'
 import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import { KIND, MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
+import { KIND, MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
 import { SKIN_FLOATS, morphTargetWeights, skinnedSurfel } from './creature.ts'
@@ -455,6 +455,30 @@ export class PixelStage {
 
   /** A scene player's host: an actor it has changed is drawn again (loose things are read afresh every frame). */
   reshape(actor?: LooseActor) { if (actor) this.changed.add(actor); this.dirty = true }
+
+  /**
+   * Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob
+   * each came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only
+   * the rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).
+   * The cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again.
+   */
+  recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>) {
+    const s = this.scene
+    if (!s || !surfels.length) return
+    const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+    let lo = Infinity, hi = -Infinity
+    for (let j = 0; j < surfels.length; j++) {
+      const i = surfels[j]
+      if (!(i >= 0 && i < s.count)) continue
+      s.data[i * SURFEL_FLOATS + 7] = packColor(byte(colors[j * 3]), byte(colors[j * 3 + 1]), byte(colors[j * 3 + 2]))
+      lo = Math.min(lo, i)
+      hi = Math.max(hi, i)
+    }
+    if (lo > hi) return
+    if (this.cubes) this.surfelsOf(s, this.look.blocks)
+    else this.renderer.updateSurfels(lo, s.data.subarray(lo * SURFEL_FLOATS, (hi + 1) * SURFEL_FLOATS))
+    this.dirty = true
+  }
 
   /**
    * A scene player's host: the lamps of the moment (in place of the player's `lights`; colors linear) and the light
