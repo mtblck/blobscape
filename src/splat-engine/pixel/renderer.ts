@@ -34,6 +34,8 @@ export interface Finish {
   dither: number
   /** How far a disc reaches, in its standard deviations. */
   reach: number
+  /** How far a disc is pushed back at its edge, a share of its reach there (stage.ts `settle`); left out, none. */
+  settle?: number
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
   /** The lines drawn on the picture, of four kinds; left out, none. */
@@ -300,9 +302,10 @@ uniform sampler2D uSurfels, uBones, uSkin, uMorph;
 uniform int uPerRow, uFirst, uSkinned, uMorphs, uMorphRows;
 uniform float uMorphW[${MAX_PIXEL_MORPH_TARGETS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
-uniform float uInvUnit, uDepth, uReach, uGlass;
+uniform float uInvUnit, uDepth, uReach, uGlass, uSettle;
 uniform vec2 uHalf;
 out vec2 vQ;
+flat out float vSettle;
 out vec4 vColor;
 out vec3 vNormal;
 flat out float vWhole, vBack;
@@ -426,6 +429,10 @@ void main() {
   vDress = uGlass > 0.5 ? vec2(0.) : d.zw;
   vRestFacing = normalize(cross(b.xyz, c4.xyz));
   vRest = a.xyz + ru * corner.x + rv * corner.y;
+  // how far back (in depth) the disc is pushed at its edge: see the fragment stage. Not a long thin one (a strand of fur,
+  // a blade): strands lie over one another, not side by side on a surface, and pushed back a coat read as scales
+  float lu0 = length(u0), lv0 = length(v0);
+  vSettle = whole > 0.5 || max(lu0, lv0) > 1.6 * min(lu0, lv0) ? 0. : uSettle * max(length(u), length(v)) * uDepth * 0.5;
   gl_Position = vec4((sc + su * corner.x + sv * corner.y) / uHalf, (dot(c, uFwd) + zu * corner.x + zv * corner.y) * uDepth, 1.);
 }`
 
@@ -442,6 +449,7 @@ flat in float vWhole, vBack;
 flat in vec4 vIds;
 flat in int vMaterial;
 flat in vec2 vDress;
+flat in float vSettle;
 flat in vec3 vRestFacing;
 in vec3 vRest;
 ${PAINT_GLSL}
@@ -476,6 +484,11 @@ void main() {
   if (uGlass > 0.5 && uGlass < 1.5 && gl_FragCoord.z >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
   // the second layer of glass: the nearest that lies behind the first
   if (uPeelGap > 0. && gl_FragCoord.z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
+  // A disc is drawn on its own plane, which on a rounded surface stands further out the further from its middle: where
+  // two overlap, the one whose middle is further would show, and colors that change between neighbors interleave in
+  // teeth. Pushed back by the square of the distance from its middle, the nearer middle shows, as if each pixel took
+  // the disc it lies most in. Only the order of overlaps changes: what is covered stays covered.
+  gl_FragDepth = gl_FragCoord.z + dot(vQ, vQ) * vSettle;
   oPaint = vColor;
   // a creature's paint may say \`own\`: the surfel's own color
   paintOwn = vColor.rgb;
@@ -1782,6 +1795,8 @@ export class SurfelView {
   private readonly paints: WebGLTexture
   private hasPaints = false
   private flat = false
+  /** How far the picture's discs are pushed back at their edge (Finish `settle`); the sun's maps are drawn with none. */
+  private settle = 0
   private mark = { kind: 0, size: 4 }
   private stroke: StrokeLook | undefined
   private readonly field: WebGLTexture
@@ -2285,6 +2300,7 @@ export class SurfelView {
     gl.uniform1f(this.u(p, 'uDepth'), depth)
     // glass discs reach a little further, so no gaps open between them on a curved wall
     gl.uniform1f(this.u(p, 'uReach'), glass ? reach * 1.3 : reach)
+    gl.uniform1f(this.u(p, 'uSettle'), glass ? 0 : this.settle)
     gl.uniform2f(this.u(p, 'uHalf'), width / 2, height / 2)
     gl.bindVertexArray(this.vao)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n)
@@ -2322,7 +2338,9 @@ export class SurfelView {
     this.flat = !!f.flat
     this.stroke = f.strokes
     this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
+    this.settle = f.settle ?? 0
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
+    this.settle = 0
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
     // the layers of glass drawn this frame, nearest first: each the nearest glass behind the one before
     const layers = [this.pane]

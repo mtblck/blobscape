@@ -113,6 +113,11 @@ export interface PixelStageLook {
   dither: number
   /** How far a surfel's disc reaches, in its standard deviations. */
   reach: number
+  /**
+   * How far each disc is pushed back toward its edge, as a share of its reach at its edge, so that where two overlap on a
+   * rounded surface the one whose middle is nearer shows (0 leaves each at its own plane, where the further one shows).
+   */
+  settle: number
   /** The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`). */
   lines: LineLook
   /** How strong the halo round what glows is: 0 for none, 1 as it comes. */
@@ -179,7 +184,7 @@ export interface PixelInfo {
 export const DEFAULT_PIXEL_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, stepDither: 0.5, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
 export const DEFAULT_PIXEL_LOOK: PixelStageLook = {
-  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 2.1, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
+  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 2.1, settle: 0.3, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
   glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
   weather: undefined,
@@ -929,7 +934,7 @@ export class PixelStage {
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,

@@ -22978,6 +22978,11 @@
        "doc": "How far a surfel's disc reaches, in its standard deviations."
       },
       {
+       "name": "settle",
+       "type": "number",
+       "doc": "How far each disc is pushed back toward its edge, as a share of its reach at its edge, so that where two overlap on a\nrounded surface the one whose middle is nearer shows (0 leaves each at its own plane, where the further one shows)."
+      },
+      {
        "name": "lines",
        "type": "LineLook",
        "doc": "The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`)."
