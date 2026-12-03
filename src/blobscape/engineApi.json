@@ -44,6 +44,13 @@
    "id": "files",
    "title": "Files and models",
    "doc": "Writing and reading rigged .glb files, and turning an ordinary rigged model into splats."
+  },
+  {
+   "id": "pixel",
+   "title": "Pixel renderer",
+   "doc": "A second renderer, its own entry: a scene cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art's pixels, lit and painted a pixel at a time, with its styles, and the scene player that brings a scene's water, fires, weather and sky to it. New, and likely to change.",
+   "entry": "@blobscape/engine/pixel",
+   "prefix": "pixel."
   }
  ],
  "modules": [
@@ -22703,6 +22710,3514 @@
        "code": "splatModel(model: SkinnedModel, o: SplatOptions): Rigged"
       }
      ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-stage",
+   "title": "PixelStage: sharp pixel art on a canvas",
+   "group": "pixel",
+   "doc": "The pixel renderer's front door: a canvas, a cut scene and whatever plays it, a view, a light and a look. Everything\na page does goes through this class; the passes, the surfel table and the shaders behind it are the engine's own.\n\n  const stage = new PixelStage(canvas)\n  stage.setScene(cutPixelScene(source, { spacing }), player)\n  stage.setLight({ sunTurn: 40, sunHeight: 50 })\n  stage.play()",
+   "entries": [
+    {
+     "name": "PixelPlayer",
+     "kind": "interface",
+     "doc": "What plays a cut scene on the page: its pose from the time alone, its lamps, its sky and where its view starts.",
+     "props": [
+      {
+       "name": "loop",
+       "type": "number",
+       "doc": "The loop's length in seconds."
+      },
+      {
+       "name": "sky",
+       "type": "[Vec3, Vec3]",
+       "doc": "The backdrop, top and bottom, sRGB 0 to 1."
+      },
+      {
+       "name": "view",
+       "type": "{ target: Vec3; azimuth: number; elevation: number; distance: number; height: number }",
+       "doc": "Where the view starts: what it looks at (the scene's units), from which way (azimuth and elevation in degrees),\nhow far off the eye stands and how much of the world the picture's height shows (both in the scene's units)."
+      }
+     ],
+     "methods": [
+      {
+       "name": "pose",
+       "doc": "Poses the scene's bones for a time in the loop.",
+       "signatures": [
+        {
+         "code": "pose(sk: Skeleton, t: number): void"
+        }
+       ]
+      },
+      {
+       "name": "cutAway",
+       "optional": true,
+       "doc": "Takes away what would hide the scene from where the eye stands (a room's near walls). The light still sees them.",
+       "signatures": [
+        {
+         "code": "cutAway(sk: Skeleton, eye: Vec3): void"
+        }
+       ]
+      },
+      {
+       "name": "lights",
+       "optional": true,
+       "doc": "The scene's lamps at a time: where (the scene's units), color times strength (linear, not sRGB), and reach (the scene's units).",
+       "signatures": [
+        {
+         "code": "lights(t: number): PixelLamp[]"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PixelLight",
+     "kind": "interface",
+     "doc": "The light a stage works out for each art pixel. Every field has a default; `setLight` takes any of them.",
+     "props": [
+      {
+       "name": "sunTurn",
+       "type": "number",
+       "doc": "The sun's way round the upright, in degrees."
+      },
+      {
+       "name": "sunHeight",
+       "type": "number",
+       "doc": "The sun's height over the level, in degrees (0 on the horizon, 90 overhead)."
+      },
+      {
+       "name": "sunPower",
+       "type": "number",
+       "doc": "The sun's strength: 1 as a description's own light."
+      },
+      {
+       "name": "skyLight",
+       "type": "number",
+       "doc": "The share of the light that comes from all round, 0 to 1; the sun has the rest."
+      },
+      {
+       "name": "shadows",
+       "type": "number",
+       "doc": "How hard the sun's shadows are, 0 to 1."
+      },
+      {
+       "name": "lamps",
+       "type": "number",
+       "doc": "How strong the scene's own lamps are: 0 for none."
+      },
+      {
+       "name": "lampShadow",
+       "type": "number",
+       "doc": "How much of a lamp's light what stands in its way takes, 0 to 1."
+      },
+      {
+       "name": "corners",
+       "type": "number",
+       "doc": "How dark corners and creases go, 0 to 1."
+      },
+      {
+       "name": "steps",
+       "type": "number",
+       "doc": "Steps the light's strength is moved onto (2 and up); 0 for smooth light."
+      },
+      {
+       "name": "stepDither",
+       "type": "number",
+       "doc": "How much of a step the ordered pattern mixes between two steps of light, 0 (hard steps) to 1."
+      },
+      {
+       "name": "shift",
+       "type": "number",
+       "doc": "How far shade leans cool and full light warm, 0 to 1."
+      },
+      {
+       "name": "ramps",
+       "type": "number",
+       "doc": "How far a part with a ramp of its own leans to its shade and light colors instead, 0 to 1."
+      },
+      {
+       "name": "beams",
+       "type": "number",
+       "doc": "How strongly the sun's beams show in the air behind the scene's windows."
+      },
+      {
+       "name": "mist",
+       "type": "number",
+       "doc": "Ground mist: how thick, 0 for none."
+      },
+      {
+       "name": "mistTop",
+       "type": "number",
+       "doc": "The height of the ground mist's top, in the scene's units."
+      }
+     ]
+    },
+    {
+     "name": "PixelWeather",
+     "kind": "interface",
+     "doc": "What falls over the scene.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"snow\" | \"rain\"",
+       "doc": "Rain falls as streaks, snow as flakes."
+      },
+      {
+       "name": "amount",
+       "type": "number",
+       "doc": "How much falls, 0 to 1."
+      },
+      {
+       "name": "wind",
+       "type": "number",
+       "doc": "How far the wind carries it sideways, as a share of its fall."
+      }
+     ]
+    },
+    {
+     "name": "PixelStageLook",
+     "kind": "interface",
+     "doc": "How the picture is finished. Every field has a default; `setLook` takes any of them. Units: `size` is in CSS pixels;\nthe lengths inside `lines`, `water`, `glass`, `cutout`, `engraving` and `strokes` are in art pixels (an art pixel\nis `size` CSS pixels); a `screen` look's sizes are in CSS pixels; colors are sRGB 0 to 1. (The main entry's\n`PixelLook` is the blob stage's pixel pass, another thing.)",
+     "props": [
+      {
+       "name": "size",
+       "type": "number",
+       "doc": "An art pixel's size in CSS pixels (rounded to whole device pixels)."
+      },
+      {
+       "name": "paint",
+       "type": "boolean",
+       "doc": "Paint worked out a pixel at a time where a part's paint allows it (true), or every surfel in the one color it was cut with."
+      },
+      {
+       "name": "flat",
+       "type": "boolean",
+       "doc": "Flat paint: each pattern drawn as its commonest color alone, as a cel painter fills a shape."
+      },
+      {
+       "name": "levels",
+       "type": "number",
+       "doc": "Steps each color channel is rounded to (2 to 256)."
+      },
+      {
+       "name": "dither",
+       "type": "number",
+       "doc": "How much of a step the ordered pattern moves a color, 0 to 1."
+      },
+      {
+       "name": "reach",
+       "type": "number",
+       "doc": "How far a surfel's disc reaches, in its standard deviations."
+      },
+      {
+       "name": "lines",
+       "type": "LineLook",
+       "doc": "The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`)."
+      },
+      {
+       "name": "halo",
+       "type": "number",
+       "doc": "How strong the halo round what glows is: 0 for none, 1 as it comes."
+      },
+      {
+       "name": "water",
+       "type": "PixelWaterLook",
+       "doc": "How the scene's water is drawn."
+      },
+      {
+       "name": "glass",
+       "type": "PixelGlassLook",
+       "doc": "How the scene's glass is drawn."
+      },
+      {
+       "name": "weather",
+       "type": "PixelWeather | undefined",
+       "doc": "What falls, or nothing."
+      },
+      {
+       "name": "cutout",
+       "type": "PixelCutoutLook | undefined",
+       "doc": "Shadows between layers, as cut paper casts, and paper grain; or neither."
+      },
+      {
+       "name": "engraving",
+       "type": "EngravingLook | undefined",
+       "doc": "The picture as ink on paper in marks attached to the surfaces; or the picture as it is lit."
+      },
+      {
+       "name": "strokes",
+       "type": "StrokeLook | undefined",
+       "doc": "Paint laid in brush strokes along each surface; or paint a pixel at a time."
+      },
+      {
+       "name": "hold",
+       "type": "number",
+       "doc": "Stop motion: the scene is held on this many frames a second; 0 for every frame."
+      },
+      {
+       "name": "blocks",
+       "type": "{ size: number } | undefined",
+       "doc": "Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are."
+      },
+      {
+       "name": "screen",
+       "type": "ScreenLook | undefined",
+       "doc": "A style that is a pass over the finished picture at the screen's own size (dots, letters, tiles, a picture tube); or the art as it is."
+      }
+     ]
+    },
+    {
+     "name": "PixelView",
+     "kind": "interface",
+     "doc": "A stage's view: what it looks at, the way it looks from in degrees, and how far it is zoomed in (1 as the scene starts).",
+     "props": [
+      {
+       "name": "target",
+       "type": "Vec3",
+       "doc": "The point the view looks at, in the scene's units."
+      },
+      {
+       "name": "azimuth",
+       "type": "number",
+       "doc": "The way round the upright it looks from, in degrees."
+      },
+      {
+       "name": "elevation",
+       "type": "number",
+       "doc": "How far above the level it looks down from, in degrees."
+      },
+      {
+       "name": "zoom",
+       "type": "number",
+       "doc": "How far it is zoomed in: 1 as the scene starts, 2 for twice as close."
+      }
+     ]
+    },
+    {
+     "name": "PixelInfo",
+     "kind": "interface",
+     "doc": "What a stage says about the scene on show and the picture it last drew.",
+     "props": [
+      {
+       "name": "surfels",
+       "type": "number",
+       "doc": "Surfels on show."
+      },
+      {
+       "name": "glass",
+       "type": "number",
+       "doc": "How many of the surfels on show are glass."
+      },
+      {
+       "name": "loose",
+       "type": "number",
+       "doc": "Loose things drawn over the scene just now (flames, clouds, flakes, snow lying), as surfels."
+      },
+      {
+       "name": "paints",
+       "type": "number",
+       "doc": "How many paints are worked out a pixel at a time."
+      },
+      {
+       "name": "water",
+       "type": "boolean",
+       "doc": "Whether the scene has water."
+      },
+      {
+       "name": "waves",
+       "type": "boolean",
+       "doc": "Whether this device can run the water's waves (it needs to draw into float textures); without, the water is flat."
+      },
+      {
+       "name": "windows",
+       "type": "boolean",
+       "doc": "Whether the scene has windows for the sun's beams."
+      },
+      {
+       "name": "art",
+       "type": "[number, number]",
+       "doc": "The art's size in art pixels, across and up."
+      },
+      {
+       "name": "unit",
+       "type": "number",
+       "doc": "The world units one art pixel covers."
+      },
+      {
+       "name": "shift",
+       "type": "[number, number]",
+       "doc": "The part of an art pixel the finished picture is slid by, across and up."
+      },
+      {
+       "name": "fps",
+       "type": "number",
+       "doc": "Frames drawn a second while playing."
+      }
+     ]
+    },
+    {
+     "name": "DEFAULT_PIXEL_LIGHT",
+     "kind": "const",
+     "doc": "The light a stage starts with.",
+     "type": "PixelLight"
+    },
+    {
+     "name": "DEFAULT_PIXEL_LOOK",
+     "kind": "const",
+     "doc": "The finish a stage starts with.",
+     "type": "PixelStageLook"
+    },
+    {
+     "name": "PixelAurora",
+     "kind": "interface",
+     "doc": "The aurora behind a scene at a moment (`PixelStage.setAurora`).",
+     "props": [
+      {
+       "name": "rows",
+       "type": "Float32Array",
+       "doc": "Each curtain's foot and brightness, a point round the sky (aurora.ts `auroraAt`)."
+      },
+      {
+       "name": "out",
+       "type": "number",
+       "doc": "How much of it is out, 0 to 1: none by day or under cloud."
+      },
+      {
+       "name": "share",
+       "type": "number",
+       "doc": "The share of its loop gone by, 0 to 1, by which its rays drift."
+      },
+      {
+       "name": "colors",
+       "optional": true,
+       "type": "[Vec3, Vec3, Vec3]",
+       "doc": "Its colors at the foot, up the curtain and at the top, sRGB 0 to 1; left out, pale green, green and violet."
+      }
+     ]
+    },
+    {
+     "name": "PixelClouds",
+     "kind": "interface",
+     "doc": "The clouds over a scene at a moment (`PixelStage.setClouds`): the engine's `CloudSky`.",
+     "props": [
+      {
+       "name": "cells",
+       "type": "Uint8Array",
+       "doc": "How much cloud stands over each cell of a square grid and how tall it heaps there, two bytes a cell."
+      },
+      {
+       "name": "size",
+       "type": "number",
+       "doc": "The grid's cells a side."
+      },
+      {
+       "name": "level",
+       "type": "number",
+       "doc": "Cloud stands where a cell is over this (0 to 1)."
+      },
+      {
+       "name": "at",
+       "type": "[number, number]",
+       "doc": "The grid's middle on the ground (x, z), in the scene's units."
+      },
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half the grid's side, in the scene's units."
+      },
+      {
+       "name": "base",
+       "type": "number",
+       "doc": "The height of the clouds' undersides, in the scene's units."
+      },
+      {
+       "name": "thick",
+       "type": "number",
+       "doc": "How tall the tallest heap is, in the scene's units."
+      },
+      {
+       "name": "under",
+       "type": "Vec3",
+       "doc": "Their color underneath, sRGB 0 to 1."
+      },
+      {
+       "name": "top",
+       "type": "Vec3",
+       "doc": "Their color on top, sRGB 0 to 1."
+      },
+      {
+       "name": "share",
+       "type": "number",
+       "doc": "The share of the loop gone by, 0 to 1."
+      },
+      {
+       "name": "flash",
+       "optional": true,
+       "type": "{ at: [number, number]; much: number }",
+       "doc": "Lightning inside the clouds just now: where on the ground it is over (x, z, the scene's units) and how bright, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "PixelFalling",
+     "kind": "interface",
+     "doc": "What falls over a scene at a moment (`PixelStage.setFalling`).",
+     "props": [
+      {
+       "name": "rain",
+       "type": "number",
+       "doc": "How much rain falls, 0 to 1."
+      },
+      {
+       "name": "snow",
+       "type": "number",
+       "doc": "How much snow falls, 0 to 1."
+      },
+      {
+       "name": "wind",
+       "type": "[number, number]",
+       "doc": "The wind: how far sideways it carries rain a unit of its fall, along x and z."
+      },
+      {
+       "name": "at",
+       "type": "[number, number]",
+       "doc": "The middle of the square it falls over (x, z), in the scene's units."
+      },
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half the square's side, in the scene's units."
+      },
+      {
+       "name": "top",
+       "type": "number",
+       "doc": "The height it comes in at, in the scene's units."
+      }
+     ]
+    },
+    {
+     "name": "PixelStage",
+     "kind": "class",
+     "doc": "A canvas that draws a cut scene as pixel art: see the top of this file.",
+     "ctor": [
+      {
+       "code": "new PixelStage(canvas: HTMLCanvasElement)"
+      }
+     ],
+     "props": [
+      {
+       "name": "canvas",
+       "readonly": true,
+       "type": "HTMLCanvasElement",
+       "doc": "The canvas it draws to."
+      },
+      {
+       "name": "onError",
+       "type": "((message: string) => void) | undefined",
+       "doc": "Called when the stage cannot draw: a shader this device will not take, a buffer it cannot draw into, the graphics\ncontext lost. The message ends with the graphics card's name. The stage stops drawing by itself."
+      },
+      {
+       "name": "onFrame",
+       "type": "((info: PixelInfo) => void) | undefined",
+       "doc": "Called after each frame the stage draws by itself."
+      },
+      {
+       "name": "cubes",
+       "type": "number",
+       "doc": "How many cubes the scene is drawn as, where the look is blocks (0 otherwise)."
+      },
+      {
+       "name": "view",
+       "readonly": true,
+       "type": "PixelView",
+       "doc": "The view as it stands."
+      },
+      {
+       "name": "info",
+       "readonly": true,
+       "type": "PixelInfo",
+       "doc": "What the stage has on show and the picture it last drew."
+      },
+      {
+       "name": "time",
+       "readonly": true,
+       "type": "number",
+       "doc": "The moment of the scene's loop last drawn, in seconds: where a paused scene stands and where `play` goes on from."
+      }
+     ],
+     "methods": [
+      {
+       "name": "setScene",
+       "doc": "Puts a cut scene on show with what plays it. With `keepView` the view stays where it is (the same scene cut again).",
+       "signatures": [
+        {
+         "code": "setScene(scene: PixelScene, player: PixelPlayer, keepView?: boolean): void"
+        }
+       ]
+      },
+      {
+       "name": "setPlayer",
+       "doc": "Another player for the cut on show (the same scene under other weather, say): the view stays where it is.",
+       "signatures": [
+        {
+         "code": "setPlayer(player: PixelPlayer): void"
+        }
+       ]
+      },
+      {
+       "name": "setExtras",
+       "doc": "Loose things played over the scene, each an engine `Actor` (blobs, the bones that carry them, what glows): a fire's\nflames, clouds, snow lying, the moon and stars, a sky effect. They are not part of the cut: each frame they are drawn\nwhere their bones stand, in their own colors, hidden by what the scene has in front of them. A scene player's\n`extras` are these (`ScenePlayer`, made with `water: null` and `beams: null`, since the stage has its own).",
+       "signatures": [
+        {
+         "code": "setExtras(actors: readonly LooseActor[]): void"
+        }
+       ]
+      },
+      {
+       "name": "reshape",
+       "doc": "A scene player's host: an actor it has changed is drawn again (loose things are read afresh every frame).",
+       "signatures": [
+        {
+         "code": "reshape(actor?: LooseActor): void"
+        }
+       ]
+      },
+      {
+       "name": "setLights",
+       "doc": "A scene player's host: the lamps of the moment (in place of the player's `lights`; colors linear) and the light\nfrom all round, a number or a linear color, which dims the sun and the sky's light as a time of day or a storm does\n(1 for full). `setScene` forgets them.",
+       "signatures": [
+        {
+         "code": "setLights(lights: readonly PixelLamp[], ambient?: number | readonly number[]): void"
+        }
+       ]
+      },
+      {
+       "name": "setLight",
+       "doc": "The light, any of its settings; `null` draws the cut's own baked colors with no light worked out.",
+       "signatures": [
+        {
+         "code": "setLight(light: Partial<PixelLight> | null): void"
+        }
+       ]
+      },
+      {
+       "name": "setStyle",
+       "doc": "Puts a style on: the light and the finish go back to how a stage starts and the style's own settings are laid over\nthem (styles.ts `PIXEL_STYLES`, or one of a page's own). A style is settings and nothing more, so `setLight` and\n`setLook` after it adjust it.",
+       "signatures": [
+        {
+         "code": "setStyle(style: PixelStyle): void"
+        }
+       ]
+      },
+      {
+       "name": "setLook",
+       "doc": "The finish, any of its settings.",
+       "signatures": [
+        {
+         "code": "setLook(look: Partial<PixelStageLook>): void"
+        }
+       ]
+      },
+      {
+       "name": "setPalette",
+       "doc": "A themed palette laid on as a grade (colors sRGB 0 to 255), `strength` 0 to 1; no colors for none.",
+       "signatures": [
+        {
+         "code": "setPalette(colors?: readonly (readonly [number, number, number])[], strength?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "setView",
+       "doc": "Moves the view: any of its target, the way it looks from and its zoom.",
+       "signatures": [
+        {
+         "code": "setView(v: Partial<PixelView>): void"
+        }
+       ]
+      },
+      {
+       "name": "setSwing",
+       "doc": "Rocks the view `degrees` to either side of where it stands, once every loop (0 holds it still). Fine detail lands\non new pixels at every angle, so a rocking view shimmers where a still one does not: a page offers it, never forces it.",
+       "signatures": [
+        {
+         "code": "setSwing(degrees: number): void"
+        }
+       ]
+      },
+      {
+       "name": "setHaze",
+       "doc": "Haze: what lies far off fades into `color` (linear, 0 to 1), from `from` to `to` (the scene's units) past the view's target along\nthe way it looks (negative for nearer than the target). `undefined` for clear air. Fog is this, brought close.",
+       "signatures": [
+        {
+         "code": "setHaze(haze: { color: Vec3; from: number; to: number } | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "setAurora",
+       "doc": "The aurora behind the scene as it stands now, worked out by what plays the scene (aurora.ts, a scene player's\n`aurora`): drawn softly on the backdrop, turning with the view. Set every frame; `undefined` or `out` 0 for none.",
+       "signatures": [
+        {
+         "code": "setAurora(aurora: PixelAurora | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "setMeteors",
+       "doc": "The meteors in the sky just now, worked out by what plays the scene (meteors.ts, a scene player's `meteors`): six\nnumbers each, how many, and how much of the shower is out. Drawn on the backdrop. Set every frame; `undefined` for none.",
+       "signatures": [
+        {
+         "code": "setMeteors(meteors: { streaks: Float32Array; count: number; out: number } | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "setFalling",
+       "doc": "What falls over the scene just now, worked out by what plays the scene (a scene player's `falling`): the stage\nsimulates every drop and flake itself (fallSim.ts), in the air of the moment, landing on the scene's own shapes and\nits water. Set every frame; `undefined` for none.",
+       "signatures": [
+        {
+         "code": "setFalling(falling: PixelFalling | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "setClouds",
+       "doc": "The clouds over the scene as they stand now, worked out by what plays the scene (cloudField.ts, a scene player's\n`clouds`): marched a pixel at a time over the picture. Set every frame; `undefined` for none.",
+       "signatures": [
+        {
+         "code": "setClouds(clouds: PixelClouds | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "setWaterField",
+       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.",
+       "signatures": [
+        {
+         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike> } | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "zoomAbout",
+       "doc": "Zooms to `zoom` keeping what is under a point of the page (client coordinates: a cursor, the middle of a pinch)\nwhere it is, in place of zooming about the picture's middle.",
+       "signatures": [
+        {
+         "code": "zoomAbout(zoom: number, clientX: number, clientY: number): void"
+        }
+       ]
+      },
+      {
+       "name": "pan",
+       "doc": "Slides the view by CSS pixels (not art pixels) across and down the picture, as a drag does.",
+       "signatures": [
+        {
+         "code": "pan(dx: number, dy: number): void"
+        }
+       ]
+      },
+      {
+       "name": "turn",
+       "doc": "Turns the view to the next whole step round, one way (1) or the other (-1).",
+       "signatures": [
+        {
+         "code": "turn(way: -1 | 1, step?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "drop",
+       "doc": "Lands a drop on the scene's water where a point of the page (client coordinates) looks at it.",
+       "signatures": [
+        {
+         "code": "drop(clientX: number, clientY: number): void"
+        }
+       ]
+      },
+      {
+       "name": "rayAt",
+       "doc": "The line of sight under a point of the page (client coordinates): a point on it at the view's target's depth and\nthe way the view looks. The view has no perspective, so every pixel's line runs the same way.",
+       "signatures": [
+        {
+         "code": "rayAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "screenAt",
+       "doc": "Where a point of the world is on the page (client coordinates), for things a page lays over the picture.",
+       "signatures": [
+        {
+         "code": "screenAt(p: readonly number[]): { x: number; y: number } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "pick",
+       "doc": "What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through,\nas the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,\n`joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.",
+       "signatures": [
+        {
+         "code": "pick(clientX: number, clientY: number): { part: number; bone: number; at: Vec3 } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "play",
+       "doc": "Starts the stage drawing by itself: every frame while the scene plays, and after any change.",
+       "signatures": [
+        {
+         "code": "play(): void"
+        }
+       ]
+      },
+      {
+       "name": "pause",
+       "doc": "Holds the scene still at the moment last drawn (`time`); the stage still draws after a change.",
+       "signatures": [
+        {
+         "code": "pause(): void"
+        }
+       ]
+      },
+      {
+       "name": "stop",
+       "doc": "Stops the stage drawing by itself altogether: frames come only from `frame`.",
+       "signatures": [
+        {
+         "code": "stop(): void"
+        }
+       ]
+      },
+      {
+       "name": "invalidate",
+       "doc": "Marks the picture as wanting to be drawn again (the stage's box changed size).",
+       "signatures": [
+        {
+         "code": "invalidate(): void"
+        }
+       ]
+      },
+      {
+       "name": "frame",
+       "doc": "Draws one frame now: the scene at `t` seconds into its loop, with the water left as it is (step it with `stepWater`).",
+       "signatures": [
+        {
+         "code": "frame(t?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "stepWater",
+       "doc": "Moves the water on by `seconds` in fixed ticks, with `drops` seeded raindrops landing as it starts: for checks.",
+       "signatures": [
+        {
+         "code": "stepWater(seconds: number, drops?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "read",
+       "doc": "The art as it was last drawn: RGBA bytes, rows from the bottom.",
+       "signatures": [
+        {
+         "code": "read(): Uint8Array"
+        }
+       ]
+      },
+      {
+       "name": "dispose",
+       "doc": "Lets go of the canvas's graphics context.",
+       "signatures": [
+        {
+         "code": "dispose(): void"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-play",
+   "title": "Playing a scene on a pixel stage",
+   "group": "pixel",
+   "doc": "A scene played on a `PixelStage` with everything that goes with it: its water, its fires, the weather over it (clouds,\nrain, snow, snow lying, wind, lightning), its moon and stars and a sky effect (an aurora, a meteor shower). The\nengine's `ScenePlayer` works those out each frame; what is here hands them to the stage, so a page does not have to.\n\n  const scene = playableScene(doc, { time: 'night' })\n  const cut = cutPixelScene(scene.source, { spacing: 0.017 })      // in a worker, in an app\n  const play = new ScenePlay(stage, scene, { weather: 'rain' })\n  play.show(cut)\n  stage.play()\n\nThree layers, each usable alone: `playableScene` makes a description ready to cut and play (set in a time of day where\nasked); `pixelPlayerFor` is one `PixelPlayer` wired to one `ScenePlayer` for a sky that something else eases (what\nblobscape.dev's Diorama uses); `ScenePlay` keeps the sky itself and makes the players again when the weather asks for it.",
+   "entries": [
+    {
+     "name": "pixelView",
+     "kind": "function",
+     "doc": "Where a `PixelPlayer`'s view starts, from a scene's own view (`CompiledScene.orbit`, a `PlayedScene`'s first view): the\npicture's height shows as much of the world as the engine's `Stage` camera shows there, so a scene is framed as written.",
+     "signatures": [
+      {
+       "code": "pixelView(orbit: Orbit): { target: Vec3; azimuth: number; elevation: number; distance: number; height: number }"
+      }
+     ]
+    },
+    {
+     "name": "backdropOf",
+     "kind": "function",
+     "doc": "A backdrop as a `PixelPlayer` takes it (sRGB 0 to 1) from a scene's sky, top and bottom, given 0 to 255 (a description's) or already 0 to 1; anything after the two (a sky's reach) is let be.",
+     "signatures": [
+      {
+       "code": "backdropOf(sky: readonly [readonly number[], readonly number[], unknown]): [Vec3, Vec3]"
+      }
+     ]
+    },
+    {
+     "name": "sunAngles",
+     "kind": "function",
+     "doc": "A way toward the sun as a `PixelLight`'s turn round the upright and height, in degrees.",
+     "signatures": [
+      {
+       "code": "sunAngles(options: readonly number[]): { sunTurn: number; sunHeight: number }"
+      }
+     ]
+    },
+    {
+     "name": "PlayableScene",
+     "kind": "interface",
+     "doc": "What `playableScene` makes: a description ready to cut and to play.",
+     "props": [
+      {
+       "name": "doc",
+       "type": "SceneDoc",
+       "doc": "The description as it is cut: set in its time of day where one was asked for (lamps lit or out, its sky)."
+      },
+      {
+       "name": "compiled",
+       "type": "CompiledScene",
+       "doc": "That description compiled."
+      },
+      {
+       "name": "source",
+       "type": "PixelCutSource",
+       "doc": "What `cutPixelScene` takes to cut it."
+      },
+      {
+       "name": "played",
+       "type": "PlayedScene",
+       "doc": "The scene as something that plays (`ScenePlayer`, `pixelPlayerFor`, `ScenePlay`)."
+      },
+      {
+       "name": "sun",
+       "type": "Vec3",
+       "doc": "The way toward its sun: the time of day's, else its description's own light."
+      },
+      {
+       "name": "light",
+       "type": "Partial<PixelLight>",
+       "doc": "The light as the scene has it, to lay on a stage with `setLight` (its sun's place, and as much light from all round as its baked shade keeps, at most 0.45)."
+      }
+     ]
+    },
+    {
+     "name": "PlayableOptions",
+     "kind": "interface",
+     "doc": "How `playableScene` makes a scene.",
+     "props": [
+      {
+       "name": "time",
+       "optional": true,
+       "type": "TimeId",
+       "doc": "A time of day to set it in (`TIMES`): its sky and light, and its lamps, lit windows and fires lit only in the dark."
+      },
+      {
+       "name": "lamps",
+       "optional": true,
+       "type": "\"always\"",
+       "doc": "'always' lights what waits for the dark even by day (a storm too gloomy for lamps to stay out)."
+      },
+      {
+       "name": "tags",
+       "optional": true,
+       "type": "readonly string[]",
+       "doc": "The tags of its land, where they are not the description's own (a scene made from props): they say where it is (setting.ts)."
+      }
+     ]
+    },
+    {
+     "name": "playableScene",
+     "kind": "function",
+     "doc": "A scene description made ready to cut and play on a `PixelStage`: compiled, with what `cutPixelScene` needs and the\nscene as something that plays. With `time` it is set in that time of day as blobscape.dev's Diorama sets one: its sky,\na light that dims everything but its lamps, its lamps and fires lit only in the dark, and at night what glows only to\nkeep its color (a cloud, a flower) lit by the night like the rest. Compiling takes a moment; cut in a worker.",
+     "signatures": [
+      {
+       "code": "playableScene(doc: SceneDoc, options?: PlayableOptions): PlayableScene"
+      }
+     ]
+    },
+    {
+     "name": "EasedSky",
+     "kind": "interface",
+     "doc": "A sky on its way somewhere (a `SkyEase`): the sky at a moment on the wall clock, and the sky asked for.",
+     "props": [
+      {
+       "name": "target",
+       "readonly": true,
+       "type": "SkyState",
+       "doc": "The sky asked for."
+      }
+     ],
+     "methods": [
+      {
+       "name": "at",
+       "doc": "The sky at `now`, in seconds on the wall clock (Infinity: where it is going).",
+       "signatures": [
+        {
+         "code": "at(now: number): SkyState"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PixelPlayOptions",
+     "kind": "interface",
+     "doc": "How `pixelPlayerFor` plays a scene.",
+     "props": [
+      {
+       "name": "sky",
+       "type": "EasedSky",
+       "doc": "The sky of the moment and the one asked for, eased by the caller (a `SkyEase`)."
+      },
+      {
+       "name": "weather",
+       "type": "boolean",
+       "doc": "Whether the weather plays (rain, snow, clouds, wind on the scene, the scene dimmed and grayed under the sky): true for any sky not clear. A scene with clouds of its own has them either way."
+      },
+      {
+       "name": "overhead",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether clouds stand over the scene (true when left out) or only what falls is drawn."
+      },
+      {
+       "name": "skyEffect",
+       "optional": true,
+       "type": "SkyEffectId",
+       "doc": "The sky effect behind the scene, if any: out only at night under a clear enough sky, and only where the scene is under the open sky."
+      },
+      {
+       "name": "calm",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where the visitor asks for less motion: a storm's lightning is left out."
+      },
+      {
+       "name": "offscreen",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where frames are drawn on demand (`PixelStage.frame`, for a check or an export): nothing eases and snow lies at once."
+      },
+      {
+       "name": "glow",
+       "optional": true,
+       "type": "number",
+       "doc": "The Glow setting: the scene's own (`finish.glow`) leaves its lights as written."
+      },
+      {
+       "name": "steps",
+       "optional": true,
+       "type": "PlayerSteps",
+       "doc": "More to do each frame (`ScenePlayer`'s steps)."
+      }
+     ]
+    },
+    {
+     "name": "PixelPlaying",
+     "kind": "interface",
+     "doc": "One scene playing on a stage: what `pixelPlayerFor` makes.",
+     "generics": "<T extends PlayedScene>",
+     "props": [
+      {
+       "name": "player",
+       "type": "PixelPlayer",
+       "doc": "The player to hand the stage (`setScene`, or `setPlayer` for the cut on show)."
+      },
+      {
+       "name": "scenePlayer",
+       "type": "ScenePlayer",
+       "doc": "The engine's player that works out the water, fires, weather and sky effects; its `extras` go to `PixelStage.setExtras`."
+      },
+      {
+       "name": "dressed",
+       "type": "T",
+       "doc": "The scene as it is posed and lit: under the sky of the moment where the weather plays."
+      }
+     ]
+    },
+    {
+     "name": "pixelPlayerFor",
+     "kind": "function",
+     "doc": "A `PixelPlayer` for a scene on a stage, with a `ScenePlayer` worked from its pose each frame: it poses the scene and\nmoves its fires, weather, snow lying, moon and stars and sky effect, lights it, and hands the stage the backdrop of the\nmoment, the haze, the clouds, what falls, the aurora, the meteors and the scene's water (its swells, the wind's waves,\nthe rain's rings, foam and spray). `bones` are the cut's (`PixelScene.bones`). Hand the stage both:\n\n  const p = pixelPlayerFor(stage, scene, cut.bones, { sky, weather: true })\n  stage.setScene(cut, p.player)\n  stage.setExtras(p.scenePlayer.extras)\n\nThe stage draws the water's surface, the sunbeams through windows, the clouds, the rain and snow and the sky effects\nitself, and takes a room's near walls away itself, so the sun still sees them. Lava and a potion are not water to it:\ntheir surfaces are drawn as loose blobs.",
+     "signatures": [
+      {
+       "code": "pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: T, bones: readonly Bone[], options: PixelPlayOptions): PixelPlaying<T>"
+      }
+     ]
+    },
+    {
+     "name": "ScenePlaySky",
+     "kind": "interface",
+     "doc": "The weather and sky a `ScenePlay` plays a scene under. Anything left out is none (or, for `overhead`, true).",
+     "props": [
+      {
+       "name": "weather",
+       "optional": true,
+       "type": "WeatherId",
+       "doc": "A weather (`WEATHERS`): rain, snow, a thunderstorm, fog."
+      },
+      {
+       "name": "clouds",
+       "optional": true,
+       "type": "CloudId",
+       "doc": "A cloud cover (`CLOUD_COVERS`), where no weather is asked for."
+      },
+      {
+       "name": "wind",
+       "optional": true,
+       "type": "WindId",
+       "doc": "A wind (`WINDS`) over the weather's own."
+      },
+      {
+       "name": "overhead",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether clouds stand over the scene (true when left out) or only what falls is drawn."
+      },
+      {
+       "name": "skyEffect",
+       "optional": true,
+       "type": "SkyEffectId",
+       "doc": "A sky effect (`SKY_EFFECTS`): out only at night under a clear enough sky."
+      }
+     ]
+    },
+    {
+     "name": "ScenePlayOptions",
+     "kind": "interface",
+     "doc": "How a `ScenePlay` plays: its sky, and the page's own facts.",
+     "extends": [
+      "ScenePlaySky"
+     ],
+     "props": [
+      {
+       "name": "calm",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where the visitor asks for less motion: the sky changes at once and a storm's lightning is left out."
+      },
+      {
+       "name": "offscreen",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where frames are drawn on demand (`PixelStage.frame`, for a check or an export): nothing eases."
+      },
+      {
+       "name": "steps",
+       "optional": true,
+       "type": "PlayerSteps",
+       "doc": "More to do each frame (`ScenePlayer`'s steps)."
+      }
+     ]
+    },
+    {
+     "name": "ScenePlay",
+     "kind": "class",
+     "doc": "A scene played on a stage under a weather that can change: it keeps the sky (eased over a few seconds from one\nweather to the next) and makes the players again when the weather comes or goes. What the scene's setting leaves no\nroom for (weather in a room, wind under water) is left out whatever is asked, as it is on blobscape.dev.\n\n  const play = new ScenePlay(stage, playableScene(doc), { weather: 'snow' })\n  play.show(cut)                 // the cut of that scene: cutPixelScene(scene.source, ...)\n  play.setSky({ weather: 'thunderstorm', wind: 'gale' })",
+     "ctor": [
+      {
+       "code": "new ScenePlay(stage: PixelStage, scene: PlayableScene | PlayedScene, options?: ScenePlayOptions)"
+      }
+     ],
+     "props": [
+      {
+       "name": "stage",
+       "readonly": true,
+       "type": "PixelStage",
+       "doc": "The stage it plays on."
+      },
+      {
+       "name": "scene",
+       "readonly": true,
+       "type": "PlayedScene",
+       "doc": "The scene as something that plays."
+      },
+      {
+       "name": "light",
+       "readonly": true,
+       "type": "Partial<PixelLight>",
+       "doc": "The scene's light (its sun's place and its shade), laid on the stage by `show` and by `setStyle`, under what the style says."
+      },
+      {
+       "name": "player",
+       "readonly": true,
+       "type": "PixelPlayer | undefined",
+       "doc": "The stage's player for the cut on show (none before `show`)."
+      },
+      {
+       "name": "scenePlayer",
+       "readonly": true,
+       "type": "ScenePlayer | undefined",
+       "doc": "The engine's player for the cut on show: its water, fires, weather and sky effect (none before `show`)."
+      },
+      {
+       "name": "target",
+       "readonly": true,
+       "type": "SkyState",
+       "doc": "The sky asked for."
+      }
+     ],
+     "methods": [
+      {
+       "name": "show",
+       "doc": "Puts a cut of the scene on the stage, with its loose things and its light. `keepView` keeps the view where it is (the same scene cut again).",
+       "signatures": [
+        {
+         "code": "show(cut: PixelScene, keepView?: boolean): void"
+        }
+       ]
+      },
+      {
+       "name": "setStyle",
+       "doc": "Puts a style on the stage (`PixelStage.setStyle`) and lays the scene's sun on it again, which a style on its own\ntakes back to the stage's default. The style's own light settings win over the scene's shade; a style with no light\nworked out (`light: null`) is left so.",
+       "signatures": [
+        {
+         "code": "setStyle(style: PixelStyle): void"
+        }
+       ]
+      },
+      {
+       "name": "setSky",
+       "doc": "Plays the scene under another sky: the sky eases there, and the players are made again where the weather comes or goes.",
+       "signatures": [
+        {
+         "code": "setSky(sky: ScenePlaySky): void"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-scenePlayer",
+   "title": "The scene player",
+   "group": "pixel",
+   "doc": "What plays a scene. A scene is more than its own blobs and pose: its water, its fires, its sunbeams, the weather\nover it, the sky effect behind it, the shared moon and stars, the snow that lies on it and the taps that poke it\nare each made once and each moved every frame, in an order that matters (the wind blows after the pose, floats ride\nthe water after the bones are worked out, lights follow the flames). A `ScenePlayer` makes them for one cut of one\nscene and runs that order, so a page gives it a stage to draw on and the facts of the moment and need know no more.\n\n  const player = new ScenePlayer(scene, built, { weather: true })\n  stage.setActor(built, undefined, player.extras)\n  stage.setPoser((sk, t) => player.frame(sk, t, { sky, target, eye, wall: performance.now() / 1000, glow }))\n\nA page or an experiment adds to the routine through `steps`, never by copying it: `posed` runs once the scene and the\nwind have set the bones' turns and sizes and before they are worked out, `worked` once they are (pieces of the scene\nthat are actors of their own are posed there, as Scene Creator's props are). A step that proves its worth becomes a\npart of `frame` itself. Whatever a page already holds (water or weather made for a composed scene) is handed in\nthrough the options in place of what the player would make.\n\nIt keeps two clocks of its own, both the wall's: how deep snow lies, and how the fires burn under the weather. No\nloop of the scene knows how long it has been snowing.",
+   "entries": [
+    {
+     "name": "PlayerHost",
+     "kind": "interface",
+     "doc": "What a player needs of whatever draws the scene.",
+     "methods": [
+      {
+       "name": "reshape",
+       "doc": "Sends an actor's shapes and colors up again after the player changed them.",
+       "signatures": [
+        {
+         "code": "reshape(actor: Actor): void"
+        }
+       ]
+      },
+      {
+       "name": "setLights",
+       "doc": "Sets the lights and the light from all round.",
+       "signatures": [
+        {
+         "code": "setLights(lights: PointLight[], ambient: number | readonly [number, number, number]): void"
+        }
+       ]
+      },
+      {
+       "name": "recolor",
+       "optional": true,
+       "doc": "Sends a stretch of an actor's colors up again: where the lamps' light thrown off the water lands (`glints`).",
+       "signatures": [
+        {
+         "code": "recolor(actor: Actor, from?: number, to?: number): void"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PlayerOptions",
+     "kind": "interface",
+     "doc": "What a player is made with.",
+     "props": [
+      {
+       "name": "dressed",
+       "optional": true,
+       "type": "PlayedScene",
+       "doc": "The scene as it stands under the sky of the moment (`underSky`), where weather is on: its pose, wind, lights and sky are asked of this one. The scene itself when left out."
+      },
+      {
+       "name": "weather",
+       "optional": true,
+       "type": "boolean | SceneWeather | null",
+       "doc": "Whether weather is wanted at all (a scene with clouds of its own has them either way); or the weather itself where the page has made it for a scene put together from pieces, `null` for none."
+      },
+      {
+       "name": "overhead",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether clouds stand over the scene (true when left out) or only what falls is drawn."
+      },
+      {
+       "name": "surface",
+       "optional": true,
+       "type": "boolean",
+       "doc": "False where the host draws the water's surface itself from the water's own heights (the pixel renderer): the\nsurface's blobs are then not among the extras, and `wet` sets the heights, the foam and the spray without shading them."
+      },
+      {
+       "name": "skyEffect",
+       "optional": true,
+       "type": "SkyEffectId",
+       "doc": "The sky effect behind the scene, if any."
+      },
+      {
+       "name": "effectDrawn",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where the host draws the sky effect itself from `aurora()` and `meteors()` (the pixel stage's backdrop): its blobs are then left out of `extras`."
+      },
+      {
+       "name": "cloudsDrawn",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where the host draws the clouds itself from `clouds()` (the pixel stage marches them): the cloud actor is then left out of `extras`."
+      },
+      {
+       "name": "fallsDrawn",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True where the host simulates what falls itself from `falling()` (the pixel stage, fallSim.ts): the rain and snow actors are then left out of `extras`."
+      },
+      {
+       "name": "water",
+       "optional": true,
+       "type": "SceneWater | null",
+       "doc": "The scene's water where the page has made it itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own."
+      },
+      {
+       "name": "fire",
+       "optional": true,
+       "type": "SceneFire | null",
+       "doc": "Its fires, likewise."
+      },
+      {
+       "name": "beams",
+       "optional": true,
+       "type": "SceneBeams | null",
+       "doc": "Its sunbeams, likewise."
+      },
+      {
+       "name": "clouds",
+       "optional": true,
+       "type": "number",
+       "doc": "How much cloud the scene has of its own, 0 to 1, where the page knows better than the scene's `heavens`."
+      },
+      {
+       "name": "floats",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether what floats rides the water on the scene's own bones (true when left out): false where the water was made for other bones than the ones posed."
+      },
+      {
+       "name": "pokes",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether taps poke the scene (true when left out)."
+      },
+      {
+       "name": "lights",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether the player sets the lights (true when left out): false where the page gathers them from several pieces itself."
+      },
+      {
+       "name": "steps",
+       "optional": true,
+       "type": "PlayerSteps",
+       "doc": "More to do each frame, at two moments of the routine."
+      },
+      {
+       "name": "glints",
+       "optional": true,
+       "type": "Actor",
+       "doc": "The scene's own cut, where its water asks for `caustics`: the lamps' light thrown back off the ripples is laid on its\ncolors near the water each time the water is shaped (`wet`), through the host's `recolor`. Left out, none."
+      }
+     ]
+    },
+    {
+     "name": "StepFacts",
+     "kind": "interface",
+     "doc": "What a step is told: the moment's wind as it carries what falls, its level, the cloud over the scene (0 to 1) and the frame's own facts.",
+     "props": [
+      {
+       "name": "wind",
+       "type": "readonly [number, number]",
+       "doc": "The wind on the scene as it carries what falls: how far sideways a unit of fall, along x and z."
+      },
+      {
+       "name": "level",
+       "type": "number",
+       "doc": "The wind's level (`WINDS`, 0 calm)."
+      },
+      {
+       "name": "cover",
+       "type": "number",
+       "doc": "How much cloud is over the scene, 0 to 1."
+      },
+      {
+       "name": "frame",
+       "type": "PlayerFrame",
+       "doc": "The frame's own facts."
+      },
+      {
+       "name": "gust",
+       "type": "{ wind: readonly [number, number]; level: number }",
+       "doc": "The wind out of doors, where it differs from the wind on the scene: seen from a room, what stands outside its opening is blown though nothing indoors is."
+      }
+     ],
+     "methods": [
+      {
+       "name": "outside",
+       "doc": "Whether a spot on the ground is out of doors: everywhere under the open sky, a room's square of outdoors, nowhere where no weather reaches.",
+       "signatures": [
+        {
+         "code": "outside(x: number, z: number): boolean"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PlayerSteps",
+     "kind": "interface",
+     "doc": "Steps a page or an experiment adds to the routine.",
+     "methods": [
+      {
+       "name": "posed",
+       "optional": true,
+       "doc": "After the scene's pose and the wind, before the bones are worked out: turn or size the scene's own bones here.",
+       "signatures": [
+        {
+         "code": "posed(sk: Skeleton, t: number, facts: StepFacts): void"
+        }
+       ]
+      },
+      {
+       "name": "worked",
+       "optional": true,
+       "doc": "After the bones are worked out: pose what stands beside the scene (other actors), read where bones are.",
+       "signatures": [
+        {
+         "code": "worked(sk: Skeleton, t: number, facts: StepFacts): void"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PlayerFrame",
+     "kind": "interface",
+     "doc": "The facts of one frame.",
+     "props": [
+      {
+       "name": "sky",
+       "type": "SkyState",
+       "doc": "The sky of the moment, on its way to `target`."
+      },
+      {
+       "name": "target",
+       "type": "SkyState",
+       "doc": "The sky asked for."
+      },
+      {
+       "name": "eye",
+       "type": "readonly [number, number, number]",
+       "doc": "Where the eye is."
+      },
+      {
+       "name": "wall",
+       "type": "number",
+       "doc": "The wall clock, in seconds."
+      },
+      {
+       "name": "glow",
+       "type": "number",
+       "doc": "The Glow setting (the scene's own `finish.glow` leaves its lights as written)."
+      },
+      {
+       "name": "shadows",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Whether lights that cast live shadows are wanted."
+      },
+      {
+       "name": "held",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Held for an export: the scene's own loop and nothing else, so no pokes, and snow and fires stay as they stand."
+      },
+      {
+       "name": "offscreen",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Off screen, for a check: nothing eases, and snow lies `pile` deep at once while it falls."
+      },
+      {
+       "name": "pile",
+       "optional": true,
+       "type": "number",
+       "doc": "How deep snow lies off screen while it falls, 0 to 1 (all of it when left out)."
+      },
+      {
+       "name": "pose",
+       "optional": true,
+       "type": "boolean",
+       "doc": "False holds the scene's own bones as they are (a cut that does not match the scene yet); everything else still plays."
+      },
+      {
+       "name": "carrier",
+       "optional": true,
+       "type": "(facts: StepFacts) => Skeleton | undefined",
+       "doc": "The bones snow lying rides, where they are not the scene's own (a composed scene posed beside its pieces): asked each frame."
+      }
+     ]
+    },
+    {
+     "name": "ScenePlayer",
+     "kind": "class",
+     "doc": "Plays one cut of one scene with its water, fires, sunbeams, weather, sky effect, moon and stars: see the top of this file.",
+     "ctor": [
+      {
+       "code": "new ScenePlayer(scene: PlayedScene, built: Pick<Built, \"skeleton\">, options?: PlayerOptions)"
+      }
+     ],
+     "props": [
+      {
+       "name": "scene",
+       "readonly": true,
+       "type": "PlayedScene",
+       "doc": "The scene."
+      },
+      {
+       "name": "dressed",
+       "readonly": true,
+       "type": "PlayedScene",
+       "doc": "The scene as it is posed and lit: under the sky of the moment where weather is on."
+      },
+      {
+       "name": "water",
+       "readonly": true,
+       "type": "SceneWater | undefined",
+       "doc": "Its water, where it has some."
+      },
+      {
+       "name": "fire",
+       "readonly": true,
+       "type": "SceneFire | undefined",
+       "doc": "Its fires, where it has some burning."
+      },
+      {
+       "name": "beams",
+       "readonly": true,
+       "type": "SceneBeams | undefined",
+       "doc": "Its sunbeams in the air, where it has some."
+      },
+      {
+       "name": "weather",
+       "readonly": true,
+       "type": "SceneWeather | undefined",
+       "doc": "The weather over it (rain, snow, clouds, snow lying), where any plays."
+      },
+      {
+       "name": "effect",
+       "readonly": true,
+       "type": "SceneSkyEffect | undefined",
+       "doc": "The sky effect behind it, where one is asked for."
+      },
+      {
+       "name": "extras",
+       "readonly": true,
+       "type": "Actor[]",
+       "doc": "Every actor to draw beside the scene's own, in the order they are drawn."
+      },
+      {
+       "name": "pokes",
+       "readonly": true,
+       "type": "Pokes",
+       "doc": "Taps on the scene."
+      }
+     ],
+     "methods": [
+      {
+       "name": "frame",
+       "doc": "One frame: poses the scene's bones for `t` seconds into its loop and moves everything that goes with it, then\nsets the lights. `sk` is the scene's skeleton, which is left worked out (`update`d). The order is the scene's\npose, the weather, snow lying, rain and wind on the water, the wind on the scene, the moon and stars, the sky\neffect, sunbeams, cut-away walls, the bones worked out, floats, pokes, snow riding what moves, fires, lights.",
+       "signatures": [
+        {
+         "code": "frame(sk: Skeleton, t: number, f: PlayerFrame, host: PlayerHost): void"
+        }
+       ]
+      },
+      {
+       "name": "clouds",
+       "doc": "The clouds as they stand just now, for a host that draws them itself (`cloudsDrawn`). Nothing where none are out. `calm` leaves a storm's lightning out of them.",
+       "signatures": [
+        {
+         "code": "clouds(calm?: boolean): CloudSky | undefined"
+        }
+       ]
+      },
+      {
+       "name": "falling",
+       "doc": "What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where there is no weather.",
+       "signatures": [
+        {
+         "code": "falling(): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "aurora",
+       "doc": "The aurora as it stands just now, for a host that draws it itself (`effectDrawn`): each curtain's foot and brightness\nround the sky, how much of it is out and the share of its loop gone by. Nothing where there is no aurora.",
+       "signatures": [
+        {
+         "code": "aurora(): { rows: Float32Array; out: number; share: number } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "meteors",
+       "doc": "The meteors in the sky just now, for a host that draws them itself (`effectDrawn`), with how much of the shower is out. Nothing where there is no shower.",
+       "signatures": [
+        {
+         "code": "meteors(): { streaks: Float32Array; count: number; out: number } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "effectLights",
+       "doc": "The light the sky effect throws just now, for a page that gathers the lights itself.",
+       "signatures": [
+        {
+         "code": "effectLights(): PointLight[]"
+        }
+       ]
+      },
+      {
+       "name": "light",
+       "doc": "Sets the scene's lights for a time and a Glow setting: its own, its fires' as bright as they burn, the sky effect's.",
+       "signatures": [
+        {
+         "code": "light(t: number, glow: number, host: PlayerHost, shadows?: boolean): void"
+        }
+       ]
+      },
+      {
+       "name": "release",
+       "doc": "Puts the cut's own colors back where caustics were laid on them: when the player is done with it.",
+       "signatures": [
+        {
+         "code": "release(): void"
+        }
+       ]
+      },
+      {
+       "name": "wet",
+       "doc": "Shapes and colors the water's surface for a time, an eye and the last picture of what it mirrors: after a pose, a turn of the view, or a new picture in the mirror.",
+       "signatures": [
+        {
+         "code": "wet(t: number, eye: readonly [number, number, number], host: PlayerHost, mirror?: MirrorImage | null): void"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-playedScene",
+   "title": "What the scene player plays",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PlayedScene",
+     "kind": "interface",
+     "doc": "A scene as something that plays: what a `ScenePlayer` (scenePlayer.ts) needs of it each frame, and nothing a page\nshows about it (its name, its list of views, its statistics). A page's own scene type holds these fields and more.",
+     "props": [
+      {
+       "name": "loop",
+       "type": "number",
+       "doc": "Seconds before everything repeats."
+      },
+      {
+       "name": "views",
+       "type": "{ orbit: Orbit }[]",
+       "doc": "Its views, the first the one it starts in: weather and sky effects are placed by it."
+      },
+      {
+       "name": "sky",
+       "type": "[top: Rgb, bottom: Rgb, reach?: number]",
+       "doc": "Its backdrop, top and bottom, sRGB 0 to 255."
+      },
+      {
+       "name": "finish",
+       "type": "{ glow: number }",
+       "doc": "How strongly its own description glows: the Glow setting is measured against it."
+      },
+      {
+       "name": "swing",
+       "type": "number",
+       "doc": "Degrees the view rocks to either side once a loop (0 for none)."
+      },
+      {
+       "name": "ambient",
+       "optional": true,
+       "type": "number | readonly [number, number, number]",
+       "doc": "The light from all round: a share or a color (linear)."
+      },
+      {
+       "name": "ambientAt",
+       "optional": true,
+       "type": "(t: number) => number | [number, number, number]",
+       "doc": "The same by the time, for a scene whose light changes as it plays: used in place of `ambient`."
+      },
+      {
+       "name": "skyAt",
+       "optional": true,
+       "type": "(t: number) => [Rgb, Rgb]",
+       "doc": "Its sky at a time, where it changes as the scene plays."
+      },
+      {
+       "name": "shadowDensity",
+       "optional": true,
+       "type": "number",
+       "doc": "How fast blobs in the way dim a live light."
+      },
+      {
+       "name": "haze",
+       "optional": true,
+       "type": "{ color: [number, number, number]; from: number; to: number }",
+       "doc": "Its haze: its color (linear) and where it starts and would be total, in units past the view's target."
+      },
+      {
+       "name": "hazeAt",
+       "optional": true,
+       "type": "(distance: number) => { color: [number, number, number]; from: number; to: number } | undefined",
+       "doc": "Its haze seen from a distance, for a scene whose air changes (weather over it): used in place of `haze`."
+      },
+      {
+       "name": "heavens",
+       "optional": true,
+       "type": "HeavensDoc",
+       "doc": "The shared moon, sun, stars and clouds it asks for."
+      },
+      {
+       "name": "ground",
+       "optional": true,
+       "type": "(x: number, z: number, top: number, bottom: number) => number",
+       "doc": "The height of the still ground under a point, looking down from `top` (`bottom` where nothing is): what weather lands on."
+      },
+      {
+       "name": "lying",
+       "optional": true,
+       "type": "(x: number, z: number, top: number, bottom: number) => { y: number; bone: number }",
+       "doc": "Where snow lies under a point, on moving things too, with the bone that carries it."
+      },
+      {
+       "name": "bones",
+       "optional": true,
+       "type": "readonly Bone[]",
+       "doc": "Its bones as compiled, which `lying` numbers."
+      },
+      {
+       "name": "sun",
+       "optional": true,
+       "type": "readonly [number, number, number]",
+       "doc": "The way to its sun."
+      },
+      {
+       "name": "outdoors",
+       "optional": true,
+       "type": "{ at: [number, number]; half: number; top: number }",
+       "doc": "A room's square of outdoors, where the weather falls."
+      },
+      {
+       "name": "exposure",
+       "optional": true,
+       "type": "Exposure",
+       "doc": "How the sky reaches it (setting.ts): where weather falls, whether wind moves it, whether its fires and water answer the weather. Open when left out."
+      },
+      {
+       "name": "cutAway",
+       "optional": true,
+       "type": "(sk: Skeleton, eye: readonly [number, number, number]) => void",
+       "doc": "Takes away what would hide the scene from where the eye stands."
+      },
+      {
+       "name": "water",
+       "optional": true,
+       "type": "() => SceneWater",
+       "doc": "Its water, made once when first asked."
+      },
+      {
+       "name": "fire",
+       "optional": true,
+       "type": "() => SceneFire",
+       "doc": "Its fires, made once when first asked."
+      },
+      {
+       "name": "beams",
+       "optional": true,
+       "type": "() => SceneBeams",
+       "doc": "Its sunbeams, made once when first asked."
+      }
+     ],
+     "methods": [
+      {
+       "name": "pose",
+       "doc": "Poses its bones for a time in the loop.",
+       "signatures": [
+        {
+         "code": "pose(sk: Skeleton, t: number): void"
+        }
+       ]
+      },
+      {
+       "name": "blow",
+       "optional": true,
+       "doc": "Blows what the wind moves, after the pose: what falls, what sways, what turns.",
+       "signatures": [
+        {
+         "code": "blow(sk: Skeleton, t: number, wind: readonly [number, number], wrap?: { at: readonly [number, number]; half: number }, level?: number): void"
+        }
+       ]
+      },
+      {
+       "name": "lights",
+       "doc": "Its lights at a time; `shadows` asks for the ones that cast live shadows.",
+       "signatures": [
+        {
+         "code": "lights(t: number, shadows?: boolean): PointLight[]"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PlayedWeather",
+     "kind": "class",
+     "doc": "The engine's `SceneWeather` for a played scene: its rain, snow and clouds, made once and posed by time and sky.",
+     "extends": [
+      "SceneWeather"
+     ],
+     "ctor": [
+      {
+       "code": "new PlayedWeather(d: PlayedScene, options?: { overhead?: boolean })"
+      }
+     ]
+    },
+    {
+     "name": "underSky",
+     "kind": "function",
+     "doc": "A scene as it stands under a sky that `sky()` gives for the moment: its light multiplied, its sky grayed and\ndarkened, lightning in both, and haze by the view's distance. Everything else is the scene's own, so it is drawn\nas any scene whose sky and light change as it plays.",
+     "signatures": [
+      {
+       "code": "underSky<T extends PlayedScene>(d: T, sky: () => SkyState, calm?: boolean): T"
+      }
+     ]
+    },
+    {
+     "name": "SceneSkyEffect",
+     "kind": "class",
+     "doc": "A sky effect laid behind a scene (skyEffects.ts has the recipes): an actor of its own beside the scene's, made once\na scene and effect, and shown by how much a night the sky is and how clear. The scene itself is never cut again for it.",
+     "ctor": [
+      {
+       "code": "new SceneSkyEffect(d: PlayedScene, id: SkyEffectId)"
+      }
+     ],
+     "props": [
+      {
+       "name": "id",
+       "readonly": true,
+       "type": "SkyEffectId",
+       "doc": "Which effect it is."
+      },
+      {
+       "name": "actor",
+       "readonly": true,
+       "type": "Actor",
+       "doc": "The effect's blobs, to draw beside the scene's: cut when first asked for."
+      }
+     ],
+     "methods": [
+      {
+       "name": "pose",
+       "doc": "Poses it for `t` seconds with `out` of it showing (`effectOut`); its blobs only where they have been asked for.",
+       "signatures": [
+        {
+         "code": "pose(t: number, out: number): void"
+        }
+       ]
+      },
+      {
+       "name": "curtains",
+       "doc": "The aurora simulated (aurora.ts) as it stands at the moment last posed: each curtain's foot and brightness round the\nsky, and the share of the loop gone by. For a host that draws the aurora itself in place of its blobs; nothing for\nanother effect. The loop is played when first asked for.",
+       "signatures": [
+        {
+         "code": "curtains(): { rows: Float32Array; share: number } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "streaks",
+       "doc": "The meteor shower simulated (meteors.ts) as it stands at the moment last posed: the meteors in the sky, the\nbrightest first (`METEOR_FLOATS` numbers each), and how many. For a host that draws them itself; nothing for\nanother effect.",
+       "signatures": [
+        {
+         "code": "streaks(): { streaks: Float32Array; count: number } | undefined"
+        }
+       ]
+      },
+      {
+       "name": "lights",
+       "doc": "The light it throws onto the scene, if any: brighter and dimmer with a simulated aurora.",
+       "signatures": [
+        {
+         "code": "lights(out: number): PointLight[]"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-skyEffects",
+   "title": "Sky effects: an aurora and meteors",
+   "group": "pixel",
+   "doc": "Sky effects (Matt, 2026-11-22: the lantern grove's aurora as a scene effect of its own, which lives in the sky behind\na scene rather than falling on it as weather does; a meteor shower is the second): recipes any scene takes the same\nway, laid behind it and never cut into it. Pure and tested.\n\nAn effect is a small description of its own (`skyEffectDoc`), placed by the scene's starting view so it fills the sky\nbehind whatever scene it is laid over, and shown only at night under a clear enough sky (`effectOut`), going out with\nthe stars as clouds come over.",
+   "entries": [
+    {
+     "name": "SkyEffectId",
+     "kind": "type",
+     "doc": "A sky effect's name: an aurora or a meteor shower.",
+     "type": "\"aurora\" | \"meteors\""
+    },
+    {
+     "name": "SKY_EFFECTS",
+     "kind": "const",
+     "doc": "The sky effects there are, each with its name, a label and a line for a page.",
+     "type": "readonly SkyEffect[]"
+    }
+   ]
+  },
+  {
+   "id": "pixel-cut",
+   "title": "Cutting a scene into surfels",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelScene",
+     "kind": "interface",
+     "doc": "A scene cut for the pixel renderer: plain data, made once (in a worker, as a rule) and handed to a `PixelStage`.\nIts big arrays can be moved between threads rather than copied (`pixelSceneBuffers`).",
+     "props": [
+      {
+       "name": "count",
+       "type": "number",
+       "doc": "How many surfels there are."
+      },
+      {
+       "name": "solid",
+       "type": "number",
+       "doc": "How many of them are solid surfaces: the first `solid`; the rest are glass."
+      },
+      {
+       "name": "reach",
+       "type": "number",
+       "doc": "How far the furthest surfel is from the origin, in the scene's units."
+      },
+      {
+       "name": "spacing",
+       "optional": true,
+       "type": "number",
+       "doc": "The grid's spacing it was cut on, in the scene's units (blocks are whole cells of it)."
+      },
+      {
+       "name": "bones",
+       "type": "Bone[]",
+       "doc": "The scene's bones in their rest pose."
+      },
+      {
+       "name": "windows",
+       "type": "WindowBeam[]",
+       "doc": "The windows the sun's beams show behind."
+      },
+      {
+       "name": "seconds",
+       "type": "number",
+       "doc": "How long the cut took, in seconds."
+      }
+     ]
+    },
+    {
+     "name": "PixelCutSource",
+     "kind": "interface",
+     "doc": "What is cut: a builder of the scene's blobs at a spacing and, where it was written as a description, the compiled description.",
+     "props": [
+      {
+       "name": "compiled",
+       "optional": true,
+       "type": "CompiledScene",
+       "doc": "The compiled description: its parts say what is glass, its shapes cast the lamps' shadows, and its water and windows are drawn."
+      },
+      {
+       "name": "loop",
+       "optional": true,
+       "type": "number",
+       "doc": "How long the scene's loop is, in seconds: `pose` is looked at across it."
+      }
+     ],
+     "methods": [
+      {
+       "name": "make",
+       "doc": "The scene's blobs at a grid spacing.",
+       "signatures": [
+        {
+         "code": "make(spacing: number): Built"
+        }
+       ]
+      },
+      {
+       "name": "pose",
+       "optional": true,
+       "doc": "The scene's pose at a time: bones the pose never moves are the ones whose shapes stand still (and cast the lamps' shadows).",
+       "signatures": [
+        {
+         "code": "pose(sk: Skeleton, t: number): void"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "PixelCutOptions",
+     "kind": "interface",
+     "doc": "How a scene is cut for the pixel renderer.",
+     "props": [
+      {
+       "name": "spacing",
+       "type": "number",
+       "doc": "The grid's spacing, in the scene's units: about half an art pixel or less."
+      },
+      {
+       "name": "live",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True (as a rule) cuts the scene with no light in its colors, for the stage to light; false keeps the description's baked light."
+      }
+     ]
+    },
+    {
+     "name": "cutPixelScene",
+     "kind": "function",
+     "doc": "Cuts a scene for the pixel renderer: its blobs as surfels (glass after the solid ones, each turned to face out of its\npart), its bones, and from a compiled description the distance field, the water and the windows. Slow (seconds):\nrun it in a worker and hand the result over with `pixelSceneBuffers`.",
+     "signatures": [
+      {
+       "code": "cutPixelScene(src: PixelCutSource, options: PixelCutOptions): PixelScene"
+      }
+     ]
+    },
+    {
+     "name": "pixelSceneBuffers",
+     "kind": "function",
+     "doc": "The buffers of a cut scene to move, not copy, when it is posted from a worker.",
+     "signatures": [
+      {
+       "code": "pixelSceneBuffers(s: PixelScene): ArrayBuffer[]"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-join",
+   "title": "Joining cut scenes",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "JoinedScene",
+     "kind": "interface",
+     "doc": "Several cuts joined into one for a stage, and where each piece's bones, parts and surfels are in it.",
+     "props": [
+      {
+       "name": "scene",
+       "type": "PixelScene",
+       "doc": "The one scene a stage draws."
+      },
+      {
+       "name": "pieces",
+       "type": "{ bone: number; bones: number; part: number; parts: number }[]",
+       "doc": "For each piece, in the order given: its first bone in the joined scene, how many it has, and its first part."
+      }
+     ]
+    },
+    {
+     "name": "joinPixelScenes",
+     "kind": "function",
+     "doc": "Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:\neach piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root\nbones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance\nfield (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's,\nand the grid's spacing (which blocks are whole cells of) is the first piece's.\n\nA surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.",
+     "signatures": [
+      {
+       "code": "joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-place",
+   "title": "Setting a cut scene down elsewhere",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "placePixelScene",
+     "kind": "function",
+     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing. Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.",
+     "signatures": [
+      {
+       "code": "placePixelScene(scene: PixelScene, t: Placer): PixelScene"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-styles",
+   "title": "Pixel styles",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelStyle",
+     "kind": "interface",
+     "doc": "Styles for the pixel renderer. A style is data: the settings of the light and of the finish that make its look, laid\nover a stage's defaults by `PixelStage.setStyle`. Nothing here draws; a style that needs something the renderer\ncannot yet do gets that added to the renderer as a setting first, which every other style can then use.",
+     "props": [
+      {
+       "name": "id",
+       "type": "string",
+       "doc": "Its name in an address or a saved scene."
+      },
+      {
+       "name": "label",
+       "type": "string",
+       "doc": "What a person calls it."
+      },
+      {
+       "name": "about",
+       "type": "string",
+       "doc": "One line on what it looks like."
+      },
+      {
+       "name": "light",
+       "optional": true,
+       "type": "Partial<PixelLight> | null",
+       "doc": "The light's settings it changes; `null` for no light worked out at all (the cut's own colors)."
+      },
+      {
+       "name": "look",
+       "optional": true,
+       "type": "Partial<PixelStageLook>",
+       "doc": "The finish's settings it changes."
+      }
+     ]
+    },
+    {
+     "name": "PIXEL_STYLES",
+     "kind": "const",
+     "doc": "The styles, the first the one a stage starts in.",
+     "type": "PixelStyle[]"
+    },
+    {
+     "name": "pixelStyle",
+     "kind": "const",
+     "doc": "The style called `id`, or the first.",
+     "type": "(id: string | null | undefined) => PixelStyle"
+    }
+   ]
+  },
+  {
+   "id": "pixel-styleSettings",
+   "title": "Pixel styles' settings",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelSetting",
+     "kind": "type",
+     "doc": "Each style's own settings, as data. A style is the light's and the finish's settings (styles.ts); a setting names one\nof those numbers by where it is in the style (`at`: 'look.screen.dot', 'light.steps'), with a label and its limits.\nSo a page draws a style's controls from this list, keeps what a visitor changed as plain values by `at`, and\n`styleWith` lays them on the style before it goes to `PixelStage.setStyle`. Nothing here draws.",
+     "type": "{ at: string; label: string; hint?: string } & ({ kind: \"range\"; min: number; max: number; step: number; unit?: \"share\" | \"px\" | \"degrees\" } | { kind: \"choice\"; options: readonly { id: string; label: string }[] } | { kind: \"toggle\" } | { kind: \"color\" } | { kind: \"text\"; most: number })"
+    },
+    {
+     "name": "PixelSettingValue",
+     "kind": "type",
+     "doc": "What a setting holds: a number, a choice's id or some words, a switch, or a color as red, green and blue from 0 to 1.",
+     "type": "number | string | boolean | readonly [number, number, number]"
+    },
+    {
+     "name": "PixelStyleValues",
+     "kind": "type",
+     "doc": "What a visitor has changed in one style, by each setting's `at`.",
+     "type": "Record<string, PixelSettingValue>"
+    },
+    {
+     "name": "pixelStyleSettings",
+     "kind": "function",
+     "doc": "The settings a style offers, in the order a page lays them out.",
+     "signatures": [
+      {
+       "code": "pixelStyleSettings(style: PixelStyle): PixelSetting[]"
+      }
+     ]
+    },
+    {
+     "name": "pixelSettingStart",
+     "kind": "function",
+     "doc": "What a setting is at in a style before anyone changes it.",
+     "signatures": [
+      {
+       "code": "pixelSettingStart(style: PixelStyle, setting: PixelSetting): PixelSettingValue"
+      }
+     ]
+    },
+    {
+     "name": "soundSetting",
+     "kind": "function",
+     "doc": "A value as its setting allows it, or `undefined` for one it does not (an old link, a kept scene from another version).",
+     "signatures": [
+      {
+       "code": "soundSetting(setting: PixelSetting, v: unknown): PixelSettingValue | undefined"
+      }
+     ]
+    },
+    {
+     "name": "styleWith",
+     "kind": "function",
+     "doc": "A style with a visitor's values laid on it: what goes to `PixelStage.setStyle`. Values for settings the style lacks are left out.",
+     "signatures": [
+      {
+       "code": "styleWith(style: PixelStyle, values: PixelStyleValues | undefined): PixelStyle"
+      }
+     ]
+    },
+    {
+     "name": "settingText",
+     "kind": "function",
+     "doc": "A setting's value as text for an address, and back (`undefined` for text that is no value of it).",
+     "signatures": [
+      {
+       "code": "settingText(setting: PixelSetting, v: PixelSettingValue): string"
+      }
+     ]
+    },
+    {
+     "name": "settingFromText",
+     "kind": "function",
+     "doc": "Reads `settingText` back.",
+     "signatures": [
+      {
+       "code": "settingFromText(setting: PixelSetting, text: string): PixelSettingValue | undefined"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-renderer",
+   "title": "Lines, water, glass, paint and lamps",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelLamp",
+     "kind": "interface",
+     "doc": "A lamp the pixel stage lights the scene by: where, its color times its strength (linear), and its reach, the shape of the engine's `PointLight`. (Not the main entry's `Lamp`, a lamp whose shadows the cutter bakes.)",
+     "props": [
+      {
+       "name": "position",
+       "type": "readonly number[]",
+       "doc": "Where it stands, in the scene's units."
+      },
+      {
+       "name": "color",
+       "type": "readonly number[]",
+       "doc": "Its color times its strength, linear."
+      },
+      {
+       "name": "range",
+       "type": "number",
+       "doc": "How far its light reaches, in the scene's units."
+      }
+     ]
+    },
+    {
+     "name": "WindowBeam",
+     "kind": "interface",
+     "doc": "A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen.",
+     "props": [
+      {
+       "name": "at",
+       "type": "readonly number[]",
+       "doc": "The window's middle."
+      },
+      {
+       "name": "half",
+       "type": "readonly [number, number]",
+       "doc": "Half its width and half its height."
+      },
+      {
+       "name": "facing",
+       "type": "\"z\" | \"x\"",
+       "doc": "The way its wall faces."
+      },
+      {
+       "name": "floor",
+       "type": "number",
+       "doc": "The height of the floor its beams land on."
+      },
+      {
+       "name": "color",
+       "type": "readonly number[]",
+       "doc": "The beams' color, linear."
+      },
+      {
+       "name": "seen",
+       "type": "number",
+       "doc": "How much the beams are seen in the air, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "PixelWaterLook",
+     "kind": "interface",
+     "doc": "How the pixel stage draws the scene's water; every amount is 0 for none. Lengths are in art pixels. (Not the main entry's `WaterLook`, which colors the blob stage's water surface.)",
+     "props": [
+      {
+       "name": "refract",
+       "type": "number",
+       "doc": "How far a ripple bends what is seen through it, in art pixels a unit of slope and of depth."
+      },
+      {
+       "name": "murk",
+       "type": "number",
+       "doc": "How fast the water takes the color of what is under it, a unit of the way through it."
+      },
+      {
+       "name": "mirror",
+       "type": "number",
+       "doc": "How much more than a real surface it mirrors (a real one seen from above mirrors a few parts in a hundred)."
+      },
+      {
+       "name": "foam",
+       "type": "number",
+       "doc": "How deep the water is where foam still lies along a shore, in the scene's units."
+      },
+      {
+       "name": "caustics",
+       "type": "number",
+       "doc": "How strongly ripples gather the sun on the bed."
+      }
+     ]
+    },
+    {
+     "name": "LineLook",
+     "kind": "interface",
+     "doc": "The lines every style draws through: four kinds found from the picture's own buffers, each with its own strength\n(0 for none, 1 for a full line), a pixel wide on the art's grid, so they ride with the scene as the view slides.",
+     "props": [
+      {
+       "name": "outline",
+       "type": "number",
+       "doc": "Where a thing ends in front of something further off, or of the backdrop: drawn on the near thing's last pixel."
+      },
+      {
+       "name": "creases",
+       "type": "number",
+       "doc": "Where a surface turns sharply (two neighbors' facings further apart than `creaseAngle`)."
+      },
+      {
+       "name": "parts",
+       "type": "number",
+       "doc": "Where two parts meet at one depth: drawn on the lower-numbered part's side, so the line keeps its side."
+      },
+      {
+       "name": "shadows",
+       "type": "number",
+       "doc": "Along the edge of a shadow, on its dark side."
+      },
+      {
+       "name": "creaseAngle",
+       "optional": true,
+       "type": "number",
+       "doc": "Degrees two facings must differ by for a crease: 40 when left out."
+      },
+      {
+       "name": "ink",
+       "optional": true,
+       "type": "readonly number[]",
+       "doc": "The ink, sRGB 0 to 1; left out, each line is a darker shade of what it is drawn on."
+      }
+     ]
+    },
+    {
+     "name": "StrokeLook",
+     "kind": "interface",
+     "doc": "Brush strokes: each surface is ruled into strokes that run along it, and a stroke is one color, the paint found at\nits middle, so paint gathers into masses as a painter lays it.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"gouache\" | \"oil\"",
+       "doc": "Gouache: matte, flat strokes that break up toward their ends. Oil: a ridge down each stroke and a bead along its edges."
+      },
+      {
+       "name": "length",
+       "type": "number",
+       "doc": "A stroke's length, in art pixels."
+      },
+      {
+       "name": "width",
+       "type": "number",
+       "doc": "A stroke's width, in art pixels."
+      },
+      {
+       "name": "vary",
+       "type": "number",
+       "doc": "How much one stroke differs from the next in lightness and warmth, 0 to 1."
+      },
+      {
+       "name": "ridges",
+       "type": "number",
+       "doc": "How strong oil's ridges are, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "ENGRAVINGS",
+     "kind": "const",
+     "doc": "The kinds of engraving, in the order the surfel pass numbers them from 1.",
+     "type": "readonly [\"hatching\", \"crosshatching\", \"stipple\", \"woodcut\"]"
+    },
+    {
+     "name": "EngravingLook",
+     "kind": "interface",
+     "doc": "Ink on paper: the lit picture's brightness decides, pixel by pixel, whether a mark attached to the surface there\ntakes ink. Darker light brings more of each mark out, so tone is carried by how much ink lies on the paper.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"stipple\" | \"hatching\" | \"crosshatching\" | \"woodcut\"",
+       "doc": "Lines round the form, lines crossed by a second set in deep shade, dots, or white lines cut out of black."
+      },
+      {
+       "name": "spacing",
+       "type": "number",
+       "doc": "How far apart the lines (or how big the dots' cells) are, in art pixels."
+      },
+      {
+       "name": "ink",
+       "type": "readonly number[]",
+       "doc": "The ink's color, sRGB 0 to 1."
+      },
+      {
+       "name": "paper",
+       "type": "readonly number[]",
+       "doc": "The paper's color, sRGB 0 to 1."
+      },
+      {
+       "name": "color",
+       "type": "number",
+       "doc": "How much of each thing's own color shows in its ink and on its paper, 0 (two colors only) to 1."
+      },
+      {
+       "name": "weight",
+       "type": "number",
+       "doc": "How much ink there is overall: 1 as it comes, more for a darker print."
+      }
+     ]
+    },
+    {
+     "name": "PixelCutoutLook",
+     "kind": "interface",
+     "doc": "Layers of cut paper (the pixel stage's; the main entry's `CutoutLook` is the blob stage's filter, sized in CSS\npixels, where this one is in art pixels): whatever stands nearer than a pixel, a little way toward the light on the picture, lays a\nshadow on it, as one sheet of paper does on the sheet behind. The backdrop takes shadows too.",
+     "props": [
+      {
+       "name": "shadow",
+       "type": "number",
+       "doc": "How far a shadow reaches, in art pixels (up to 16)."
+      },
+      {
+       "name": "strength",
+       "type": "number",
+       "doc": "How dark it is, 0 to 1."
+      },
+      {
+       "name": "soft",
+       "type": "number",
+       "doc": "How soft its far edge is, 0 (one flat shadow) to 1 (fading out)."
+      },
+      {
+       "name": "from",
+       "type": "number",
+       "doc": "The way the light comes from on the picture, in degrees: 0 from the right, 90 from above."
+      },
+      {
+       "name": "grain",
+       "type": "number",
+       "doc": "How much paper grain shows, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "PixelGlassLook",
+     "kind": "interface",
+     "doc": "How the pixel stage draws glass; every amount is 0 for none. Lengths are in art pixels. (Not the main entry's `GlassLook`, the stained glass look.)",
+     "props": [
+      {
+       "name": "bend",
+       "type": "number",
+       "doc": "How far a tilted pane bends what is seen through it, in art pixels."
+      },
+      {
+       "name": "tint",
+       "type": "number",
+       "doc": "How much of its own color the glass lays on what is behind it: 1 as its parts say."
+      },
+      {
+       "name": "shine",
+       "type": "number",
+       "doc": "How bright the sun's and the lamps' glints on it are."
+      },
+      {
+       "name": "rim",
+       "type": "number",
+       "doc": "How bright the line along its edges is."
+      },
+      {
+       "name": "shade",
+       "optional": true,
+       "type": "number",
+       "doc": "How much the glass colors the sun's light that passes through it, 0 to 1: 1 when left out."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-screens",
+   "title": "Screens: styles drawn over the finished picture",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "HalftoneScreen",
+     "kind": "interface",
+     "doc": "A printed picture: dots of ink on paper, a screen an ink, each at its own angle.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"halftone\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "dot",
+       "type": "number",
+       "doc": "A dot's cell, in CSS pixels."
+      },
+      {
+       "name": "inks",
+       "type": "\"cmyk\" | \"mono\"",
+       "doc": "Four process inks, or one ink alone."
+      },
+      {
+       "name": "ink",
+       "type": "Rgb1",
+       "doc": "The one ink's color, sRGB 0 to 1 (with `mono`)."
+      },
+      {
+       "name": "paper",
+       "type": "Rgb1",
+       "doc": "The paper's color, sRGB 0 to 1."
+      },
+      {
+       "name": "shift",
+       "type": "number",
+       "doc": "How far each plate is off true, in CSS pixels."
+      }
+     ]
+    },
+    {
+     "name": "TextScreen",
+     "kind": "interface",
+     "doc": "The picture as characters in rows: letters by how much ink each lays down, braille dots, or quarter blocks.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"text\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "set",
+       "type": "\"blocks\" | \"ascii\" | \"braille\" | \"words\" | \"typed\"",
+       "doc": "Letters by how much ink each lays down; braille dots; quarter blocks; `words` written along every row; a typewriter's strikes, one key or two over one another, a little off line."
+      },
+      {
+       "name": "strokes",
+       "optional": true,
+       "type": "boolean",
+       "doc": "With `ascii`: a cell an edge runs through takes | _ / or \\\\ instead."
+      },
+      {
+       "name": "words",
+       "optional": true,
+       "type": "string",
+       "doc": "With `words`: what is written (capitals, digits and a few signs; at most 64 characters)."
+      },
+      {
+       "name": "size",
+       "type": "number",
+       "doc": "A font pixel, in CSS pixels (a character is 6 by 8 of them)."
+      },
+      {
+       "name": "color",
+       "type": "number",
+       "doc": "How much of each thing's own color its characters take, 0 (all in `ink`) to 1."
+      },
+      {
+       "name": "ink",
+       "type": "Rgb1",
+       "doc": "The characters' own color, sRGB 0 to 1."
+      },
+      {
+       "name": "ground",
+       "type": "Rgb1",
+       "doc": "The color behind the characters, sRGB 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "MosaicScreen",
+     "kind": "interface",
+     "doc": "The picture as small tiles set in grout.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"mosaic\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "tile",
+       "type": "number",
+       "doc": "A tile's side, in CSS pixels."
+      },
+      {
+       "name": "grout",
+       "type": "number",
+       "doc": "The grout's width between tiles, in CSS pixels."
+      },
+      {
+       "name": "groutColor",
+       "type": "Rgb1",
+       "doc": "The grout's color, sRGB 0 to 1."
+      },
+      {
+       "name": "vary",
+       "type": "number",
+       "doc": "How much tiles differ from one another, 0 to 1."
+      },
+      {
+       "name": "bevel",
+       "type": "number",
+       "doc": "How deep each tile's bevel is, 0 (flat) to 1."
+      },
+      {
+       "name": "brick",
+       "type": "boolean",
+       "doc": "Rows set off by half a tile, as bricks are laid."
+      }
+     ]
+    },
+    {
+     "name": "CrtScreen",
+     "kind": "interface",
+     "doc": "The picture on a picture tube: curved glass, scanlines, color smeared along each line, noise and a rolling band.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"crt\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "curve",
+       "type": "number",
+       "doc": "How much the glass curves the picture at its corners, 0 (flat) to 1."
+      },
+      {
+       "name": "scan",
+       "type": "number",
+       "doc": "How dark the gaps between scanlines are, 0 to 1."
+      },
+      {
+       "name": "bleed",
+       "type": "number",
+       "doc": "How far color smears along each line, 0 to 1."
+      },
+      {
+       "name": "noise",
+       "type": "number",
+       "doc": "How much tape noise there is, 0 to 1."
+      },
+      {
+       "name": "wobble",
+       "type": "number",
+       "doc": "How much rows wander sideways, 0 to 1; 0 holds still."
+      }
+     ]
+    },
+    {
+     "name": "ThermalScreen",
+     "kind": "interface",
+     "doc": "The picture as a heat camera shows it: what is brightly lit or glows is hot.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"thermal\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "ramp",
+       "type": "\"iron\" | \"rainbow\" | \"white\"",
+       "doc": "The colors heat is shown in, coolest to hottest: a camera's iron ramp, a rainbow, or black to white."
+      },
+      {
+       "name": "spread",
+       "type": "number",
+       "doc": "How far heat spreads round a thing, in CSS pixels."
+      },
+      {
+       "name": "noise",
+       "type": "number",
+       "doc": "How much sensor noise there is, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "BlueprintScreen",
+     "kind": "interface",
+     "doc": "The picture as a drawing on blueprint paper: lines where things end and meet, over a ruled grid.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"blueprint\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "paper",
+       "type": "Rgb1",
+       "doc": "The paper's color, sRGB 0 to 1."
+      },
+      {
+       "name": "ink",
+       "type": "Rgb1",
+       "doc": "The lines' color, sRGB 0 to 1."
+      },
+      {
+       "name": "grid",
+       "type": "number",
+       "doc": "The grid's squares, in CSS pixels (every fifth line is heavier); 0 for none."
+      },
+      {
+       "name": "fill",
+       "type": "number",
+       "doc": "How much of each thing's own light and dark is washed in under the lines, 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "WashScreen",
+     "kind": "interface",
+     "doc": "The picture as watercolor: thin paint that runs, pools at its edges and gathers in the paper's tooth, bare paper for the lights.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"wash\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "bleed",
+       "type": "number",
+       "doc": "How far paint runs, in CSS pixels."
+      },
+      {
+       "name": "edges",
+       "type": "number",
+       "doc": "How much darker paint dries where a wash ends, 0 to 1."
+      },
+      {
+       "name": "grain",
+       "type": "number",
+       "doc": "How much the paper's tooth shows, 0 to 1."
+      },
+      {
+       "name": "strength",
+       "type": "number",
+       "doc": "How strong the paint is: 1 as it comes, more for deeper color."
+      },
+      {
+       "name": "pencil",
+       "type": "number",
+       "doc": "A drawn line where things end and meet, 0 (none) to 1, in `line`."
+      },
+      {
+       "name": "paper",
+       "type": "Rgb1",
+       "doc": "The paper's color, sRGB 0 to 1."
+      },
+      {
+       "name": "line",
+       "type": "Rgb1",
+       "doc": "The drawn line's color, sRGB 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "NeonScreen",
+     "kind": "interface",
+     "doc": "The picture as tubes of light round every thing, glowing onto dark bodies, a brightness running along them.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"neon\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "reach",
+       "type": "number",
+       "doc": "How far the tubes' light reaches, in CSS pixels."
+      },
+      {
+       "name": "glow",
+       "type": "number",
+       "doc": "How strong the tubes' light is: 1 as it comes."
+      },
+      {
+       "name": "body",
+       "type": "number",
+       "doc": "How much of each body's own color shows, 0 to 1."
+      },
+      {
+       "name": "pace",
+       "type": "number",
+       "doc": "How fast the brightness runs along the tubes; 0 holds still."
+      },
+      {
+       "name": "ground",
+       "type": "Rgb1",
+       "doc": "The color behind the scene, sRGB 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "KnitScreen",
+     "kind": "interface",
+     "doc": "The picture knitted: a stitch a cell, each a V of yarn lying over the one below.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"knit\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "stitch",
+       "type": "number",
+       "doc": "A stitch's width, in CSS pixels."
+      },
+      {
+       "name": "yarns",
+       "type": "readonly Rgb1[]",
+       "doc": "The yarns, at most 10: the sweater's body, the pattern's main yarn and its second, then the rest. The picture is knitted in the nearest of every yarn but the body's."
+      },
+      {
+       "name": "bands",
+       "type": "readonly string[]",
+       "doc": "The bands of pattern from the top and bottom edges inward, ids of splat-core/knit.ts `MOTIFS`; none for a plain body."
+      },
+      {
+       "name": "pattern",
+       "optional": true,
+       "type": "string",
+       "doc": "One of the named patterns (`KNIT_PATTERNS`: nordic, forest, reindeer, hearts, none), whose bands are knitted in place of `bands`."
+      },
+      {
+       "name": "snow",
+       "type": "boolean",
+       "doc": "Small dots of the pattern's yarn over the plain body."
+      }
+     ]
+    },
+    {
+     "name": "GlitchScreen",
+     "kind": "interface",
+     "doc": "Pixel art with a bad signal: rows slid sideways, colors split apart, blocks read from elsewhere, in bursts.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"glitch\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "bursts",
+       "type": "number",
+       "doc": "The share of the time a burst is on, 0 to 1."
+      },
+      {
+       "name": "strength",
+       "type": "number",
+       "doc": "How strong a burst is, 0 to 1."
+      },
+      {
+       "name": "split",
+       "type": "number",
+       "doc": "How far red and blue part, in art pixels."
+      },
+      {
+       "name": "blocks",
+       "type": "number",
+       "doc": "How many blocks break in a burst, 0 to 1."
+      },
+      {
+       "name": "pace",
+       "type": "number",
+       "doc": "Steps a second."
+      }
+     ]
+    },
+    {
+     "name": "AnaglyphScreen",
+     "kind": "interface",
+     "doc": "The picture for red and cyan glasses: each eye's view slid apart by how far a thing is from the screen's own depth.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"anaglyph\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "depth",
+       "type": "number",
+       "doc": "How far apart the eyes' pictures slide at most, in CSS pixels."
+      },
+      {
+       "name": "pop",
+       "type": "number",
+       "doc": "How much of the scene comes out of the screen toward the eye, 0 (all behind it) to 1."
+      },
+      {
+       "name": "colors",
+       "type": "\"half\" | \"gray\" | \"balanced\" | \"full\"",
+       "doc": "How the two eyes' pictures are mixed into red and cyan: Dubois's least squares (`balanced`), full color, half color, or gray."
+      }
+     ]
+    },
+    {
+     "name": "RisoScreen",
+     "kind": "interface",
+     "doc": "A risograph print: a few bright spot inks, each laid as grain and a little off true, one over another on paper.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"riso\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "inks",
+       "type": "readonly Rgb1[]",
+       "doc": "The inks, at most three, sRGB 0 to 1: each takes the share of the picture's dark that it can make."
+      },
+      {
+       "name": "paper",
+       "type": "Rgb1",
+       "doc": "The paper's color, sRGB 0 to 1."
+      },
+      {
+       "name": "grain",
+       "type": "number",
+       "doc": "How grainy the ink lies, 0 (an even tint) to 1."
+      },
+      {
+       "name": "shift",
+       "type": "number",
+       "doc": "How far each drum is off true, in CSS pixels."
+      },
+      {
+       "name": "strength",
+       "type": "number",
+       "doc": "How strong the inks are: 1 as they come."
+      }
+     ]
+    },
+    {
+     "name": "LinoScreen",
+     "kind": "interface",
+     "doc": "A linocut: one ink where the picture is dark, the lights carved away in gouges, with flecks of ink left where the cutter skipped.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"lino\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "ink",
+       "type": "Rgb1",
+       "doc": "The ink's color, sRGB 0 to 1."
+      },
+      {
+       "name": "paper",
+       "type": "Rgb1",
+       "doc": "The paper's color, sRGB 0 to 1."
+      },
+      {
+       "name": "cut",
+       "type": "number",
+       "doc": "How dark a place must be to be left uncut, 0 to 1."
+      },
+      {
+       "name": "gouge",
+       "type": "number",
+       "doc": "The gouges' spacing, in CSS pixels."
+      },
+      {
+       "name": "chatter",
+       "type": "number",
+       "doc": "How many flecks of ink are left in what was cut away, 0 to 1."
+      },
+      {
+       "name": "under",
+       "type": "number",
+       "doc": "A second block printed under the first: how dark a place must be for it, 0 (no second block) to 1."
+      },
+      {
+       "name": "underInk",
+       "type": "Rgb1",
+       "doc": "The second block's ink, sRGB 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "PencilScreen",
+     "kind": "interface",
+     "doc": "A drawing in pencil or charcoal: hatching that comes in set by set as the picture darkens, catching on the paper's tooth.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"pencil\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "spacing",
+       "type": "number",
+       "doc": "The hatching's spacing, in CSS pixels."
+      },
+      {
+       "name": "soft",
+       "type": "number",
+       "doc": "0 a sharp pencil's lines, 1 charcoal: broad smudged tone."
+      },
+      {
+       "name": "lines",
+       "type": "number",
+       "doc": "How strong the drawn outlines are, 0 to 1."
+      },
+      {
+       "name": "color",
+       "type": "number",
+       "doc": "How much of each thing's own color the marks take, 0 (all in `lead`) to 1."
+      },
+      {
+       "name": "lead",
+       "type": "Rgb1",
+       "doc": "The pencil's or charcoal's color, sRGB 0 to 1."
+      },
+      {
+       "name": "paper",
+       "type": "Rgb1",
+       "doc": "The paper's color, sRGB 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "CrossStitchScreen",
+     "kind": "interface",
+     "doc": "Cross-stitch: a cross of thread a square of cloth, in a few shades a color.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"crossstitch\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "stitch",
+       "type": "number",
+       "doc": "A stitch's square, in CSS pixels."
+      },
+      {
+       "name": "shades",
+       "type": "number",
+       "doc": "Shades of thread a color channel (2 and up)."
+      },
+      {
+       "name": "cloth",
+       "type": "Rgb1",
+       "doc": "The cloth's color, sRGB 0 to 1."
+      },
+      {
+       "name": "fill",
+       "type": "boolean",
+       "doc": "Whether the backdrop is stitched too, or left as bare cloth."
+      }
+     ]
+    },
+    {
+     "name": "ChalkScreen",
+     "kind": "interface",
+     "doc": "A chalk drawing on a board: dusty lines round every thing, the lights rubbed in with the side of the stick.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"chalk\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "board",
+       "type": "Rgb1",
+       "doc": "The board's color, sRGB 0 to 1."
+      },
+      {
+       "name": "width",
+       "type": "number",
+       "doc": "How wide the lines are, in CSS pixels."
+      },
+      {
+       "name": "fill",
+       "type": "number",
+       "doc": "How much of the lights is rubbed in with the side of the stick, 0 to 1."
+      },
+      {
+       "name": "color",
+       "type": "number",
+       "doc": "How much of each thing's own color the chalk takes, 0 (white chalk) to 1."
+      }
+     ]
+    },
+    {
+     "name": "StainedGlassScreen",
+     "kind": "interface",
+     "doc": "A stained glass window: the picture cut into panes of colored glass held in lead. The panes are cells fixed in the\nworld (a Voronoi of a jittered grid, measured along each surface rather than through it), so they stay on their\nsurfaces as the view turns and slides; each is one color, the picture's at the pane's own middle, made richer and\nlit from behind. The backdrop is glass too, in larger panes fixed on the screen.",
+     "props": [
+      {
+       "name": "kind",
+       "type": "\"glass\"",
+       "doc": "Which screen this is."
+      },
+      {
+       "name": "pane",
+       "type": "number",
+       "doc": "A pane's size, as a share of how far the scene reaches."
+      },
+      {
+       "name": "lead",
+       "type": "number",
+       "doc": "The lead's width, in CSS pixels."
+      },
+      {
+       "name": "behind",
+       "type": "number",
+       "doc": "How bright the light behind the window is toward its middle, 0 to 1."
+      },
+      {
+       "name": "vary",
+       "type": "number",
+       "doc": "How much panes differ from one another and how uneven the glass inside each one is, 0 to 1."
+      },
+      {
+       "name": "sky",
+       "type": "number",
+       "doc": "The backdrop's panes, in CSS pixels."
+      },
+      {
+       "name": "leadColor",
+       "type": "Rgb1",
+       "doc": "The lead's color, sRGB 0 to 1."
+      }
+     ]
+    },
+    {
+     "name": "ScreenLook",
+     "kind": "type",
+     "doc": "A style that is a pass over the finished picture at the screen's own size.",
+     "type": "StainedGlassScreen | RisoScreen | LinoScreen | PencilScreen | CrossStitchScreen | ChalkScreen | HalftoneScreen | TextScreen | MosaicScreen | CrtScreen | ThermalScreen | BlueprintScreen | WashScreen | NeonScreen | KnitScreen | GlitchScreen | AnaglyphScreen"
+    },
+    {
+     "name": "SCREENS",
+     "kind": "const",
+     "doc": "The kinds of screen there are.",
+     "type": "readonly [\"halftone\", \"text\", \"mosaic\", \"crt\", \"thermal\", \"blueprint\", \"wash\", \"neon\", \"knit\", \"glitch\", \"anaglyph\", \"riso\", \"lino\", \"pencil\", \"crossstitch\", \"chalk\", \"glass\"]"
+    }
+   ]
+  },
+  {
+   "id": "pixel-camera",
+   "title": "The snapped camera",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "IsoView",
+     "kind": "interface",
+     "doc": "Where the view looks from and how big an art pixel is in the world.",
+     "props": [
+      {
+       "name": "target",
+       "type": "Vec3",
+       "doc": "The point in the middle of the picture."
+      },
+      {
+       "name": "azimuth",
+       "type": "number",
+       "doc": "Degrees around the upright; 0 looks from +z (as the engine's `Orbit`)."
+      },
+      {
+       "name": "elevation",
+       "type": "number",
+       "doc": "Degrees above the level."
+      },
+      {
+       "name": "unit",
+       "type": "number",
+       "doc": "World units one art pixel covers."
+      }
+     ]
+    },
+    {
+     "name": "Basis",
+     "kind": "interface",
+     "doc": "The view's three ways: across the picture, up it, and into it (away from the eye).",
+     "props": [
+      {
+       "name": "right",
+       "type": "Vec3",
+       "doc": "The way right across the picture, in the world."
+      },
+      {
+       "name": "up",
+       "type": "Vec3",
+       "doc": "The way up the picture, in the world."
+      },
+      {
+       "name": "fwd",
+       "type": "Vec3",
+       "doc": "The way the view looks, into the picture."
+      }
+     ]
+    },
+    {
+     "name": "basisOf",
+     "kind": "function",
+     "doc": "The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees.",
+     "signatures": [
+      {
+       "code": "basisOf(azimuth: number, elevation: number): Basis"
+      }
+     ]
+    },
+    {
+     "name": "snapped",
+     "kind": "function",
+     "doc": "The view snapped to the art's grid: `origin` is the point the picture is drawn about (the target moved by less than\na pixel onto the grid) and `shift` how far, in art pixels across and up, the target lies from it (each within half\na pixel). The page slides the picture by `shift` the other way. `cell` is which pixel of the world's grid the origin\nis: a pattern laid by pixel (the dither) is laid from it, so the pattern stays on the surfaces as the view slides.",
+     "signatures": [
+      {
+       "code": "snapped(v: IsoView, b?: Basis): { origin: Vec3; shift: [number, number]; cell: [number, number] }"
+      }
+     ]
+    },
+    {
+     "name": "pixelOf",
+     "kind": "function",
+     "doc": "Where a world point lands, in art pixels across and up from the middle of a picture drawn about `origin`.",
+     "signatures": [
+      {
+       "code": "pixelOf(p: readonly number[], origin: readonly number[], b: Basis, unit: number): [number, number]"
+      }
+     ]
+    },
+    {
+     "name": "panned",
+     "kind": "function",
+     "doc": "The view slid by art pixels across and up the picture.",
+     "signatures": [
+      {
+       "code": "panned(v: IsoView, across: number, up: number): IsoView"
+      }
+     ]
+    },
+    {
+     "name": "eyeOf",
+     "kind": "function",
+     "doc": "The eye of a view `distance` back from its target: what a room's cutaway walls are judged from.",
+     "signatures": [
+      {
+       "code": "eyeOf(v: IsoView, distance: number): Vec3"
+      }
+     ]
+    },
+    {
+     "name": "turnStep",
+     "kind": "function",
+     "doc": "The next whole step of `step` degrees round from `azimuth`, one way (1) or the other (-1).",
+     "signatures": [
+      {
+       "code": "turnStep(azimuth: number, way: -1 | 1, step?: number): number"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-surfels",
+   "title": "Loose things over the scene",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "LooseActor",
+     "kind": "interface",
+     "doc": "What a loose thing is made of, as the stage takes it: blobs in their rest pose, the bones that carry them, and how much each glows (a byte a blob). An engine `Actor` is one.",
+     "props": [
+      {
+       "name": "blobs",
+       "type": "{ count: number; center: ArrayLike<number>; scale: ArrayLike<number>; quat: ArrayLike<number>; color: ArrayLike<number>; opacity: ArrayLike<number> }",
+       "doc": "The blobs in their rest pose: centers and scales (three numbers each), turns (four), colors (three, linear 0 to 1) and opacities."
+      },
+      {
+       "name": "skin",
+       "type": "{ joints: ArrayLike<number>; weights: ArrayLike<number> }",
+       "doc": "Each blob's four bones and their weights; a blob is carried whole by its heaviest bone."
+      },
+      {
+       "name": "skeleton",
+       "type": "{ matrix: ArrayLike<number> }",
+       "doc": "The bones' skin matrices as they stand now, sixteen numbers a bone."
+      },
+      {
+       "name": "glow",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "How much each blob glows, a byte a blob (0 to 255); left out, none does."
+      },
+      {
+       "name": "weather",
+       "optional": true,
+       "type": "boolean",
+       "doc": "Weather (clouds, rain, snow): it glows only to keep its own color, so it gives no light."
+      },
+      {
+       "name": "lies",
+       "optional": true,
+       "type": "boolean",
+       "doc": "What lies on the scene (snow lying): it glows only to keep its own color, and is read afresh less often."
+      },
+      {
+       "name": "grow",
+       "optional": true,
+       "type": "number",
+       "doc": "How many times its blobs' own size each is drawn (1 when left out)."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-shared",
+   "title": "Shared with the main entry",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "Vec3",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "Vec3",
+     "main": true
+    },
+    {
+     "name": "Rgb",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "Rgb",
+     "main": true
+    },
+    {
+     "name": "CLOUD_COVERS",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "CLOUD_COVERS",
+     "main": true
+    },
+    {
+     "name": "SkyEase",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "SkyEase",
+     "main": true
+    },
+    {
+     "name": "WEATHERS",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "WEATHERS",
+     "main": true
+    },
+    {
+     "name": "WINDS",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "WINDS",
+     "main": true
+    },
+    {
+     "name": "isClear",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "isClear",
+     "main": true
+    },
+    {
+     "name": "skyState",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "skyState",
+     "main": true
+    },
+    {
+     "name": "CloudId",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "CloudId",
+     "main": true
+    },
+    {
+     "name": "SkyState",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "SkyState",
+     "main": true
+    },
+    {
+     "name": "WeatherId",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "WeatherId",
+     "main": true
+    },
+    {
+     "name": "WindId",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "WindId",
+     "main": true
+    },
+    {
+     "name": "TIMES",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "TIMES",
+     "main": true
+    },
+    {
+     "name": "timeOf",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "timeOf",
+     "main": true
+    },
+    {
+     "name": "TimeId",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "TimeId",
+     "main": true
+    },
+    {
+     "name": "TimeOfDay",
+     "kind": "alias",
+     "doc": "The main entry's own: one declaration, imported from either entry.",
+     "of": "TimeOfDay",
+     "main": true
+    }
+   ]
+  },
+  {
+   "id": "pixel-index",
+   "title": "Old names, kept for one release",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelLook",
+     "kind": "type",
+     "doc": "Old name of `PixelStageLook`, kept for one release: the main entry's `PixelLook` is the blob stage's pixel pass, another thing.",
+     "type": "PixelStageLook"
+    },
+    {
+     "name": "DEFAULT_LIGHT",
+     "kind": "const",
+     "doc": "Old name of `DEFAULT_PIXEL_LIGHT`, kept for one release: the main entry's `DEFAULT_LIGHT` is the cutter's baked light.",
+     "type": "PixelLight"
+    },
+    {
+     "name": "DEFAULT_LOOK",
+     "kind": "const",
+     "doc": "Old name of `DEFAULT_PIXEL_LOOK`, kept for one release, renamed with `PixelStageLook`.",
+     "type": "PixelStageLook"
+    },
+    {
+     "name": "Lamp",
+     "kind": "type",
+     "doc": "Old name of `PixelLamp`, kept for one release: the main entry's `Lamp` is a lamp whose shadows the cutter bakes.",
+     "type": "PixelLamp"
+    },
+    {
+     "name": "WaterLook",
+     "kind": "type",
+     "doc": "Old name of `PixelWaterLook`, kept for one release: the main entry's `WaterLook` is how the blob stage colors a water surface.",
+     "type": "PixelWaterLook"
+    },
+    {
+     "name": "GlassLook",
+     "kind": "type",
+     "doc": "Old name of `PixelGlassLook`, kept for one release: the main entry's `GlassLook` is the stained glass look.",
+     "type": "PixelGlassLook"
+    },
+    {
+     "name": "CutoutLook",
+     "kind": "type",
+     "doc": "Old name of `PixelCutoutLook`, kept for one release: the main entry's `CutoutLook` is the paper cutout filter.",
+     "type": "PixelCutoutLook"
     }
    ]
   }

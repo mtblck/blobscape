@@ -219,39 +219,34 @@ Props and lands carry `tags` from one fixed list (`TAGS`): what a thing is, for 
 
 > New in this release and likely to change: its names and settings may move between minor versions.
 
-`@blobscape/engine/pixel` is a second renderer for sharp pixel art: a scene is cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art's pixels, and lit and painted a pixel at a time. It is its own entry, one file, so a page that only wants it pays for it alone.
+`@blobscape/engine/pixel` is a second renderer for sharp pixel art: a scene is cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art's pixels, and lit and painted a pixel at a time. It is its own entry and needs no three.js; what it shares with the main entry (the scene compiler, the cutter, `Skeleton`) is one copy in shared chunks, so an app that uses both loads that code once.
 
 ```ts
-import { compileScene, buildVoxels, type SceneDoc } from '@blobscape/engine'
-import { PixelStage, cutPixelScene, pixelStyle, type PixelPlayer } from '@blobscape/engine/pixel'
+import type { SceneDoc } from '@blobscape/engine'
+import { PixelStage, ScenePlay, cutPixelScene, pixelStyle, playableScene } from '@blobscape/engine/pixel'
 
-declare const doc: SceneDoc                  // a scene description: AGENTS.md
+declare const doc: SceneDoc                  // a scene description (AGENTS.md); give it `fires` for a fire, `water` for a pond
 declare const canvas: HTMLCanvasElement      // the stage fills the canvas's parent: give that the view's size
 
-const scene = compileScene(doc)
-// a second or more: in an app, cut in a worker and post the result back with `pixelSceneBuffers(cut)`
-const cut = cutPixelScene({ make: (s) => buildVoxels(scene.spec(s)), compiled: scene, pose: scene.pose, loop: scene.loop }, { spacing: 0.017 })
+const scene = playableScene(doc, { time: 'night' })              // its lamps and fire lit, a night sky; no time: as written
+// a second or more: in an app, call playableScene and cut in a worker, and post the cut back with `pixelSceneBuffers(cut)`
+const cut = cutPixelScene(scene.source, { spacing: 0.017 })
 
-const o = scene.orbit
-const player: PixelPlayer = {
-  loop: scene.loop,
-  pose: (sk, t) => scene.pose(sk, t),
-  lights: (t) => scene.lights(t),
-  sky: [[0.55, 0.7, 0.92], [0.92, 0.86, 0.76]],                  // the backdrop, top and bottom, sRGB 0 to 1
-  view: {
-    target: [o.target[0], o.target[1], o.target[2]], azimuth: o.azimuth, elevation: o.elevation, distance: o.distance,
-    height: 2 * o.distance * Math.tan((20 * Math.PI) / 180),     // how much of the world the picture's height shows
-  },
-}
 const stage = new PixelStage(canvas)
 stage.onError = (message) => console.error(message)             // a device that can't draw it says so here
-stage.setScene(cut, player)
 stage.setStyle(pixelStyle('pixel'))                              // or any of PIXEL_STYLES: 'cel', 'oil', 'halftone', 'text'...
 stage.setLook({ size: 3 })                                       // an art pixel is three CSS pixels
+const play = new ScenePlay(stage, scene, { weather: 'light-rain', wind: 'breeze' })
+play.show(cut)                                                   // the scene, its fire, the clouds, the rain on its water
 stage.play()
+
+// later: the sky eases there over a few seconds, and the fire goes out in the downpour
+play.setSky({ weather: 'thunderstorm', wind: 'gale' })
 ```
 
-The stage draws the scene's water, glass, lamps and windows' sunbeams itself. Weather, clouds, fire, the aurora and the rest of a scene's sky are worked out elsewhere in the engine and handed to the stage each frame (`setExtras`, `setFalling`, `setClouds`, `setAurora`, `setWaterField`); blobscape.dev's Diorama does it with a scene player that is not in the package yet, so for now a scene shows on this stage without them. `pixelStyleSettings(style)` lists what a style offers to change, with labels and limits, and `styleWith` lays chosen values on it.
+`ScenePlay` plays the scene with everything that goes with it: its water (swells, the wind's waves, the rain's rings, foam and spray), its fires (blown by the wind, damped and put out by rain), the weather (`WEATHERS`, `CLOUD_COVERS`, `WINDS`: clouds marched a pixel at a time, rain and snow that land on the scene, snow lying, lightning), the shared moon and stars, and a sky effect (`SKY_EFFECTS`: an aurora or a meteor shower, out at night under a clear sky). What the scene's `setting` leaves no room for (rain in a room, wind under water) is left out whatever is asked. `show` lays the scene's own sun on the stage; to change the style afterward use `play.setStyle(style)`, which keeps that sun under the style's own light. The engine's `ScenePlayer` does the work each frame; `pixelPlayerFor` is the same wiring for a page that eases the sky itself, and `pixelView(orbit)` frames a `PixelPlayer` written by hand as the scene's own view is framed. `pixelStyleSettings(style)` lists what a style offers to change, with labels and limits, and `styleWith` lays chosen values on it.
+
+Names and units. Where both entries have a name it means one thing: `Vec3`, `Rgb` (palette colors, 0 to 255), the weathers, winds and times of day are the same exports. Six of this entry's names in 0.7.0 meant something else in the main entry, so they are renamed (and `DEFAULT_LOOK` with them): `PixelLook` is now `PixelStageLook`, `DEFAULT_LIGHT` and `DEFAULT_LOOK` are `DEFAULT_PIXEL_LIGHT` and `DEFAULT_PIXEL_LOOK`, and `Lamp`, `WaterLook`, `GlassLook` and `CutoutLook` are `PixelLamp`, `PixelWaterLook`, `PixelGlassLook` and `PixelCutoutLook`. The old names still work for one release, marked deprecated. On the pixel stage an art pixel is `setLook({ size })` CSS pixels; the lengths of lines, strokes, engravings, water, glass and paper cutout are in art pixels, a screen style's sizes in CSS pixels, places and heights in the scene's units; a look's colors are sRGB 0 to 1, while lamps, haze and the light from all round are linear.
 
 ## Files
 

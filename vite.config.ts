@@ -12,7 +12,7 @@ const BASE = '/'
 
 // The Ink Studio side-by-side page (dev/ink-compare/) is built only on Vercel previews or when asked
 // (INK_COMPARE=1), never for production: scripts/ink-studio-preview.mjs puts Ink Studio beside it (the same test).
-// The pixel art sharpness spike (dev/pixel-spike/) is a test page built under the same rule.
+// The pixel art sharpness spike (dev/pixel-spike/) and the pixel entry's play test (dev/pixel-play/) are test pages built under the same rule.
 const INK_COMPARE = process.env.INK_COMPARE === '1' || (process.env.INK_COMPARE !== '0' && process.env.VERCEL_ENV === 'preview')
 
 // `vite preview` sends the production headers from vercel.json, so the CSP
@@ -34,7 +34,7 @@ export default defineConfig({
         'fit-a-picture': resolve(import.meta.dirname, 'experiments/fit-a-picture/index.html'),
         'splat-to-sprite': resolve(import.meta.dirname, 'experiments/splat-to-sprite/index.html'),
         'engine-lab': resolve(import.meta.dirname, 'engine-lab/index.html'),
-        ...(INK_COMPARE && { 'ink-compare': resolve(import.meta.dirname, 'dev/ink-compare/index.html'), 'pixel-spike': resolve(import.meta.dirname, 'dev/pixel-spike/index.html') }),
+        ...(INK_COMPARE && { 'ink-compare': resolve(import.meta.dirname, 'dev/ink-compare/index.html'), 'pixel-spike': resolve(import.meta.dirname, 'dev/pixel-spike/index.html'), 'pixel-play': resolve(import.meta.dirname, 'dev/pixel-play/index.html') }),
       },
     },
   },

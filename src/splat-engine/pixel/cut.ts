@@ -18,7 +18,7 @@ export interface PixelScene {
   solid: number
   /** The surfels' records. @internal */
   data: Float32Array
-  /** How far the furthest surfel is from the origin. */
+  /** How far the furthest surfel is from the origin, in the scene's units. */
   reach: number
   /** The grid's spacing it was cut on, in the scene's units (blocks are whole cells of it). */
   spacing?: number

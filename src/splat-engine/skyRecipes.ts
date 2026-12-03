@@ -1,6 +1,6 @@
 import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Rgb } from '../splat-core/pixel.ts'
-import { STAGE_FOV } from '../splat-core/orbit.ts'
+import { STAGE_FOV } from '../splat-core/fov.ts'
 import { hash } from './built.ts'
 import type { BoneDoc, MoveDoc, PartDoc, SceneDoc, SpeckDoc } from './sceneDoc.ts'
 

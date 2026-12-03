@@ -1,5 +1,5 @@
 import { KNIT_PATTERNS } from '../styles/knitLooks.ts'
-import { DEFAULT_LIGHT, DEFAULT_LOOK } from './stage.ts'
+import { DEFAULT_PIXEL_LIGHT, DEFAULT_PIXEL_LOOK } from './stage.ts'
 import type { PixelStyle } from './styles.ts'
 
 /**
@@ -68,7 +68,7 @@ const SCREEN: Record<string, PixelSetting[]> = {
 /** Where a path leads in a style, over what a stage starts with (a style only says what it changes). A name that is a number picks from a list (`look.screen.inks.0`). */
 function read(style: PixelStyle, at: string): unknown {
   const [top, ...rest] = at.split('.')
-  let v: unknown = top === 'light' ? { ...DEFAULT_LIGHT, ...(style.light ?? {}) } : { ...DEFAULT_LOOK, ...(style.look ?? {}) }
+  let v: unknown = top === 'light' ? { ...DEFAULT_PIXEL_LIGHT, ...(style.light ?? {}) } : { ...DEFAULT_PIXEL_LOOK, ...(style.look ?? {}) }
   for (const k of rest) v = v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined
   return v
 }
@@ -78,7 +78,7 @@ export function pixelStyleSettings(style: PixelStyle): PixelSetting[] {
   const look = style.look ?? {}, lit = style.light !== null, out: PixelSetting[] = []
   const s = look.screen
   // the art itself: its steps of color and the pattern between them, wherever the style leaves them on
-  if ((look.levels ?? DEFAULT_LOOK.levels) < 256) out.push(count('look.levels', 'Steps a color', 4, 64, 4, 'How many steps each of red, green and blue is rounded to.'), share('look.dither', 'Dither'))
+  if ((look.levels ?? DEFAULT_PIXEL_LOOK.levels) < 256) out.push(count('look.levels', 'Steps a color', 4, 64, 4, 'How many steps each of red, green and blue is rounded to.'), share('look.dither', 'Dither'))
   if (lit && (style.light?.steps ?? 0) > 0) out.push(TONES)
   if (look.blocks) out.push(count('look.blocks.size', 'Block size', 2, 20, 1, 'How many cells of the cut a cube is across.'))
   if (look.cutout) out.push(px('look.cutout.shadow', 'Shadow length', 0, 12), share('look.cutout.strength', 'Shadow strength'), share('look.cutout.soft', 'Soft shadows'), { at: 'look.cutout.from', label: 'Light from', kind: 'range', min: 0, max: 345, step: 15, unit: 'degrees' }, share('look.cutout.grain', 'Paper grain'))
@@ -102,7 +102,7 @@ export function pixelStyleSettings(style: PixelStyle): PixelSetting[] {
     // one ink for every line, where the style names one (Inked); otherwise lines are a darker shade of what they are on
     if (read(style, 'look.lines.ink') !== undefined) out.push(color('look.lines.ink', 'Line ink'))
   }
-  if ((look.halo ?? DEFAULT_LOOK.halo) > 0) out.push(GLOW)
+  if ((look.halo ?? DEFAULT_PIXEL_LOOK.halo) > 0) out.push(GLOW)
   return out
 }
 

@@ -5,7 +5,7 @@ import { KNIT_PATTERNS } from '../styles/knitLooks.ts'
 
 /**
  * Screens: styles that are a pass over the finished picture, drawn at the screen's own size (private; pages reach
- * them as `PixelLook.screen`). The art is finished as ever (light, lines, water, glass, halo, grade, levels) into a
+ * them as `PixelStageLook.screen`). The art is finished as ever (light, lines, water, glass, halo, grade, levels) into a
  * target the size of the art, and one more pass draws the canvas, which for these is as many device pixels across as
  * the art's pixels cover, so a dot, a letter or a tile can be finer than an art pixel. Each pixel of that pass reads
  * the art, the depths and the ids. Sizes a look gives are in CSS pixels. A screen's grid is laid on the canvas, so the

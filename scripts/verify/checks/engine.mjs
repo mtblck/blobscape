@@ -8,6 +8,7 @@ const built = () => (readFileSync(new URL('../../../src/blobscape/engineCopy.ts'
 export default [
   {
     name: 'engine-page',
+    smoke: true,
     about: 'the three live demos draw, chips swap them, phone fit, the built-on link',
     entries: ['src/blobscape/Engine.tsx', 'src/blobscape/engineCopy.ts'],
     files: ['src/blobscape/Clockwork.tsx'],
@@ -220,6 +221,7 @@ export default [
   },
   {
     name: 'spec-page',
+    smoke: true,
     about: 'the spec page: sections, sample file, prerendered, linked from the engine page',
     entries: ['src/blobscape/Spec.tsx', 'src/blobscape/markdown.ts', 'src/blobscape/specCopy.ts'],
     files: ['docs/rigged-splats.md', 'public/rigged-splats/'],
@@ -244,15 +246,17 @@ export default [
   },
   {
     name: 'api-page',
-    about: 'the engine docs: prerendered with the guide and the reference, every section in its part, find a name, fits a phone, the contents follow what is read, linked from the engine page, and an in-app visit loads it',
+    smoke: true,
+    about: 'the engine docs: prerendered with the guide and the reference, every section in its part, the pixel entry its own part, find a name, fits a phone, the contents follow what is read, linked from the engine page, and an in-app visit loads it',
     entries: ['src/blobscape/api/EngineApi.tsx', 'src/blobscape/api/types.ts', 'src/blobscape/api/guide.ts', 'src/blobscape/api/useActiveEntry.ts'],
     files: ['src/blobscape/engineApi.json', 'packages/engine/README.md'],
     async run({ base, fails, ok, open, axe }) {
       const html = await (await fetch(base + '/engine/docs/')).text()
       const door = (await (await fetch(base + '/engine/')).text()).includes('href="/engine/docs/"')
-      const pre = { stage: html.includes('<article id="Stage"'), guide: html.includes('id="a-creature-on-a-canvas"'), data: html.includes('id="engine-api-data"'), door }
-      if (!(pre.stage && pre.guide && pre.data && pre.door)) fails.push(`docs page: prerendered ${JSON.stringify(pre)}`)
-      else ok('docs page: prerendered with the guide, the reference and its data, and the engine page links to it')
+      const pixelPart = html.slice(html.indexOf('id="part-pixel"'))
+      const pre = { stage: html.includes('<article id="Stage"'), guide: html.includes('id="a-creature-on-a-canvas"'), data: html.includes('id="engine-api-data"'), door, pixel: html.includes('<article id="pixel.PixelStage"') && pixelPart.includes('@blobscape/engine/pixel') && pixelPart.includes('href="#pixel.PixelStageLook"') && pixelPart.includes('href="#Skeleton"') }
+      if (!(pre.stage && pre.guide && pre.data && pre.door && pre.pixel)) fails.push(`docs page: prerendered ${JSON.stringify(pre)}`)
+      else ok('docs page: prerendered with the guide, the reference (the pixel entry as its own part, its names anchored pixel.<name>) and its data, and the engine page links to it')
       const s = await open('/engine/docs/', { viewport: { width: 390, height: 800 } })
       await s.page.waitForSelector('[data-testid=api] article', { timeout: 20000 }).catch(() => {})
       const count = () => s.page.evaluate(() => ({ parts: document.querySelectorAll('[data-testid=api-part] > div > h2').length, sections: document.querySelectorAll('[data-testid=api-part] > section > h3').length, names: document.querySelectorAll('[data-testid=api] article').length, guide: document.querySelectorAll('[data-testid=api-guide] pre').length, wide: document.documentElement.scrollWidth - window.innerWidth }))
@@ -274,6 +278,13 @@ export default [
       const went = await s.page.evaluate(() => ({ hash: location.hash, top: Math.round(document.getElementById('Orbit').getBoundingClientRect().top), current: document.querySelector('nav[aria-label="On this page"] [aria-current]')?.textContent }))
       if (!(reading === 'Stage' && went.hash === '#Orbit' && went.top >= 0 && went.top < 300 && went.current === 'Orbit')) fails.push(`docs page: reading Stage marks ${reading}; the Orbit link gives ${JSON.stringify(went)}`)
       else ok('docs page: the contents mark the entry being read, and a type links to its entry')
+      // in the pixel entry's part a type links to that part's own card, not the main entry's of the same name
+      await s.page.evaluate(() => document.getElementById('pixel.PixelStage').scrollIntoView())
+      await s.page.locator('[id="pixel.PixelStage.setLook"] a[href="#pixel.PixelStageLook"]').first().click()
+      await s.page.waitForFunction(() => document.querySelector('nav[aria-label="On this page"] [aria-current]')?.getAttribute('href') === '#pixel.PixelStageLook', null, { timeout: 5000 }).catch(() => {})
+      const pixelWent = await s.page.evaluate(() => ({ hash: location.hash, top: Math.round(document.getElementById('pixel.PixelStageLook').getBoundingClientRect().top), current: document.querySelector('nav[aria-label="On this page"] [aria-current]')?.getAttribute('href') }))
+      if (!(pixelWent.hash === '#pixel.PixelStageLook' && pixelWent.top >= 0 && pixelWent.top < 300 && pixelWent.current === '#pixel.PixelStageLook')) fails.push(`docs page: in the pixel part, PixelStage.setLook's PixelStageLook link gives ${JSON.stringify(pixelWent)}`)
+      else ok("docs page: in the pixel entry's part a type links to that part's own card")
       // the contents: Core is open, a part being read opens itself, and any part opens and shuts by its button
       const nav = s.page.locator('nav[aria-label="On this page"]')
       const openParts = () => nav.locator('button[aria-expanded=true]').allTextContents()

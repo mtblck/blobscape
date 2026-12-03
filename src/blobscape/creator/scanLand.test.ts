@@ -6,7 +6,7 @@ import { checkProject } from '../../splat-engine/project.ts'
 import { sampleScan } from '../scan/sample.ts'
 import { modelId } from './models.ts'
 import { known } from './store.ts'
-import { SCAN_SPAN, landFromScan, scanGround, scanProject } from './scanLand.ts'
+import { SCAN_SPAN, landFromScan, scanGround, scanProject, scanTall } from './scanLand.ts'
 
 test('a scan comes in level, cleaned, its table kept as the ground, and as wide as a land', () => {
   const { blobs, part } = sampleScan(7, 0.5)
@@ -43,10 +43,27 @@ test('the ground is the top of the solid blobs over each cell, and the floor whe
   assert.ok(Math.abs(groundUnder([g], 0.5, 0.5, 3, -3)) < 0.01)
 })
 
+test('with a reach, the ground is the top of the blobs as drawn: a blob on edge stands higher than one lying flat', () => {
+  const b = new Blobs(2)
+  b.count = 2
+  b.center.set([0, 0, 0, 1, 0, 1])
+  b.opacity.set([1, 1])
+  // the first lies flat (thin along y); the second is turned a quarter about x, so its long z axis points up and its thin one along z
+  b.scale.set([0.1, 0.01, 0.1, 0.1, 0.01, 0.1])
+  b.quat.set([0, 0, 0, 1, Math.SQRT1_2, 0, 0, Math.SQRT1_2])
+  const g = scanGround(b, 0.25, 2)
+  assert.ok(Math.abs(groundUnder([g], 0.05, 0.05, 3, -3) - 0.02) < 0.005)
+  assert.ok(Math.abs(groundUnder([g], 1, 1, 3, -3) - 0.2) < 0.005)
+})
+
 test('a scan land opens as a project the checker takes', () => {
   const p = scanProject(modelId(new Uint8Array([4, 2])), 'Desk')
   assert.deepEqual(checkProject(p, known), [])
   assert.equal(p.props.length, 0)
+  // a tall scan with no table is looked at from far enough back, about its middle
+  const tall = scanProject(modelId(new Uint8Array([4, 2])), 'Mug', 3)
+  assert.ok(tall.camera!.distance > p.camera!.distance && tall.camera!.target[1] === 1.5)
+  assert.ok(Math.abs(scanTall(landFromScan(sampleScan(7, 0.3).blobs)) - 0.6) < 0.6)
 })
 
 test('a scan land takes the scene\'s sun (#463): baked under it, and its paint alone where light is live', async () => {

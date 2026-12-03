@@ -1,7 +1,7 @@
 /**
  * What every browser check shares: the production server (dist under the
  * vercel.json headers), a pool of Chromium browsers, and the helpers a check
- * gets as `t` (open, ok, fails, axe, tabClick, solidPixels, ballPly).
+ * gets as `t` (open, ok, fails, axe, tabClick, solidPixels, ballPly, backends).
  */
 import { chromium } from 'playwright-core'
 import { AxeBuilder } from '@axe-core/playwright'
@@ -9,6 +9,7 @@ import { createServer } from 'node:http'
 import { readFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import { join, extname, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { backendsFor } from './tiers.mjs'
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const dist = join(root, 'dist')
@@ -61,7 +62,11 @@ export function ballPly(n = 2000) {
  * The `t` a check runs with. Its own list of failures and its own log, so
  * checks running side by side don't mix their output.
  */
-export function checkContext(browser, base, parts) {
+/**
+ * `both`: draw on WebGL as well as WebGPU where a check can (`--both`, the nightly run). By day a check that
+ * loops over `backends` draws on WebGPU alone and skips what compares the two.
+ */
+export function checkContext(browser, base, parts, { both = false } = {}) {
   mkdirSync(shots, { recursive: true })
   const fails = []
   const log = []
@@ -135,5 +140,5 @@ export function checkContext(browser, base, parts) {
   // closes whatever a failed check left open
   const cleanup = () => Promise.all([...contexts].map((c) => c.close().catch(() => {})))
 
-  return { base, root, readFileSync, shots, join, fails, ok, log, open, tabClick, axe, solidPixels, ballPly, wants, DESKTOP, PHONE, cleanup }
+  return { base, root, readFileSync, shots, join, fails, ok, log, open, tabClick, axe, solidPixels, ballPly, wants, both, backends: backendsFor(both), DESKTOP, PHONE, cleanup }
 }

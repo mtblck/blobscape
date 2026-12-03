@@ -2,18 +2,23 @@ import { readRiggedGlb } from '../../splat-engine/glb.ts'
 import { openGlb, readMeshGlb, readObj, type MeshFile } from '../../splat-engine/meshFile.ts'
 import { meshBounds } from '../../splat-engine/meshShape.ts'
 import { readSkinnedGlb } from '../../splat-engine/skinnedModel.ts'
+import { MeshFileError } from '../../splat-engine/meshFile.ts'
+import { readSplatFile } from '../../splat-core/importer.ts'
 import { isMeshGlb, rigFromModel } from '../modelRig.ts'
-import { OPEN_MOST, SCATTERED, meshModelFrom, modelFrom, openShare, rawTexture, scatteredStill, type ModelProp, type RawImage } from './models.ts'
+import { stillActor } from '../scan/studio.ts'
+import { landFromScan } from './scanLand.ts'
+import { OPEN_MOST, SCATTERED, meshModelFrom, modelFrom, openShare, rawTexture, scatteredStill, type ModelProp, type RawImage, type SplatModel } from './models.ts'
 import type { ModelFile } from './store.ts'
 
 /**
  * A model of the visitor's own read from its file in the browser (Props mode's Open a model, #367 to #369): a rigged
  * splat .glb plays its moves; a rigged mesh .glb is covered in blobs on its bones; a still mesh (.obj with its .mtl
- * text, or a .glb) is cut on the scene's grid when it is closed and covered in blobs when it isn't (`open`). Scans
- * (#381) and models of whole scenes (#380) are read elsewhere.
+ * text, or a .glb) is cut on the scene's grid when it is closed and covered in blobs when it isn't (`open`); a splat
+ * scan kept for a land (#381) is read as one (`scanModel`). Models of whole scenes (#380) are read elsewhere.
  */
 export async function readModel(mf: ModelFile): Promise<{ model: ModelProp; open: boolean }> {
   const { file, bytes } = mf
+  if (mf.scan) return { model: await scanModel(mf), open: false }
   let m: ModelProp
   if (/\.glb$/i.test(file)) {
     try {
@@ -54,4 +59,17 @@ function skinnedTall(bytes: Uint8Array): number | undefined {
 /** Whether a .glb's mesh has a skin (a rigged mesh, not a still one). */
 function isSkinned(bytes: Uint8Array): boolean {
   try { return !!openGlb(bytes).json.skins?.length } catch { return false }
+}
+
+/** Most blobs a scan for a land is read with, on a phone and elsewhere: the rest of the room is for props. */
+export const SCAN_MOST = { phone: 200_000, other: 400_000 }
+
+/** A splat scan as a land (#381): read, leveled and cleaned, and kept as a model on one still bone. */
+export async function scanModel(mf: ModelFile): Promise<SplatModel> {
+  const phone = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+  const { blobs } = await readSplatFile(mf.bytes.slice().buffer, mf.file, phone ? SCAN_MOST.phone : SCAN_MOST.other)
+  const land = landFromScan(blobs)
+  if (!land.count) throw new MeshFileError('Nothing was left of the scan once it was cleaned')
+  const name = mf.file.replace(/\.[^.]*$/, '')
+  return { ...modelFrom({ name, ...stillActor(land), clips: [] }, mf.file, mf.bytes), scan: true }
 }

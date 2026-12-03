@@ -1,4 +1,4 @@
-import type { PixelLight, PixelLook } from './stage.ts'
+import type { PixelLight, PixelStageLook } from './stage.ts'
 
 /**
  * Styles for the pixel renderer. A style is data: the settings of the light and of the finish that make its look, laid
@@ -15,7 +15,7 @@ export interface PixelStyle {
   /** The light's settings it changes; `null` for no light worked out at all (the cut's own colors). */
   light?: Partial<PixelLight> | null
   /** The finish's settings it changes. */
-  look?: Partial<PixelLook>
+  look?: Partial<PixelStageLook>
 }
 
 /** The styles, the first the one a stage starts in. */

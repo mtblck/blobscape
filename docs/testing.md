@@ -12,9 +12,30 @@ Run the one that fits before merging. Say in the PR which one ran.
 | The change | Run |
 | --- | --- |
 | Docs, tests only, copy in a `.md` file | `npm test` |
-| Anything else (the usual case) | `npm run check` |
-| The build, hosting headers, `package.json` beyond its runtime `dependencies`, the check harness; or before a release | `npm test && npm run build && npm run verify` (the full run) |
-| Just want one area again after fixing it | `npm run verify -- <check or group>` |
+| Anything else (the usual case) | `npm run check` (the checks your change reaches, plus the smoke tier) |
+| The build, hosting headers, `package.json` beyond its runtime `dependencies`, the check harness; or before a release | `npm test && npm run build && npm run verify` (the full tier) |
+| The old Diorama or Scene Creator (`?engine=old`) | `npm run check` finds them; `npm run verify -- legacy` for all of them |
+| Just want one area again after fixing it | `npm run verify -- <check, group or tier>` |
+
+## Three tiers
+
+The browser checks come in three tiers (`scripts/verify/tiers.mjs`, held by `scripts/verify-tiers.test.mjs`):
+
+| Tier | What | How long here (3 at a time) |
+| --- | --- | --- |
+| `smoke` | every page loads, draws something and passes axe: `site`, `whats-new`, the desktop page sweeps, `layout`, the engine page, its docs and spec, the dark tools, the new Diorama and Scene Creator, and `smoke-draw-1`/`-2` (`checks/smoke.mjs`: each page that draws comes up and draws a picture that is not blank) | under 10 minutes |
+| `full` | every check but the legacy ones: a plain `npm run verify`, and the nightly run | see `--list` |
+| `legacy` | the old Diorama and Scene Creator (`?engine=old`: `checks/legacy.mjs` and `checks/creator.mjs`) | about an hour |
+
+- `npm run verify -- smoke`, `-- full`, `-- legacy` run a tier; names, groups and tiers mix (`-- smoke creature`).
+- `--smoke` and `--legacy` add a tier to whatever else is picked; `npm run check` is `--changed --smoke`.
+- Legacy checks run only when asked: by name, group or tier, by `--legacy`, or when `--changed` finds a file only
+  they cover: the old pages themselves, what only they import, and their own check files. A file the rest of the
+  suite also reaches (the engine, the shared controls, the harness, the build) is left to the rest.
+- Checks that can draw on both backends draw on WebGPU alone unless given `--both`, which the nightly run passes;
+  what compares the two backends is skipped then. `t.backends` (`['webgpu']`, or both) and `t.both` are what a
+  check loops over. The engine lab (a core check) and the creature tag keep both every time, so WebGL is still
+  drawn by day.
 
 The engine docs' reference is checked against the code by a unit test that needs TypeDoc, which lives in its own
 small package (`tools/api-docs`); `npm run check` installs it first (`npm run docs:deps`), and without it that one
@@ -61,8 +82,9 @@ not run again. `--no-retry` skips this.
 ## On GitHub
 
 `.github/workflows/check.yml` runs the unit tests and the build on every pull
-request, and every browser check as well each night on `main` (and by hand:
-Actions, Check, Run workflow, with an optional list of check names). A night
+request, and the full tier of browser checks on both backends (`--both`) each
+night on `main` (and by hand: Actions, Check, Run workflow, with an optional
+list of check names, groups or tiers; `legacy` runs the old pages' checks). A night
 that fails opens one issue, "Nightly browser checks are failing", with a link to
 the run; later failed nights add a line to it, and the first green night closes
 it. The run keeps `verify-shots/` for a week.
@@ -103,8 +125,8 @@ Some examples of what `--changed` runs:
 | One lesson (`lessons/Paint.tsx`) | its lesson check and that page in the desktop and phone sweeps |
 | The site's copy and dates (`site.ts`, `meta.ts`) | `site` |
 | Header or footer | `site`, `lessons-basics`, both page sweeps |
-| The pixel pass (`splat-engine/pixelPass.ts`) | every page drawn by the engine (10 checks) |
-| The engine's renderer (`splat-engine/engine.ts`, `shadow.ts`) or `splat-core/pixel.ts` | the `core` checks among the 35 they reach: `creature`, `diorama`, `engine-lab`, `layout` (and `sprite` for `pixel.ts`); `--wide` runs the rest |
+| The pixel pass (`splat-engine/pixelPass.ts`) | every page drawn by the engine |
+| The engine's renderer (`splat-engine/engine.ts`, `shadow.ts`) or `splat-core/pixel.ts` | the `core` checks among those they reach: `creature`, `engine-lab`, `diorama-next`, `scene-creator-next`, `sandbox-tools` (and `sprite` for `pixel.ts`); `--wide` runs the rest |
 | A file most checks import (`splat-core/blobs.ts`, `shared/ui.tsx`, `routes.ts`, the lesson shell) | the 10 `core` checks (see below) |
 
 To see what a change would run without running it:
@@ -123,9 +145,12 @@ npm run verify -- --changed --why --list                                  # your
   `ok`, `fails`, `axe`, `tabClick`, `solidPixels`, `ballPly`. Each check opens
   its own pages and closes them; nothing is shared between checks.
 - `npm run verify -- --list` lists every check with its last time.
-- A check can have `parts` (the page sweeps have one per page, `diorama-scenes`
-  one per scene): `--changed` then runs only the parts a change reaches, and the
-  check asks `t.wants(key)`.
+- A check can have `parts` (the page sweeps have one per page, the
+  `diorama-next-scenes` lanes one per scene file, `smoke-draw` one per page):
+  `--changed` then runs only the parts a change reaches, and the check asks
+  `t.wants(key)`.
+- A check marked `smoke: true` is in the smoke tier; one marked `legacy: true`
+  only runs when asked (see Three tiers).
 - `scripts/verify/graph.mjs` reads imports (static, `import()`, `new URL()`
   workers, `?raw`), and which packages each file imports by name. A change to
   `package.json` that only adds, bumps or drops runtime `dependencies` reaches
@@ -143,16 +168,20 @@ npm run verify -- --changed --why --list                                  # your
   the shared controls, the router, the lesson shell, toasts, the engine's
   renderer and pixel pipeline) runs only the checks
   marked `core: true`: `site`, `lessons-basics`, `lessons-rigs`,
-  `sandbox-tools`, `creature`, `diorama`, `engine-lab`, `sprite`, `fit` and
-  `layout`. Between them they draw with Spark and with the engine on WebGPU and
-  WebGL, make pixel art and sprite sheets, train, pose on the CPU, edit in the
-  sandbox and lay out every experiment, in about 5 minutes instead of 15. Add
+  `sandbox-tools`, `creature`, `diorama-next`, `scene-creator-next`,
+  `engine-lab`, `sprite`, `fit` and `layout`. Between them they draw with Spark
+  and with the engine on WebGPU and WebGL, draw on the new pixel renderer, make
+  sprite sheets, train, pose on the CPU, edit in the sandbox and lay out every
+  experiment, in a few minutes instead of an hour. Add
   `--wide` to run everything such a file reaches, for example when a change to
   the shared controls could show on every page.
 - `--changed` prints any changed file no check covers. That usually means a new
   page or asset that needs a check.
+- A page that draws needs a line in `checks/smoke.mjs` (its address, what to wait
+  for, what draws a frame and the element that shows it), so the smoke tier sees it.
 - Checks run three at a time, each in its own Chromium (`--jobs=N` to change it),
-  longest first by the times in `verify-shots/timings.json`. A check that runs
+  longest first by the times in `verify-shots/timings.json` (one with no time yet
+  first of all). A check that runs
   past 15 minutes is stopped and failed (`--limit=<seconds>`).
 - The browser here renders WebGPU and WebGL in software (SwiftShader), so a
   scene build or a frame costs far more than on a laptop. Engine pages draw

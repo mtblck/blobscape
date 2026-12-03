@@ -1,4 +1,13 @@
-// The pages on the new pixel renderer (#507, #508): Diorama and Scene Creator with `?engine=new`.
+// The pages on the new pixel renderer (#507, #508): Diorama and Scene Creator, at their own addresses.
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { root } from '../lib.mjs'
+import { deskSplat } from './creator.mjs'
+
+/** Scene descriptions with a file of their own: a change to one runs just that scene (the rest are made from props). */
+const SCENE_FILES = readdirSync(join(root, 'src/blobscape/diorama/scenes')).filter((f) => /^[a-z-]+\.ts$/.test(f)).map((f) => f.slice(0, -3))
+/** Every scene in a few lanes, dealt by their place in the page's own list, so a new scene is checked with no change here. */
+const LANES = 3
 
 /** In the page: draw the moment `t`, keep the picture as `window.__last`, and say how much of it is scene and how bright it is. */
 function grabIn({ t, hook, view }) {
@@ -44,6 +53,8 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`
 export default [
   {
     name: 'diorama-next',
+    core: true,
+    smoke: true,
     about: 'Diorama on the new pixel renderer: draws, one moment twice is one picture, four tabs on a phone, styles change the picture (engraving, woodcut and stipple too), night is darker than morning, the lighthouse starts at night, weather goes in the address',
     entries: ['src/blobscape/DioramaNext.tsx'],
     async run({ shots, join, fails, ok, open, axe }) {
@@ -146,8 +157,10 @@ export default [
   },
   {
     name: 'scene-creator-next',
-    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project',
-    entries: ['src/blobscape/SceneCreatorNext.tsx'],
+    core: true,
+    smoke: true,
+    about: 'Scene Creator on the new pixel renderer: the koi pond opens joined and drawn, a prop added from Props and taken back by Undo, Turn changes the picture, a weather picked goes in the project, a splat scan opens as the land and a prop stands on its tabletop, and the scan scene comes back after a reload and from its saved file in a fresh browser',
+    entries: ['src/blobscape/SceneCreatorNext.tsx', 'src/blobscape/creator/scanLand.ts', 'src/blobscape/creator/openModel.ts'],
     async run({ shots, join, fails, ok, open, axe }) {
       // a coarse pointer starts on Standard detail, which software rendering can manage
       const c = await open('/scene-creator/?offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
@@ -204,6 +217,141 @@ export default [
 
       await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next.png') })
       await axe(p, 'scene-creator-next')
+
+      // the wheel zooms the view in a whole step and Reset view puts it back
+      {
+        const box = await p.getByTestId('creator-next-view').boundingBox()
+        await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await p.mouse.wheel(0, -240)
+        const zoomed = await p.waitForFunction(() => window.__creatorNext.stage.view.zoom > 1, null, { timeout: 5000 }).then(() => true, () => false)
+        await p.getByTestId('creator-next-reset').click()
+        const back = await p.waitForFunction(() => window.__creatorNext.stage.view.zoom === 1, null, { timeout: 5000 }).then(() => true, () => false)
+        if (!(zoomed && back)) fails.push(`scene-creator-next: wheel zoom and Reset view ${JSON.stringify({ zoomed, back })}`)
+        else ok('scene-creator-next: the wheel zooms the view a step and Reset view puts it back')
+      }
+
+      // Scene mode's two pickers: the scenes (Diorama's picker) and the empty lands, each searched, with axe while open
+      await mode('Scene')
+      await p.getByTestId('creator-next-scene-picker').click()
+      const scenesOpen = await p.getByTestId('scene-picker').evaluate((el) => el.open && el.matches(':modal')).catch(() => false)
+      await p.getByTestId('scene-search').fill('koi')
+      const koiFound = await p.waitForSelector('[data-testid=scene-picker] [data-scene=koi]', { timeout: 10000 }).then(() => true, () => false)
+      await axe(p, 'scene-creator-next scene picker')
+      await p.getByRole('button', { name: 'Close the scene list' }).click()
+      if (!(scenesOpen && koiFound)) fails.push(`scene-creator-next: the scene picker ${JSON.stringify({ scenesOpen, koiFound })}`)
+      else ok('scene-creator-next: Select a Scene opens the scene picker and its search finds the koi pond')
+      await p.getByTestId('creator-next-land-picker').click()
+      const landsOpen = await p.getByTestId('land-picker').evaluate((el) => el.open && el.matches(':modal')).catch(() => false)
+      const lands = await p.evaluate(() => [...document.querySelectorAll('[data-testid=land-picker] [role=option]')].map((o) => o.dataset.scene))
+      await p.getByTestId('land-search').fill('snow')
+      await p.waitForTimeout(200)
+      const snowy = await p.evaluate(() => [...document.querySelectorAll('[data-testid=land-picker] [role=option]')].map((o) => o.dataset.scene))
+      await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next-lands.png') })
+      await axe(p, 'scene-creator-next land picker')
+      const landId = snowy[0] ?? lands[0]
+      await p.evaluate((id) => document.querySelector(`[data-testid=land-picker] [data-scene="${id}"]`).click(), landId)
+      const onLand = await p.waitForFunction((id) => { const pr = window.__creatorNext.project(); return pr?.land === id && pr.props.length === 0 }, landId, { timeout: 120000 }).then(() => true, () => false)
+      if (!(landsOpen && lands.length > 3 && snowy.length > 0 && snowy.length < lands.length && onLand)) fails.push(`scene-creator-next: the land picker ${JSON.stringify({ landsOpen, lands: lands.length, snowy, landId, onLand })}`)
+      else ok(`scene-creator-next: Select a Land lists ${lands.length} lands, "snow" finds ${snowy.length}, and picking ${landId} starts an empty scene on it`)
+
+      // a splat scan from Open a file is the land of a new scene (#381), and a prop set on it stands on its tabletop
+      await mode('Export')
+      await p.getByTestId('creator-next-open').setInputFiles({ name: 'desk.splat', mimeType: 'application/octet-stream', buffer: deskSplat() })
+      const scanned = await p.waitForFunction(() => { const h = window.__creatorNext; return !!h.ready && /^model-/.test(String(h.project()?.land)) && h.project()?.props.length === 0 && h.pieces === 1 }, null, { timeout: 300000 }).then(() => true, () => false)
+      const desk = scanned ? await grab(1) : undefined
+      if (!(scanned && desk.scene > 0.02)) fails.push(`scene-creator-next: a splat scan did not open as the land ${JSON.stringify({ scanned, desk, note: await p.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
+      else {
+        await mode('Props')
+        await p.getByTestId('creator-next-card-kit-boulder').click()
+        const stood = await p.waitForFunction(() => { const h = window.__creatorNext; return h.project()?.props.length === 1 && h.pieces === 2 }, null, { timeout: 300000 }).then(() => true, () => false)
+        // it stands on the scan's ground (the leveled tabletop at 0, or the block on it), never under it
+        const y = await p.evaluate(() => window.__creatorNext.project()?.props[0]?.at[1] ?? -1)
+        await grab(1)
+        await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next-scan.png') })
+        if (!(stood && y > -0.005)) fails.push(`scene-creator-next: a boulder on the scan ${JSON.stringify({ stood, y })}`)
+        else ok(`scene-creator-next: a splat scan opens as the land (${pct(desk.scene)} scene) and a boulder set on it stands on its ground at ${y.toFixed(2)}`)
+
+        // kept in this browser: a reload opens the scan scene again, the scan read back from the shelf
+        const scanScene = (props) => p.waitForFunction((n) => { const h = window.__creatorNext; return !!h?.ready && /^model-/.test(String(h.project()?.land)) && h.project()?.props.length === n && h.pieces === n + 1 }, props, { timeout: 300000 }).then(() => true, () => false)
+        await p.waitForTimeout(1500)
+        await p.reload({ waitUntil: 'load' })
+        const reopened = await scanScene(1)
+        const again = reopened ? await grab(1) : undefined
+        if (!(reopened && again.scene > 0.02)) fails.push(`scene-creator-next: the scan scene after a reload ${JSON.stringify({ reopened, again, status: await p.getByTestId('creator-next-status').innerText().catch(() => '') })}`)
+        else ok(`scene-creator-next: a reload opens the scan scene again from this browser (${pct(again.scene)} scene)`)
+
+        // saved as a file and opened in a browser that has never seen the scan: the file carries it
+        await mode('Export')
+        const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'Save as a file' }).click()])
+        const file = join(shots, 'scene-creator-next-scan.blobscape.json')
+        await dl.saveAs(file)
+        const f = await open('/scene-creator/?offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 }, isMobile: true, hasTouch: true })
+        const fresh = await f.page.waitForFunction(() => window.__creatorNext?.ready, null, { timeout: 400000 }).then(() => true, () => false)
+        if (fresh) {
+          await f.page.getByRole('tablist', { name: 'Scene Creator modes' }).getByRole('tab', { name: 'Export' }).click()
+          await f.page.getByTestId('creator-next-open').setInputFiles(file)
+        }
+        const carried = fresh && await f.page.waitForFunction(() => { const h = window.__creatorNext; return !!h.ready && /^model-/.test(String(h.project()?.land)) && h.project()?.props.length === 1 && h.pieces === 2 }, null, { timeout: 300000 }).then(() => true, () => false)
+        const opened = carried ? await f.page.evaluate(grabIn, { t: 1, hook: '__creatorNext', view: 'creator-next-view' }) : undefined
+        if (!(carried && opened.scene > 0.02)) fails.push(`scene-creator-next: the scan scene's file in a fresh browser ${JSON.stringify({ fresh, carried, opened, note: await f.page.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
+        else ok(`scene-creator-next: the scan scene saved as a file opens in a fresh browser with its scan and its boulder (${pct(opened.scene)} scene)`)
+
+        // a scene description (what Diorama opens) comes in as a project of its own land and its marked props
+        if (fresh) {
+          const posts = '{"name":"Two posts","loop":4,"palette":["#1f2d55","#4a6fae","#1b3a2a","#c79a63","#f4f1e4","#0a0f1e"],"camera":{"target":[0,0.3,0],"distance":3,"azimuth":18,"elevation":13},"bones":[{"name":"post","at":[-0.4,0,0],"prop":"Post"},{"name":"lamp","at":[0.4,0,0],"prop":"Lamp"}],"parts":[{"paint":"#1f2d55","shape":{"kind":"box","at":[0,-0.05,0],"half":[1,0.05,1]}},{"bone":"post","paint":"#4a6fae","shape":{"kind":"box","at":[-0.4,0.3,0],"half":[0.06,0.3,0.06]}},{"bone":"lamp","paint":"#1b3a2a","shape":{"kind":"sphere","at":[0.4,0.2,0],"r":0.2}}]}'
+          await f.page.getByTestId('creator-next-open').setInputFiles({ name: 'two-posts.json', mimeType: 'application/json', buffer: Buffer.from(posts) })
+          const described = await f.page.waitForFunction(() => { const h = window.__creatorNext, pr = h.project(); return !!h.ready && pr?.name === 'Two posts' && typeof pr.land === 'object' && pr.props.length === 2 && h.pieces === 3 }, null, { timeout: 200000 }).then(() => true, () => false)
+          const drawn = described ? await f.page.evaluate(grabIn, { t: 1, hook: '__creatorNext', view: 'creator-next-view' }) : undefined
+          if (!(described && drawn.scene > 0.02)) fails.push(`scene-creator-next: a scene description from Open a file ${JSON.stringify({ described, drawn, note: await f.page.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
+          else ok(`scene-creator-next: a scene description from Open a file opens as its land and its two marked props (${pct(drawn.scene)} scene)`)
+        }
+        await f.ctx.close()
+      }
     },
   },
+  // every scene on the new page, a lane of them in one page each: opened through the page's own scene list (no
+  // reload, no transition), drawn, and not blank, with nothing said in the console or the failure line
+  ...Array.from({ length: LANES }, (_, lane) => ({
+    name: `diorama-next-scenes-${lane + 1}`,
+    about: `Diorama on the new pixel renderer, lane ${lane + 1} of ${LANES} of its scenes in turn: each is cut, drawn and not blank`,
+    entries: ['src/blobscape/DioramaNext.tsx'],
+    parts: Object.fromEntries(SCENE_FILES.map((id) => [id, [`src/blobscape/diorama/scenes/${id}.ts`]])),
+    async run({ shots, join, fails, ok, open, wants }) {
+      const d = await open('/experiments/diorama/?offscreen=1&detail=standard&transition=cut', { viewport: { width: 1024, height: 768 } })
+      const p = d.page
+      const up = await p.waitForFunction(() => window.__dioramaNext?.ready && window.__dioramaNext.show, null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) { fails.push(`diorama-next-scenes-${lane + 1}: the page never came up (status "${await p.getByTestId('diorama-next-status').innerText().catch(() => '')}")`); return }
+      const all = await p.evaluate(() => window.__dioramaNext.scenes())
+      // a change to one scene's own file runs that scene; anything else runs every scene in the lane
+      const some = SCENE_FILES.some((f) => !wants(f))
+      const mine = all.filter((id, i) => i % LANES === lane && (!some || wants(id)))
+      const first = await p.evaluate(() => new URL(location.href).searchParams.get('scene') ?? '')
+      let drawn = 0
+      for (const id of mine) {
+        const t0 = Date.now()
+        if (id !== first) {
+          await p.evaluate(() => { window.__oldPlayer = window.__dioramaNext.player })
+          await p.evaluate((id) => window.__dioramaNext.show(id), id)
+          const came = await p.waitForFunction((id) => {
+            const h = window.__dioramaNext
+            if (document.querySelector('[data-testid=diorama-next-failed]')) return 'failed'
+            return h.player && h.player !== window.__oldPlayer && new URL(location.href).searchParams.get('scene') === id && !document.querySelector('[data-testid=diorama-next-loading]') ? 'drawn' : false
+          }, id, { timeout: 240000 }).then((h) => h.jsonValue(), () => 'timeout')
+          if (came !== 'drawn') {
+            fails.push(`diorama-next ${id}: ${came === 'failed' ? `the page says "${await p.getByTestId('diorama-next-failed').innerText().catch(() => '')}"` : 'never drawn in four minutes'}`)
+            if (came === 'failed') break
+            continue
+          }
+        }
+        const g = await p.evaluate(grabIn, { t: 2, hook: '__dioramaNext', view: 'diorama-next-view' })
+        const failed = await p.getByTestId('diorama-next-failed').count()
+        if (failed || !(g.scene > 0.03 && g.colors > 12)) {
+          fails.push(`diorama-next ${id}: ${failed ? 'the failure line shows' : `looks blank ${JSON.stringify(g)}`}`)
+          await p.screenshot({ path: join(shots, `diorama-next-${id}.png`) })
+        } else { drawn++; ok(`diorama-next ${id}: drawn at ${g.w} × ${g.h}, ${pct(g.scene)} of it scene, ${g.colors} colors (${((Date.now() - t0) / 1000).toFixed(1)} s)`) }
+      }
+      if (drawn === mine.length) ok(`diorama-next-scenes-${lane + 1}: all ${drawn} scenes drawn (${mine.join(', ')})`)
+      await d.ctx.close()
+    },
+  })),
 ]

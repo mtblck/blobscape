@@ -111,6 +111,7 @@ export default [
   },
   {
     name: 'sprite-dark',
+    smoke: true,
     about: 'dark preference before first paint, axe in dark',
     entries: ['src/splat-to-sprite/main.tsx'],
     files: ['experiments/splat-to-sprite/', 'src/shared/theme.css', 'public/theme.js'],

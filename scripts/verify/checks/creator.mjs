@@ -1,4 +1,6 @@
-// Scene Creator (epic #329): the workspace that opens a scene split into a land and props.
+// The old Scene Creator (epic #329, `?engine=old`, SceneCreator.tsx): the workspace that opens a scene split into a
+// land and props. The legacy tier: these run only when asked (`npm run verify -- legacy`, `--legacy`) or when
+// `--changed` finds the old page's own files changed (tiers.mjs). The new Scene Creator's check is in next.mjs.
 import { root } from '../lib.mjs'
 
 /** A .glb of a whole scene (#380): a slab of ground, a box of a house on it and an open sheet of a sign, under one root. */
@@ -39,7 +41,7 @@ function farmGlb() {
 }
 
 /** A small splat scan in the .splat layout (#381): a level tabletop of flat blobs with a block standing on it, a little tipped, and a floater. */
-function deskSplat() {
+export function deskSplat() {
   const rows = []
   const tip = 0.12 // radians about x, so leveling has something to undo
   const put = (x, y, z, s, rgb) => {
@@ -114,7 +116,6 @@ Kd 0.6 0.15 0.1
 export default [
   {
     name: 'scene-creator',
-    core: true,
     about: 'Scene Creator: the windmill opens split into its hill and ten props, cut in a worker and drawn; a scene that cannot be split opens whole and says why; a bare land opens alone; listed for search',
     entries: ['src/blobscape/SceneCreator.tsx'],
     async run({ shots, join, fails, ok, open, axe }) {
@@ -490,7 +491,6 @@ export default [
   },
   {
     name: 'scene-creator-storage',
-    core: true,
     about: 'Scene Creator, kept in the browser: an edit is kept a moment later and is there after a reload; copied, renamed and deleted in Your scenes; a model of your own kept and carried by the file; saved as a file and opened in a fresh browser; a broken file says where; nothing asked of another site',
     entries: ['src/blobscape/SceneCreator.tsx', 'src/blobscape/creator/store.ts', 'src/blobscape/creator/models.ts', 'src/blobscape/creator/described.ts', 'src/blobscape/creator/sceneModel.ts', 'src/blobscape/creator/scanLand.ts', 'src/blobscape/creator/link.ts', 'src/splat-engine/meshFile.ts'],
     async run({ shots, join, fails, ok, open, axe, tabClick }) {
@@ -535,7 +535,7 @@ export default [
       steps.push(['a link is given', /#shared=[\w-]+$/.test(link)])
       if (link) {
         const u = new URL(link)
-        const l = await open(`${u.pathname}?offscreen=1&detail=chunky${u.hash}`, { viewport: { width: 1280, height: 900 } })
+        const l = await open(`${u.pathname}?engine=old&offscreen=1&detail=chunky${u.hash}`, { viewport: { width: 1280, height: 900 } })
         watch(l.page)
         steps.push(['the link opens in a fresh browser', await opened(l.page, 9)])
         await l.page.waitForTimeout(1500)
@@ -633,4 +633,4 @@ export default [
       else ok('blobscape scene creator agent: an assistant describes the windmill, adds the turkey, turns it, brings snow, draws it in oil, is refused a bad ask and undoes')
     },
   },
-]
+].map((c) => ({ ...c, legacy: true }))

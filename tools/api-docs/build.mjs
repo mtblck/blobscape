@@ -126,6 +126,23 @@ export const TITLES = {
   'splat-engine/zoo/elf': 'Elf',
   'splat-engine/zoo/dragon': 'Dragon',
   'splat-engine/zoo/monster': 'Monsters from a seed',
+  // the pixel entry's own (`@blobscape/engine/pixel`)
+  'splat-engine/pixel/stage': 'PixelStage: sharp pixel art on a canvas',
+  'splat-engine/pixel/play': 'Playing a scene on a pixel stage',
+  'splat-engine/scenePlayer': 'The scene player',
+  'splat-engine/playedScene': 'What the scene player plays',
+  'splat-engine/skyEffects': 'Sky effects: an aurora and meteors',
+  'splat-engine/pixel/cut': 'Cutting a scene into surfels',
+  'splat-engine/pixel/join': 'Joining cut scenes',
+  'splat-engine/pixel/place': 'Setting a cut scene down elsewhere',
+  'splat-engine/pixel/styles': 'Pixel styles',
+  'splat-engine/pixel/styleSettings': 'Pixel styles\' settings',
+  'splat-engine/pixel/renderer': 'Lines, water, glass, paint and lamps',
+  'splat-engine/pixel/screens': 'Screens: styles drawn over the finished picture',
+  'splat-engine/pixel/camera': 'The snapped camera',
+  'splat-engine/pixel/surfels': 'Loose things over the scene',
+  'splat-engine/pixel/index': 'Old names, kept for one release',
+  'pixel/shared': 'Shared with the main entry',
 }
 
 /**
@@ -142,7 +159,15 @@ export const GROUPS = [
   { id: 'simulation', title: 'Simulation', doc: 'The solvers under cloth, under sand, snow and goo, under the ripples of a pond, under lava, under a bubbling potion and under a fire, for when you want to step them yourself.', modules: ['splat-engine/xpbd', 'splat-engine/mpm', 'splat-engine/solids', 'splat-engine/water', 'splat-engine/lava', 'splat-engine/potion', 'splat-engine/fire'] },
   { id: 'extras', title: 'Picking, detail and edits', doc: 'Finding what a tap hit, drawing fewer blobs far away, cutting and painting live, depth for effects after the draw, what a mirror shows, a lens with glow and focus blur, see-through blobs put in order where they cross, and solid shapes to stand on.', modules: ['splat-engine/pick', 'splat-engine/lod', 'splat-engine/merge', 'splat-engine/edit', 'splat-engine/depth', 'splat-engine/reflect', 'splat-engine/mirror', 'splat-engine/lens', 'splat-core/optics', 'splat-engine/peel', 'splat-engine/colliders'] },
   { id: 'files', title: 'Files and models', doc: 'Writing and reading rigged .glb files, and turning an ordinary rigged model into splats.', modules: ['splat-engine/glb', 'splat-engine/skinnedModel'] },
+  // the second entry: its names are anchored `pixel.<name>` on the page, since some are the main entry's names too
+  {
+    id: 'pixel', title: 'Pixel renderer', entry: '@blobscape/engine/pixel', prefix: 'pixel.',
+    doc: 'A second renderer, its own entry: a scene cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art\'s pixels, lit and painted a pixel at a time, with its styles, and the scene player that brings a scene\'s water, fires, weather and sky to it. New, and likely to change.',
+    modules: ['splat-engine/pixel/stage', 'splat-engine/pixel/play', 'splat-engine/scenePlayer', 'splat-engine/playedScene', 'splat-engine/skyEffects', 'splat-engine/pixel/cut', 'splat-engine/pixel/join', 'splat-engine/pixel/place', 'splat-engine/pixel/styles', 'splat-engine/pixel/styleSettings', 'splat-engine/pixel/renderer', 'splat-engine/pixel/screens', 'splat-engine/pixel/camera', 'splat-engine/pixel/surfels', 'pixel/shared', 'splat-engine/pixel/index'],
+  },
 ]
+/** The package's entries, in the order the page shows them: the main one, then the pixel renderer (the part it fills). */
+const ENTRIES = [{ types: 'splat-engine/index' }, { types: 'splat-engine/pixel/index', group: 'pixel' }]
 const GROUP_OF = new Map(GROUPS.flatMap((g) => g.modules.map((m, i) => [m, { id: g.id, at: GROUPS.indexOf(g) * 1000 + i }])))
 
 /** A doc comment as text: `code` kept in its backticks, {@link name} as `name`, without the issue numbers it was built under. */
@@ -210,7 +235,7 @@ export async function buildApi() {
   try {
     execFileSync(join(root, 'node_modules/.bin/tsc'), ['-p', join(root, 'tsconfig.engine.json'), '--declarationDir', TYPES], { stdio: 'inherit' })
     const app = await Application.bootstrap({
-      entryPoints: [join(TYPES, 'splat-engine/index.d.ts')],
+      entryPoints: ENTRIES.map((e) => join(TYPES, `${e.types}.d.ts`)),
       tsconfig: join(here, 'tsconfig.json'),
       readme: 'none',
       excludePrivate: true,
@@ -221,40 +246,61 @@ export async function buildApi() {
     })
     const project = await app.convert()
     if (!project || app.logger.hasErrors()) throw new Error('TypeDoc could not read the engine package')
-
-    // modules in the order the entry exports from them
-    const order = [...readFileSync(join(TYPES, 'splat-engine/index.d.ts'), 'utf8').matchAll(/from\s+'([^']+)'/g)]
-      .map((m) => join('splat-engine', m[1]).replace(/\\/g, '/').replace(/\.(js|ts)$/, ''))
-    const modules = new Map(order.map((from) => [from, null]))
-    // a file the entry doesn't name itself belongs to the module that passes its exports on (the zoo's species)
-    const home = new Map()
-    const passes = (mod, to) => {
-      for (const m of readFileSync(join(TYPES, `${mod}.d.ts`), 'utf8').matchAll(/^export\s[^;]*?from\s+'([^']+)'/gm)) {
-        const from = join(dirname(mod), m[1]).replace(/\\/g, '/').replace(/\.(js|ts)$/, '')
-        if (modules.has(from) || home.has(from)) continue
-        home.set(from, to)
-        passes(from, to)
+    // with two entries TypeDoc makes a module of each; a name both export is written once, in the first, and a reference in the second
+    const entryOf = (e) => project.children?.find((m) => m.kindOf(ReflectionKind.Module) && m.sources?.[0]?.fullFileName === join(TYPES, `${e.types}.d.ts`))
+    const outer = (r) => { let p = r; while (p.parent && p.parent !== project) p = p.parent; return p }
+    const modules = new Map()
+    for (const ent of ENTRIES) {
+      const top = entryOf(ent)
+      if (!top) throw new Error(`engine docs: TypeDoc read no module for ${ent.types}`)
+      const prefix = ent.group ? `${ent.group}-` : ''
+      // modules in the order the entry exports from them
+      const order = [...readFileSync(join(TYPES, `${ent.types}.d.ts`), 'utf8').matchAll(/from\s+'([^']+)'/g)]
+        .map((m) => join(dirname(ent.types), m[1]).replace(/\\/g, '/').replace(/\.(js|ts)$/, ''))
+      for (const from of order) if (!modules.has(prefix + from)) modules.set(prefix + from, null)
+      // a file the entry doesn't name itself belongs to the module that passes its exports on (the zoo's species)
+      const home = new Map()
+      const passes = (mod, to) => {
+        for (const m of readFileSync(join(TYPES, `${mod}.d.ts`), 'utf8').matchAll(/^export\s[^;]*?from\s+'([^']+)'/gm)) {
+          const from = join(dirname(mod), m[1]).replace(/\\/g, '/').replace(/\.(js|ts)$/, '')
+          if (order.includes(from) || home.has(from)) continue
+          home.set(from, to)
+          passes(from, to)
+        }
+      }
+      for (const from of order) passes(from, from)
+      const section = (from, file) => {
+        if (!TITLES[from]) throw new Error(`engine docs: ${file} gives ${from}, which has no title in TITLES`)
+        if (!GROUP_OF.has(from)) throw new Error(`engine docs: ${from} is in no part of GROUPS`)
+        if ((GROUP_OF.get(from).id === 'pixel') !== (ent.group === 'pixel')) throw new Error(`engine docs: ${from} is in the part of another entry`)
+        const key = prefix + from
+        if (!modules.get(key)) {
+          const id = prefix + from.replace(/^splat-(engine|core)\//, '').replace(/^pixel\//, '').replace(/\//g, '-')
+          modules.set(key, { id, title: TITLES[from], group: GROUP_OF.get(from).id, from, doc: from.includes('/shared') ? '' : moduleDoc(readFileSync(join(root, 'src', `${from}.ts`), 'utf8')), entries: [] })
+        }
+        return modules.get(key)
+      }
+      for (const child of top.children ?? []) {
+        const ref = child.kindOf(ReflectionKind.Reference) ? child.getTargetReflectionDeep() : child
+        // a name this entry shares with the one before it: one card, there, and a pointer to it here
+        if (ref !== child && outer(ref) !== top) {
+          section(`${ent.group}/shared`, child.name).entries.push({ name: child.name, kind: 'alias', doc: "The main entry's own: one declaration, imported from either entry.", of: ref.name, main: true, at: [0, '', 0] })
+          continue
+        }
+        const src = ref.sources?.[0]
+        if (!src) throw new Error(`engine docs: ${child.name} has no source`)
+        const file = src.fullFileName.slice(TYPES.length + 1).replace(/\\/g, '/').replace(/\.d\.ts$/, '')
+        const from = home.get(file) ?? file
+        const mod = section(from, child.name)
+        // a second name for an export is listed as that, not written out twice
+        const e = child.kindOf(ReflectionKind.Reference) && top.children.includes(ref) ? { name: child.name, kind: 'alias', doc: text(child.comment), of: ref.name } : entry(ref, child.name)
+        // the module's own comment sits on its first declaration in a .d.ts: keep it once, on the module
+        if (e.doc && squash(e.doc) === squash(mod.doc)) e.doc = ''
+        mod.entries.push({ ...e, at: [file === from ? 0 : 1, file, src.line] })
       }
     }
-    for (const from of order) passes(from, from)
-    for (const child of project.children ?? []) {
-      const ref = child.kindOf(ReflectionKind.Reference) ? child.getTargetReflectionDeep() : child
-      const src = ref.sources?.[0]
-      if (!src) throw new Error(`engine docs: ${child.name} has no source`)
-      const file = src.fullFileName.slice(TYPES.length + 1).replace(/\\/g, '/').replace(/\.d\.ts$/, '')
-      const from = home.get(file) ?? file
-      if (!TITLES[from]) throw new Error(`engine docs: ${child.name} comes from ${from}, which has no title in TITLES`)
-      if (!GROUP_OF.has(from)) throw new Error(`engine docs: ${from} is in no part of GROUPS`)
-      if (!modules.get(from)) modules.set(from, { id: from.replace(/^splat-(engine|core)\//, '').replace(/\//g, '-'), title: TITLES[from], group: GROUP_OF.get(from).id, from, doc: moduleDoc(readFileSync(join(root, 'src', `${from}.ts`), 'utf8')), entries: [] })
-      const mod = modules.get(from)
-      // a second name for an export is listed as that, not written out twice
-      const e = child.kindOf(ReflectionKind.Reference) && project.children.includes(ref) ? { name: child.name, kind: 'alias', doc: text(child.comment), of: ref.name } : entry(ref, child.name)
-      // the module's own comment sits on its first declaration in a .d.ts: keep it once, on the module
-      if (e.doc && squash(e.doc) === squash(mod.doc)) e.doc = ''
-      mod.entries.push({ ...e, at: [file === from ? 0 : 1, file, src.line] })
-    }
     return {
-      groups: GROUPS.map(({ id, title, doc }) => ({ id, title, doc })),
+      groups: GROUPS.map(({ id, title, doc, entry, prefix }) => ({ id, title, doc, ...(entry && { entry, prefix }) })),
       modules: [...modules.values()].filter((m) => m?.entries.length).sort((a, b) => GROUP_OF.get(a.from).at - GROUP_OF.get(b.from).at).map(({ from, ...m }) => ({ ...m, entries: m.entries.sort((a, b) => a.at[0] - b.at[0] || a.at[1].localeCompare(b.at[1]) || a.at[2] - b.at[2]).map(({ at, ...e }) => e) })),
     }
   } finally { rmSync(TYPES, { recursive: true, force: true }) }

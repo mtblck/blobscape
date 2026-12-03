@@ -80,7 +80,9 @@ The package README shows the rest of the stage: water, fire and weather actors, 
 
 The same description can also be drawn by the pixel renderer, `@blobscape/engine/pixel` (new, likely to change):
 `cutPixelScene` cuts it into hard surfels and a `PixelStage` lights and paints it a pixel at a time, which is where
-`ramp`, `glass` and `keeps` show best. The README's "The pixel renderer" has a working example.
+`ramp`, `glass` and `keeps` show best. The README's "The pixel renderer" has a working example. There
+`playableScene(doc)` makes a description ready to cut and play (in a time of day if asked), and `ScenePlay` plays it
+with its water, fires, weather, snow lying, moon and stars and sky effects, the same way blobscape.dev's Diorama does.
 
 ## The fields of a description
 
@@ -362,8 +364,8 @@ const air: AirDoc = {
 }
 ```
 
-For rain, snow and clouds that change with the weather, use the shared weather (`skyState`, `SceneWeather`) rather
-than writing swarms into the scene.
+For rain, snow and clouds that change with the weather, use the shared weather (`skyState`, `SceneWeather`, or on
+the pixel renderer `ScenePlay`'s `weather`, `clouds` and `wind`) rather than writing swarms into the scene.
 
 ## Setting
 

@@ -2,7 +2,7 @@
 // site code (pages, React, shared UI). Type-only imports don't count, since they leave nothing in the build.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 
 const root = resolve(new URL('..', import.meta.url).pathname)
@@ -68,6 +68,37 @@ test('the pixel renderer is its own door: engine files alone, no three.js, every
   assert.ok(readFileSync(resolve(root, 'tsconfig.engine.json'), 'utf8').includes('src/splat-engine/pixel/index.ts'))
   // the entry's own comment sits on its first export: `@internal` written there would strip PixelStage from the types
   assert.doesNotMatch(readFileSync(resolve(root, 'src/splat-engine/pixel/index.ts'), 'utf8').split(/^export /m)[0], /@internal/)
+})
+
+/** Every file a built entry loads (static and dynamic imports alike), and the bare names it asks for. */
+function builtGraph(entry) {
+  const files = new Set(), outside = new Set()
+  const walk = (f) => {
+    if (files.has(f)) return
+    files.add(f)
+    for (const m of readFileSync(f, 'utf8').matchAll(/^(?:import|export)\b[^'";]*?from\s*['"]([^'"]+)['"]|^import\s*['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/gm)) {
+      const spec = m[1] ?? m[2] ?? m[3]
+      if (spec.startsWith('.')) walk(resolve(dirname(f), spec))
+      else outside.add(spec)
+    }
+  }
+  walk(entry)
+  return { files: [...files], outside: [...outside] }
+}
+
+test('built, the pixel entry and the chunks it loads reach no three.js, and share their engine code with the main entry', { skip: !existsSync(resolve(root, 'packages/engine/dist/pixel.js')) && 'run npm run engine:build first' }, () => {
+  const dist = resolve(root, 'packages/engine/dist')
+  const pixel = builtGraph(resolve(dist, 'pixel.js'))
+  assert.deepEqual(pixel.outside, [], 'a chunk the pixel entry loads imports a package (three.js would need to be installed)')
+  const main = builtGraph(resolve(dist, 'index.js'))
+  const shared = pixel.files.filter((f) => main.files.includes(f))
+  assert.ok(shared.length > 0, 'the two entries share no chunk, so the engine is shipped twice')
+  // a class written once: one copy of Skeleton, so a skeleton from one entry is an instance of the other's
+  const skeletons = [...new Set([...pixel.files, ...main.files])].filter((f) => /^(?:class Skeleton\b|var Skeleton = class\b)/m.test(readFileSync(f, 'utf8')))
+  assert.equal(skeletons.length, 1, `Skeleton is declared in ${skeletons.length} built files`)
+  // the chunks ship: they sit under dist, which the manifest publishes
+  const pkg = JSON.parse(readFileSync(resolve(root, 'packages/engine/package.json'), 'utf8'))
+  assert.ok(pkg.files.includes('dist'))
 })
 
 /** The fenced `ts` blocks of one section of the package README. */

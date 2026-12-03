@@ -6,7 +6,10 @@
  * far the view has been slid: the picture moves in whole pixels and nothing on it changes color. The part of a pixel
  * left over (`shift`) is given to the page, which slides the finished picture by it, so the view still moves smoothly.
  */
-export type Vec3 = [number, number, number]
+import type { Vec3 } from '../../splat-core/blobs.ts'
+
+// the main entry's own: three numbers, a point or a direction in the scene's units, or a color
+export type { Vec3 }
 
 /** Where the view looks from and how big an art pixel is in the world. */
 export interface IsoView {

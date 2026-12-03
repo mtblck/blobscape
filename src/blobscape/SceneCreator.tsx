@@ -40,11 +40,11 @@ import { GlbError, readRiggedGlb, writeRiggedGlb } from '../splat-engine/glb.ts'
 import { sceneRig } from './creator/engineFile.ts'
 import { MeshFileError, openGlb, readMeshGlb, readMeshGlbParts, readObj, type MeshFile } from '../splat-engine/meshFile.ts'
 import { fileIdOf, isPart, partId, sceneLayout, sceneProject } from './creator/sceneModel.ts'
-import { landFromScan, scanGround, scanProject } from './creator/scanLand.ts'
-import { stillActor } from './scan/studio.ts'
+import { scanGround, scanProject, scanTall } from './creator/scanLand.ts'
 import { hasLamps } from '../splat-engine/sceneDoc.ts'
-import { ImportError, readSplatFile } from '../splat-core/importer.ts'
+import { ImportError } from '../splat-core/importer.ts'
 import { isMeshGlb, rigFromModel } from './modelRig.ts'
+import { scanModel } from './creator/openModel.ts'
 import { meshBounds } from '../splat-engine/meshShape.ts'
 import { readSkinnedGlb } from '../splat-engine/skinnedModel.ts'
 import { budget, clock, lampAdded, lampLights, lampRemoved, lit, liveSky, liveSkyColors, overheadPicked, rgbOf, shadeNow, sunNow, timeIn, weatherPicked, windPicked } from './creator/lighting.ts'
@@ -133,19 +133,6 @@ async function readModel(mf: ModelFile): Promise<{ model: ModelProp; open: boole
   } else m = await meshModel(readObj(new TextDecoder().decode(bytes), mf.mtl), file, bytes)
   if (m.kind === 'mesh' && openShare(m.mesh) > OPEN_MOST) return { model: { ...modelFrom(scatteredStill(m.mesh, m.name, m.images.map(rawTexture)), file, bytes, m.tall), scattered: true }, open: true }
   return { model: m, open: false }
-}
-
-/** Most blobs a scan for a land is read with, on a phone and elsewhere: the rest of the room is for props. */
-const SCAN_MOST = { phone: 200_000, other: 400_000 }
-
-/** A splat scan as a land (#381): read, leveled and cleaned, and kept as a model on one still bone. */
-async function scanModel(mf: ModelFile): Promise<SplatModel> {
-  const phone = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
-  const { blobs } = await readSplatFile(mf.bytes.slice().buffer, mf.file, phone ? SCAN_MOST.phone : SCAN_MOST.other)
-  const land = landFromScan(blobs)
-  if (!land.count) throw new MeshFileError('Nothing was left of the scan once it was cleaned')
-  const name = mf.file.replace(/\.[^.]*$/, '')
-  return { ...modelFrom({ name, ...stillActor(land), clips: [] }, mf.file, mf.bytes), scan: true }
 }
 
 /** The least blobs a thing of a whole scene is covered in when it is open: the scene shares `SCATTERED` among them. */
@@ -949,7 +936,7 @@ export function SceneCreator() {
       setModelsVersion((v) => v + 1)
       sh?.putModel(mf).catch((e) => { console.warn(e); say(`This browser would not keep ${f.name}: save the scene as a file to keep it.`) })
       const bare = cleanName(f.name.replace(/\.[^.]*$/, ''))
-      openSaved({ id: newId(), updated: Date.now(), project: scanProject(m.id, bare ? bare[0].toUpperCase() + bare.slice(1) : 'Your scan') })
+      openSaved({ id: newId(), updated: Date.now(), project: scanProject(m.id, bare ? bare[0].toUpperCase() + bare.slice(1) : 'Your scan', scanTall(unpack(m.rest).blobs)) })
       keptText.current = ''
       say(`Opened ${f.name} as the land: ${m.rest.count.toLocaleString('en-US')} blobs. The light it was scanned in is taken out, so this scene's sun, moon and lamps light it.`)
     } catch (e) {

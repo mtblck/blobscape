@@ -36,21 +36,25 @@ export interface PlayedScene {
   blow?(sk: Skeleton, t: number, wind: readonly [number, number], wrap?: { at: readonly [number, number]; half: number }, level?: number): void
   /** Its lights at a time; `shadows` asks for the ones that cast live shadows. */
   lights(t: number, shadows?: boolean): PointLight[]
-  /** The light from all round, steady or by the time. */
+  /** The light from all round: a share or a color (linear). */
   ambient?: number | readonly [number, number, number]
+  /** The same by the time, for a scene whose light changes as it plays: used in place of `ambient`. */
   ambientAt?: (t: number) => number | [number, number, number]
   /** Its sky at a time, where it changes as the scene plays. */
   skyAt?: (t: number) => [Rgb, Rgb]
   /** How fast blobs in the way dim a live light. */
   shadowDensity?: number
-  /** Its haze, steady or by the view's distance. */
+  /** Its haze: its color (linear) and where it starts and would be total, in units past the view's target. */
   haze?: { color: [number, number, number]; from: number; to: number }
+  /** Its haze seen from a distance, for a scene whose air changes (weather over it): used in place of `haze`. */
   hazeAt?: (distance: number) => { color: [number, number, number]; from: number; to: number } | undefined
   /** The shared moon, sun, stars and clouds it asks for. */
   heavens?: HeavensDoc
-  /** The still ground under a point, the ground on whatever takes light, and its bones at rest: what weather lands and lies on. */
+  /** The height of the still ground under a point, looking down from `top` (`bottom` where nothing is): what weather lands on. */
   ground?: (x: number, z: number, top: number, bottom: number) => number
+  /** Where snow lies under a point, on moving things too, with the bone that carries it. */
   lying?: (x: number, z: number, top: number, bottom: number) => { y: number; bone: number }
+  /** Its bones as compiled, which `lying` numbers. */
   bones?: readonly Bone[]
   /** The way to its sun. */
   sun?: readonly [number, number, number]
@@ -60,14 +64,17 @@ export interface PlayedScene {
   exposure?: Exposure
   /** Takes away what would hide the scene from where the eye stands. */
   cutAway?: (sk: Skeleton, eye: readonly [number, number, number]) => void
-  /** Its water, its fires and its sunbeams, each made once when first asked. */
+  /** Its water, made once when first asked. */
   water?: () => SceneWater
+  /** Its fires, made once when first asked. */
   fire?: () => SceneFire
+  /** Its sunbeams, made once when first asked. */
   beams?: () => SceneBeams
 }
 
 /** The engine's `SceneWeather` for a played scene: its rain, snow and clouds, made once and posed by time and sky. */
 export class PlayedWeather extends SceneWeather {
+  /** `overhead` false leaves the clouds out and starts what falls over the picture's top edge. */
   constructor(d: PlayedScene, options: { overhead?: boolean } = {}) {
     super({ loop: d.loop, view: d.views[0].orbit, heavens: d.heavens, ground: d.ground, lying: d.lying, bones: d.bones, water: d.water?.(), sun: d.sun, lights: d.lights(0), outdoors: d.outdoors }, options)
   }
@@ -123,6 +130,7 @@ export class SceneSkyEffect {
   private readonly flying = new Float32Array(METEORS_MOST * METEOR_FLOATS)
   private t = 0
 
+  /** The effect `id` behind the scene `d`, placed by its first view. */
   constructor(d: PlayedScene, id: SkyEffectId) {
     this.id = id
     this.d = d

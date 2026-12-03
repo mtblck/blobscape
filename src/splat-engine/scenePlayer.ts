@@ -69,8 +69,9 @@ export interface PlayerOptions {
   cloudsDrawn?: boolean
   /** True where the host simulates what falls itself from `falling()` (the pixel stage, fallSim.ts): the rain and snow actors are then left out of `extras`. */
   fallsDrawn?: boolean
-  /** The scene's water or fires where the page has made them itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
+  /** The scene's water where the page has made it itself (for a scene put together from pieces): `null` for none, left out for the player to make the scene's own. */
   water?: SceneWater | null
+  /** Its fires, likewise. */
   fire?: SceneFire | null
   /** Its sunbeams, likewise. */
   beams?: SceneBeams | null
@@ -93,7 +94,14 @@ export interface PlayerOptions {
 
 /** What a step is told: the moment's wind as it carries what falls, its level, the cloud over the scene (0 to 1) and the frame's own facts. */
 export interface StepFacts {
-  wind: readonly [number, number]; level: number; cover: number; frame: PlayerFrame
+  /** The wind on the scene as it carries what falls: how far sideways a unit of fall, along x and z. */
+  wind: readonly [number, number]
+  /** The wind's level (`WINDS`, 0 calm). */
+  level: number
+  /** How much cloud is over the scene, 0 to 1. */
+  cover: number
+  /** The frame's own facts. */
+  frame: PlayerFrame
   /** The wind out of doors, where it differs from the wind on the scene: seen from a room, what stands outside its opening is blown though nothing indoors is. */
   gust: { wind: readonly [number, number]; level: number }
   /** Whether a spot on the ground is out of doors: everywhere under the open sky, a room's square of outdoors, nowhere where no weather reaches. */
@@ -110,8 +118,9 @@ export interface PlayerSteps {
 
 /** The facts of one frame. */
 export interface PlayerFrame {
-  /** The sky of the moment, on its way to `target`, the sky asked for. */
+  /** The sky of the moment, on its way to `target`. */
   sky: SkyState
+  /** The sky asked for. */
   target: SkyState
   /** Where the eye is. */
   eye: readonly [number, number, number]
@@ -125,6 +134,7 @@ export interface PlayerFrame {
   held?: boolean
   /** Off screen, for a check: nothing eases, and snow lies `pile` deep at once while it falls. */
   offscreen?: boolean
+  /** How deep snow lies off screen while it falls, 0 to 1 (all of it when left out). */
   pile?: number
   /** False holds the scene's own bones as they are (a cut that does not match the scene yet); everything else still plays. */
   pose?: boolean
@@ -141,15 +151,21 @@ const piles = new WeakMap<PlayedScene, number>()
 /** The sky a fire burns under where no weather reaches it. */
 const CLEAR = skyState()
 
+/** Plays one cut of one scene with its water, fires, sunbeams, weather, sky effect, moon and stars: see the top of this file. */
 export class ScenePlayer {
-  /** The scene, and the scene as it is posed and lit (under the sky of the moment where weather is on). */
+  /** The scene. */
   readonly scene: PlayedScene
+  /** The scene as it is posed and lit: under the sky of the moment where weather is on. */
   readonly dressed: PlayedScene
-  /** Its water, fires and sunbeams, the weather over it and the sky effect behind it, where it has them. */
+  /** Its water, where it has some. */
   readonly water: SceneWater | undefined
+  /** Its fires, where it has some burning. */
   readonly fire: SceneFire | undefined
+  /** Its sunbeams in the air, where it has some. */
   readonly beams: SceneBeams | undefined
+  /** The weather over it (rain, snow, clouds, snow lying), where any plays. */
   readonly weather: SceneWeather | undefined
+  /** The sky effect behind it, where one is asked for. */
   readonly effect: SceneSkyEffect | undefined
   /** Every actor to draw beside the scene's own, in the order they are drawn. */
   readonly extras: Actor[]

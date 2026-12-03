@@ -6,6 +6,10 @@ import { joinPixelScenes, placePixelScene } from '../../splat-engine/pixel/index
 import { KOI_PROJECT } from '../diorama/scenes/koi.ts'
 import { libraryProp } from './library.ts'
 import { cutPiece, described } from './pixelCut.ts'
+import { modelFrom, modelJob, type SplatModel } from './models.ts'
+import { landFromScan, scanProject } from './scanLand.ts'
+import { sampleScan } from '../scan/sample.ts'
+import { stillActor } from '../scan/studio.ts'
 
 // coarse: the test is that the pieces come out, are set down and join, not how they look
 const SPACING = 0.06
@@ -35,4 +39,17 @@ test('a project is cut a piece at a time, set down and joined for the pixel rend
   assert.equal(where.length, 4)
   assert.equal(scene.bones.length, pieces.reduce((n, p) => n + p.bones.length, 0))
   assert.ok(scene.water, 'the land brings its water')
+})
+
+test('a splat scan for a land is cut for the pixel renderer in its own colors, the scanned light taken out (#381)', () => {
+  const land = landFromScan(sampleScan(7, 0.3).blobs)
+  const m: SplatModel = { ...modelFrom({ name: 'mug', ...stillActor(land), clips: [] }, 'mug.ply', new Uint8Array([1, 2, 3])), scan: true }
+  const project = scanProject(m.id, 'Mug')
+  const job = { kind: 'land' as const, project, spacing: SPACING, model: modelJob(m) }
+  assert.ok(!described(job), 'a scan is not a description')
+  const piece = cutPiece(job)
+  assert.ok(piece.placed, 'a land is never set down')
+  assert.ok(piece.scene.count > land.count * 0.3, `${piece.scene.count} surfels of ${land.count} blobs`)
+  // one the page no longer has is a speck, never a failure
+  assert.ok(cutPiece({ kind: 'land', project, spacing: SPACING }).scene.count <= 1)
 })

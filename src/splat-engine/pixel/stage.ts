@@ -2,8 +2,9 @@ import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
 import { FALL_ROOM, Fall } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
-import { gradeLut, type Rgb } from './grade.ts'
-import { LOOSE_ROW, SurfelView, type CutoutLook, type EngravingLook, type StrokeLook, type GlassLook, type Lamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type WaterLook } from './renderer.ts'
+import type { Rgb } from '../../splat-core/pixel.ts'
+import { gradeLut } from './grade.ts'
+import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
 import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
@@ -28,11 +29,14 @@ export interface PixelPlayer {
   pose(sk: Skeleton, t: number): void
   /** Takes away what would hide the scene from where the eye stands (a room's near walls). The light still sees them. */
   cutAway?(sk: Skeleton, eye: Vec3): void
-  /** The scene's lamps at a time: where, color times strength (linear), and reach. */
-  lights?(t: number): Lamp[]
+  /** The scene's lamps at a time: where (the scene's units), color times strength (linear, not sRGB), and reach (the scene's units). */
+  lights?(t: number): PixelLamp[]
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
-  /** Where the view starts: what it looks at, from which way, how far off the eye stands and how much of the world the picture's height shows. */
+  /**
+   * Where the view starts: what it looks at (the scene's units), from which way (azimuth and elevation in degrees),
+   * how far off the eye stands and how much of the world the picture's height shows (both in the scene's units).
+   */
   view: { target: Vec3; azimuth: number; elevation: number; distance: number; height: number }
 }
 
@@ -80,8 +84,13 @@ export interface PixelWeather {
   wind: number
 }
 
-/** How the picture is finished. Every field has a default; `setLook` takes any of them. */
-export interface PixelLook {
+/**
+ * How the picture is finished. Every field has a default; `setLook` takes any of them. Units: `size` is in CSS pixels;
+ * the lengths inside `lines`, `water`, `glass`, `cutout`, `engraving` and `strokes` are in art pixels (an art pixel
+ * is `size` CSS pixels); a `screen` look's sizes are in CSS pixels; colors are sRGB 0 to 1. (The main entry's
+ * `PixelLook` is the blob stage's pixel pass, another thing.)
+ */
+export interface PixelStageLook {
   /** An art pixel's size in CSS pixels (rounded to whole device pixels). */
   size: number
   /** Paint worked out a pixel at a time where a part's paint allows it (true), or every surfel in the one color it was cut with. */
@@ -96,16 +105,16 @@ export interface PixelLook {
   reach: number
   /** The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`). */
   lines: LineLook
-  /** How strong the halo round what glows is. */
+  /** How strong the halo round what glows is: 0 for none, 1 as it comes. */
   halo: number
   /** How the scene's water is drawn. */
-  water: WaterLook
+  water: PixelWaterLook
   /** How the scene's glass is drawn. */
-  glass: GlassLook
+  glass: PixelGlassLook
   /** What falls, or nothing. */
   weather: PixelWeather | undefined
   /** Shadows between layers, as cut paper casts, and paper grain; or neither. */
-  cutout: CutoutLook | undefined
+  cutout: PixelCutoutLook | undefined
   /** The picture as ink on paper in marks attached to the surfaces; or the picture as it is lit. */
   engraving: EngravingLook | undefined
   /** Paint laid in brush strokes along each surface; or paint a pixel at a time. */
@@ -157,9 +166,9 @@ export interface PixelInfo {
 }
 
 /** The light a stage starts with. */
-export const DEFAULT_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, stepDither: 0.5, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
+export const DEFAULT_PIXEL_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, stepDither: 0.5, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
-export const DEFAULT_LOOK: PixelLook = {
+export const DEFAULT_PIXEL_LOOK: PixelStageLook = {
   size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 2.1, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
   glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
@@ -217,13 +226,13 @@ export interface PixelClouds {
   size: number
   /** Cloud stands where a cell is over this (0 to 1). */
   level: number
-  /** The grid's middle on the ground (x, z). */
+  /** The grid's middle on the ground (x, z), in the scene's units. */
   at: [number, number]
   /** Half the grid's side, in the scene's units. */
   half: number
-  /** The height of the clouds' undersides. */
+  /** The height of the clouds' undersides, in the scene's units. */
   base: number
-  /** How tall the tallest heap is. */
+  /** How tall the tallest heap is, in the scene's units. */
   thick: number
   /** Their color underneath, sRGB 0 to 1. */
   under: Vec3
@@ -231,7 +240,7 @@ export interface PixelClouds {
   top: Vec3
   /** The share of the loop gone by, 0 to 1. */
   share: number
-  /** Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. */
+  /** Lightning inside the clouds just now: where on the ground it is over (x, z, the scene's units) and how bright, 0 to 1. */
   flash?: { at: [number, number]; much: number }
 }
 
@@ -243,11 +252,11 @@ export interface PixelFalling {
   snow: number
   /** The wind: how far sideways it carries rain a unit of its fall, along x and z. */
   wind: [number, number]
-  /** The middle of the square it falls over (x, z). */
+  /** The middle of the square it falls over (x, z), in the scene's units. */
   at: [number, number]
   /** Half the square's side, in the scene's units. */
   half: number
-  /** The height it comes in at. */
+  /** The height it comes in at, in the scene's units. */
   top: number
 }
 
@@ -277,8 +286,8 @@ export class PixelStage {
   private scene: PixelScene | undefined
   private player: PixelPlayer | undefined
   private skeleton: Skeleton | undefined
-  private light: PixelLight | undefined = { ...DEFAULT_LIGHT }
-  private look: PixelLook = { ...DEFAULT_LOOK }
+  private light: PixelLight | undefined = { ...DEFAULT_PIXEL_LIGHT }
+  private look: PixelStageLook = { ...DEFAULT_PIXEL_LOOK }
   private at: PixelView = { target: [0, 0, 0], azimuth: 0, elevation: 30, zoom: 1 }
   private grade = 0
   private drops: WaterDrop[] = []
@@ -305,7 +314,7 @@ export class PixelStage {
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
   private loose = new Float32Array(0)
-  private hostLights: Lamp[] | undefined
+  private hostLights: PixelLamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
   private checks = 0
   /**
@@ -383,10 +392,11 @@ export class PixelStage {
   reshape(actor?: LooseActor) { if (actor) this.changed.add(actor); this.dirty = true }
 
   /**
-   * A scene player's host: the lamps of the moment (in place of the player's `lights`) and the light from all round,
-   * which dims the sun and the sky's light as a time of day or a storm does (1 for full). `setScene` forgets them.
+   * A scene player's host: the lamps of the moment (in place of the player's `lights`; colors linear) and the light
+   * from all round, a number or a linear color, which dims the sun and the sky's light as a time of day or a storm does
+   * (1 for full). `setScene` forgets them.
    */
-  setLights(lights: readonly Lamp[], ambient: number | readonly number[] = 1) {
+  setLights(lights: readonly PixelLamp[], ambient: number | readonly number[] = 1) {
     this.hostLights = lights.map((l) => ({ position: l.position, color: l.color, range: l.range }))
     this.hostDim = typeof ambient === 'number' ? [ambient, ambient, ambient] : [ambient[0], ambient[1], ambient[2]]
     this.dirty = true
@@ -394,7 +404,7 @@ export class PixelStage {
 
   /** The light, any of its settings; `null` draws the cut's own baked colors with no light worked out. */
   setLight(light: Partial<PixelLight> | null) {
-    this.light = light ? { ...DEFAULT_LIGHT, ...this.light, ...light } : undefined
+    this.light = light ? { ...DEFAULT_PIXEL_LIGHT, ...this.light, ...light } : undefined
     this.dirty = true
   }
 
@@ -404,15 +414,15 @@ export class PixelStage {
    * `setLook` after it adjust it.
    */
   setStyle(style: PixelStyle) {
-    this.light = style.light === null ? undefined : { ...DEFAULT_LIGHT, ...style.light }
+    this.light = style.light === null ? undefined : { ...DEFAULT_PIXEL_LIGHT, ...style.light }
     const was = this.look.blocks?.size
-    this.look = { ...DEFAULT_LOOK, size: this.look.size, weather: this.look.weather, ...style.look }
+    this.look = { ...DEFAULT_PIXEL_LOOK, size: this.look.size, weather: this.look.weather, ...style.look }
     if (this.scene && this.look.blocks?.size !== was) this.surfelsOf(this.scene, this.look.blocks)
     this.dirty = true
   }
 
   /** The finish, any of its settings. */
-  setLook(look: Partial<PixelLook>) {
+  setLook(look: Partial<PixelStageLook>) {
     const was = this.look.blocks?.size
     this.look = { ...this.look, ...look }
     if (this.scene && this.look.blocks?.size !== was) this.surfelsOf(this.scene, this.look.blocks)
@@ -420,7 +430,7 @@ export class PixelStage {
   }
 
   /** Hands the renderer a scene's surfels, or its cubes where the look is blocks. */
-  private surfelsOf(scene: PixelScene, blocks: PixelLook['blocks']) {
+  private surfelsOf(scene: PixelScene, blocks: PixelStageLook['blocks']) {
     if (!blocks) { this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid); this.cubes = 0; return }
     const cell = (scene.spacing ?? scene.reach / 120) * Math.max(1, blocks.size)
     const t = blockTable(scene.data, scene.count, scene.solid, cell)
@@ -431,8 +441,8 @@ export class PixelStage {
   cubes = 0
 
   /** A themed palette laid on as a grade (colors sRGB 0 to 255), `strength` 0 to 1; no colors for none. */
-  setPalette(colors?: readonly Rgb[], strength = 1) {
-    if (colors?.length) this.renderer.setGrade(gradeLut(colors as Rgb[]))
+  setPalette(colors?: readonly Readonly<Rgb>[], strength = 1) {
+    if (colors?.length) this.renderer.setGrade(gradeLut(colors))
     this.grade = colors?.length ? strength : 0
     this.dirty = true
   }
@@ -456,7 +466,7 @@ export class PixelStage {
   }
 
   /**
-   * Haze: what lies far off fades into `color` (linear, 0 to 1), from `from` to `to` units past the view's target along
+   * Haze: what lies far off fades into `color` (linear, 0 to 1), from `from` to `to` (the scene's units) past the view's target along
    * the way it looks (negative for nearer than the target). `undefined` for clear air. Fog is this, brought close.
    */
   setHaze(haze: { color: Vec3; from: number; to: number } | undefined) {
@@ -557,7 +567,7 @@ export class PixelStage {
   /**
    * The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open
    * sea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's
-   * grid, and how much foam lies there. The stage draws its surface from this, with a tap's rings stepped over it, and
+   * grid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and
    * no longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones
    * may be handed in every frame as they change. `undefined` goes back to the stage's own water.
    */
@@ -584,7 +594,7 @@ export class PixelStage {
     this.dirty = true
   }
 
-  /** Slides the view by CSS pixels across and down the picture, as a drag does. */
+  /** Slides the view by CSS pixels (not art pixels) across and down the picture, as a drag does. */
   pan(dx: number, dy: number) {
     const px = this.pixel()
     this.at.target = panned({ ...this.at, unit: this.state.unit }, -dx / px, dy / px).target
