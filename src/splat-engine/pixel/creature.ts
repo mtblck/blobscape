@@ -151,7 +151,8 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   const still = new Uint8Array(bones.length)
   if (floor) still[floorBone] = 1
   return {
-    count, solid, data, reach: Math.max(s.reach, floor ? floor.half * Math.SQRT2 : 0), spacing: c.spacing, bones, still,
+    count, solid, data, reach: Math.max(s.reach, floor ? floor.half * Math.SQRT2 : 0), // a creature made to a count may name no grid: a sixtieth of its own reach then, never of its floor's, for Blocks
+    spacing: c.spacing ?? s.reach / 60, bones, still,
     // a floor wider than the creature would spread the sun's map over all of it: the map is kept to the creature
     sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
     standIns: live ? fitStandIns(data, solid, { still }) : undefined,

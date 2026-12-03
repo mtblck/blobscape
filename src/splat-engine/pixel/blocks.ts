@@ -37,8 +37,11 @@ interface Cell { bone: number; x: number; y: number; z: number; colors: Map<numb
 export function blockTable(data: Float32Array, count: number, solid: number, cell: number): BlockTable {
   const F = SURFEL_FLOATS, cells = new Map<number, Cell>()
   const key = (bone: number, x: number, y: number, z: number) => ((bone * (SPAN * 2) + x + SPAN) * (SPAN * 2) + y + SPAN) * (SPAN * 2) + z + SPAN
+  // a surfel that is already a square face (a creature's floor tiles) stays as it is: it is no surface to make cubes of
+  const kept: number[] = []
   for (let i = 0; i < solid; i++) {
     const o = i * F, bone = data[o + 3] & 255
+    if ((data[o + 12] & 15) === KIND.face) { kept.push(i); continue }
     const x = Math.floor(data[o] / cell), y = Math.floor(data[o + 1] / cell), z = Math.floor(data[o + 2] / cell)
     if (Math.abs(x) >= SPAN || Math.abs(y) >= SPAN || Math.abs(z) >= SPAN) continue
     const k = key(bone, x, y, z)
@@ -81,9 +84,10 @@ export function blockTable(data: Float32Array, count: number, solid: number, cel
       )
     }
   }
-  const n = faces.length / F, glass = count - solid
+  const made = faces.length / F, n = made + kept.length, glass = count - solid
   const out = new Float32Array((n + glass) * F)
   out.set(faces)
+  kept.forEach((i, k) => out.set(data.subarray(i * F, (i + 1) * F), (made + k) * F))
   out.set(data.subarray(solid * F, count * F), n * F)
   return { data: out, count: n + glass, solid: n, cubes: cells.size }
 }
