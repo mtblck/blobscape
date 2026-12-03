@@ -165,6 +165,7 @@ export function trot(sk: Skeleton, t: number) {
 const HEAD = smooth(0.06, ellipsoid([0, 1.2, 0.9], [0.125, 0.115, 0.135]), cone([0, 1.17, 1.0], [0, 1.115, 1.31], 0.075, 0.026))
 
 /**
+ * Both discs are black now (Matt, 2026-12-03: amber and black together read muddy at the size an eye is drawn).
  * The eyes, laid on by hand as the whiskers are: an amber disc on the side of the head, facing out of it, with an
  * upright dark pupil just in front. Cut from the head as a part, an eye was two or three discs at the fox's usual
  * detail, lying across the eye's top and bottom: blended, they read as an amber eye with a dark middle, but drawn as
@@ -191,7 +192,7 @@ function eyes(head: number) {
     const up: Vec3 = [(up0[0] - d * n[0]) / ul, (up0[1] - d * n[1]) / ul, (up0[2] - d * n[2]) / ul]
     const along: Vec3 = [up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]]
     const quat = quatFromAxes(along, up, n)
-    for (const [lift, size, color] of [[0.002, EYE.iris, EYE.amber], [0.004, EYE.pupil, EYE.dark]] as const) {
+    for (const [lift, size, color] of [[0.002, EYE.iris, EYE.dark], [0.004, EYE.pupil, EYE.dark]] as const) {
       const at = blobs.push({ center: [c[0] + n[0] * (t + lift), c[1] + n[1] * (t + lift), c[2] + n[2] * (t + lift)], scale: [size[0], size[1], 0.0015], quat, color: [...color], opacity: 1 })
       skin.joints[at * 4] = head
       skin.weights[at * 4] = 1
