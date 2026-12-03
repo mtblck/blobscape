@@ -2,13 +2,13 @@ import type { Bone } from '../rig.ts'
 import type { Placer } from '../place.ts'
 import type { PixelScene } from './cut.ts'
 import { PAINT_WIDTH } from './paint.ts'
-import { SURFEL_FLOATS } from './surfels.ts'
+import { MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS } from './surfels.ts'
 
 /**
  * A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),
  * and every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays
  * on the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the
- * cost of a copy. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,
+ * cost of a copy; a creature's skin and morphs (creature.ts) go with it. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,
  * water, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks
  * stay whole cells of the cut.
  */
@@ -42,5 +42,25 @@ export function placePixelScene(scene: PixelScene, t: Placer): PixelScene {
   }
   // the stand-ins ride the same bones, set down with the thing; which bones are still does not change
   const standIns = scene.standIns?.map((c) => ({ bone: c.bone, a: t.point(c.a) as [number, number, number], b: t.point(c.b) as [number, number, number], r: c.r * t.size }))
-  return { count: scene.count, solid: scene.solid, data, reach, bones, paints, windows: [], seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size, still: scene.still, standIns }
+  // A creature's skin keeps its bones; how its weights change across the skin is a gradient, which turns with the
+  // placement and shrinks as it grows (the same change over a longer way). Its morphs' moves and shape changes are
+  // ways in the thing, turned and sized as its axes are.
+  let skin = scene.skin
+  if (skin) {
+    skin = new Float32Array(skin)
+    for (let k = 0; k < scene.count; k++) for (let g = 7; g < SKIN_FLOATS; g += 3) {
+      const o = k * SKIN_FLOATS + g, v = t.dir(skin.subarray(o, o + 3))
+      for (let r = 0; r < 3; r++) skin[o + r] = v[r] / t.size
+    }
+  }
+  let morphs = scene.morphs
+  if (morphs) {
+    const m = new Float32Array(morphs.data)
+    for (let o = 0; o < m.length; o += MORPH_FLOATS) {
+      for (const a of [0, 4, 8, 12]) { const v = t.dir(m.subarray(o + a, o + a + 3)); for (let r = 0; r < 3; r++) m[o + a + r] = v[r] * t.size }
+      m[o + 3] *= t.size
+    }
+    morphs = { ...morphs, data: m }
+  }
+  return { count: scene.count, solid: scene.solid, data, reach, bones, paints, windows: [], seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size, still: scene.still, standIns, skin, morphs }
 }

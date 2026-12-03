@@ -190,6 +190,24 @@ export default [
       if (!(added && undone)) fails.push(`scene-creator-next: add and undo ${JSON.stringify({ added, undone, now: await count() })}`)
       else ok(`scene-creator-next: a boulder from Props makes ${start.props + 1} props, Undo takes it back to ${start.props}`)
 
+      // a creature from Props is cut with its whole skin and plays its standing move: two moments differ
+      await p.getByTestId('creator-next-card-creature-fox').click()
+      const fox = await p.waitForFunction((n) => { const h = window.__creatorNext; return h.ready && h.project()?.props.length === n + 1 && h.pieces === n + 2 }, start.props, { timeout: 300000 }).then(() => true, () => false)
+      if (!fox) fails.push(`scene-creator-next: the fox never came ${JSON.stringify(await count())}`)
+      else {
+        // its bones are the joined scene's last: how far they move between two moments of its standing move
+        const at = (t) => p.evaluate((t) => { const h = window.__creatorNext; h.draw(t); return Array.from(h.stage.skeleton.matrix.slice(-14 * 16)) }, t)
+        const skinned = await p.evaluate(() => !!window.__creatorNext.stage.scene?.skin)
+        const [a, b] = [await at(0.5), await at(2.5)]
+        const moved = Math.max(...a.map((v, k) => Math.abs(v - b[k])))
+        await grab(2.5)
+        await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next-fox.png') })
+        if (!(skinned && moved > 0.01)) fails.push(`scene-creator-next: a fox set down ${JSON.stringify({ skinned, moved })}`)
+        else ok(`scene-creator-next: a fox set down bends on its whole skin and moves (its bones up to ${moved.toFixed(3)} apart between two moments)`)
+        await p.getByTestId('creator-next-undo').click()
+        await p.waitForFunction((n) => { const h = window.__creatorNext; return h.project()?.props.length === n && h.pieces === n + 1 }, start.props, { timeout: 120000 }).catch(() => {})
+      }
+
       // Turn on a picked prop changes the picture
       await grab(1); await keep('__before')
       await p.evaluate(() => window.__creatorNext.pick(0))

@@ -1,7 +1,7 @@
 import type { Bone } from '../rig.ts'
 import type { PixelScene } from './cut.ts'
 import { PAINT, PAINT_WIDTH } from './paint.ts'
-import { MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, surfelField, type StandIn } from './surfels.ts'
+import { MAX_IDS, MAX_PIXEL_MORPH_TARGETS, MAX_STAND_INS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, surfelField, type StandIn } from './surfels.ts'
 
 /** Several cuts joined into one for a stage, and where each piece's bones, parts and surfels are in it. */
 export interface JoinedScene {
@@ -22,6 +22,8 @@ const BRANCHES = new Set<number>([PAINT.near, PAINT.faces, PAINT.split])
  * into it (`surfelField`, on that field's grid), so props set down cast the lamps' shadows too; the moving things'
  * stand-ins are every piece's, the biggest kept. The water and the windows are the first piece's that has them (the
  * land's), and the grid's spacing (which blocks are whole cells of) is the first piece's.
+ *
+ * A creature's skin and morphs (creature.ts) come with it: where any piece has a skin, every surfel has a skin record.
  *
  * A surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.
  */
@@ -80,10 +82,14 @@ export function joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene {
   const count = pieces.reduce((n, p) => n + p.count, 0), solid = pieces.reduce((n, p) => n + p.solid, 0)
   const data = new Float32Array(count * SURFEL_FLOATS)
   let s = 0, g = solid
+  // where each piece's surfels went, for its skin and morphs
+  const at: Int32Array[] = []
   pieces.forEach((p, i) => {
     const { bone, part } = places[i], m0 = firstMaterial[i]
+    const mine = new Int32Array(p.count)
+    at.push(mine)
     for (let k = 0; k < p.count; k++) {
-      const o = k * SURFEL_FLOATS, to = (k < p.solid ? s++ : g++) * SURFEL_FLOATS
+      const into = (mine[k] = k < p.solid ? s++ : g++), o = k * SURFEL_FLOATS, to = into * SURFEL_FLOATS
       for (let j = 0; j < SURFEL_FLOATS; j++) data[to + j] = p.data[o + j]
       const b = p.data[o + 3], share = Math.floor(b / 65536)
       data[to + 3] = (b % 256) + bone + (Math.floor(b / 256) % 256 + bone) * 256 + share * 65536
@@ -91,6 +97,47 @@ export function joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene {
       data[to + 11] = ((ids % MAX_IDS) + part) % MAX_IDS + (mat > 0 ? mat + m0 : 0) * MAX_IDS
     }
   })
+  // A creature among the pieces bends on all four of its bones (creature.ts): then every surfel takes a skin record,
+  // the others' standing for their own two bones (the first's share, the second's the rest) with no stretch
+  let skin: Float32Array | undefined
+  if (pieces.some((p) => p.skin)) {
+    skin = new Float32Array(count * SKIN_FLOATS)
+    pieces.forEach((p, i) => {
+      const bone = places[i].bone
+      for (let k = 0; k < p.count; k++) {
+        const o = at[i][k] * SKIN_FLOATS
+        if (p.skin) {
+          skin!.set(p.skin.subarray(k * SKIN_FLOATS, (k + 1) * SKIN_FLOATS), o)
+          for (let j = 0; j < 4; j++) skin![o + j] += bone
+        } else {
+          const b = p.data[k * SURFEL_FLOATS + 3], share = Math.floor(b / 65536) / 255
+          skin![o] = skin![o + 2] = skin![o + 3] = (b % 256) + bone
+          skin![o + 1] = (Math.floor(b / 256) % 256) + bone
+          skin![o + 4] = 1 - share
+        }
+      }
+    })
+  }
+  // and its morph targets, every piece's after the last's, naming the surfels where they now stand
+  let morphs: PixelScene['morphs']
+  const targets = pieces.reduce((n, p) => n + (p.morphs?.targets.reduce((a, b) => a + b, 0) ?? 0), 0)
+  if (targets > MAX_PIXEL_MORPH_TARGETS) throw new Error(`the pieces have ${targets} morph targets between them: a scene may have ${MAX_PIXEL_MORPH_TARGETS}`)
+  if (targets) {
+    const m = new Float32Array(targets * count * MORPH_FLOATS), names: string[] = [], each: number[] = []
+    let t = 0
+    pieces.forEach((p, i) => {
+      if (!p.morphs) return
+      p.morphs.names.forEach((n, j) => { names.push(i === 0 ? n : `${i}/${n}`); each.push(p.morphs!.targets[j]) })
+      const own = p.morphs.targets.reduce((a, b) => a + b, 0)
+      for (let q = 0; q < own; q++, t++) for (let k = 0; k < p.count; k++) {
+        const from = (q * p.count + k) * MORPH_FLOATS
+        m.set(p.morphs.data.subarray(from, from + MORPH_FLOATS), (t * count + at[i][k]) * MORPH_FLOATS)
+      }
+      // the length of each surfel's thin axis is read from the first target's rows (creature.ts)
+      for (let k = 0; k < p.count; k++) m[at[i][k] * MORPH_FLOATS + 3] = p.morphs.data[k * MORPH_FLOATS + 3]
+    })
+    morphs = { data: m, names, targets: each }
+  }
   const land = (pick: (p: PixelScene) => unknown) => pieces.find((p) => pick(p))
   // which bones are still, and which of their surfels go into the field: a piece whose own field is the base is in it already
   const base = land((p) => p.field)
@@ -112,6 +159,7 @@ export function joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene {
       paints: materials > 0 ? { data: table, rows, materials } : undefined,
       water: land((p) => p.water)?.water,
       windows: pieces.flatMap((p) => p.windows),
+      skin, morphs,
       seconds: (performance.now() - from) / 1000,
     },
     pieces: places,

@@ -53,3 +53,18 @@ test('a splat scan for a land is cut for the pixel renderer in its own colors, t
   // one the page no longer has is a speck, never a failure
   assert.ok(cutPiece({ kind: 'land', project, spacing: SPACING }).scene.count <= 1)
 })
+
+test('a creature set down in a project is cut with its whole skin, standing where it is placed', () => {
+  const project = { ...KOI_PROJECT, props: [{ prop: 'creature-fox', at: [0.4, 0, -0.3] as [number, number, number], turn: 90, size: 0.2 }] }
+  const p = cutPiece({ kind: 'prop', project, i: 0, spacing: SPACING })
+  assert.ok(p.placed, 'it is cut where it stands')
+  assert.ok(p.scene.skin && p.scene.skin.length === p.scene.count * 16, 'a skin record a surfel')
+  // stretch between its bones, and stand-ins for the lamps' shadows
+  assert.ok(p.scene.skin.some((v, k) => k % 16 >= 7 && v !== 0), 'its skin stretches')
+  assert.ok(p.scene.standIns && p.scene.standIns.length > 0, 'it has stand-ins for the lamps')
+  let x = 0, z = 0
+  for (let k = 0; k < p.scene.count; k++) { x += p.scene.data[k * 16]; z += p.scene.data[k * 16 + 2] }
+  assert.ok(Math.hypot(x / p.scene.count - 0.4, z / p.scene.count + 0.3) < 0.15, 'it stands near its place')
+  const land = cutPiece({ kind: 'land', project, spacing: SPACING })
+  assert.ok(joinPixelScenes([land.scene, p.scene]).scene.skin, 'the joined scene keeps it')
+})
