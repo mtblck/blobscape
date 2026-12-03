@@ -23849,7 +23849,7 @@
        "name": "light",
        "readonly": true,
        "type": "Partial<PixelLight>",
-       "doc": "The scene's light (its sun's place and its shade), laid on the stage by `show`; lay it again after a `setStyle`."
+       "doc": "The scene's light (its sun's place and its shade), laid on the stage by `show` and by `setStyle`, under what the style says."
       },
       {
        "name": "player",
@@ -23877,6 +23877,15 @@
        "signatures": [
         {
          "code": "show(cut: PixelScene, keepView?: boolean): void"
+        }
+       ]
+      },
+      {
+       "name": "setStyle",
+       "doc": "Puts a style on the stage (`PixelStage.setStyle`) and lays the scene's sun on it again, which a style on its own\ntakes back to the stage's default. The style's own light settings win over the scene's shade; a style with no light\nworked out (`light: null`) is left so.",
+       "signatures": [
+        {
+         "code": "setStyle(style: PixelStyle): void"
         }
        ]
       },
