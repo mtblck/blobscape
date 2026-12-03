@@ -47,6 +47,11 @@ declare global {
   }
 }
 
+/** How much faster than the old page's the hero runs and turns here (Matt, 2026-12-03: walking and turning were very slow). */
+const PACE = { run: 1.7, turn: 3 }
+/** In the chase view the whole picture turns with the hero, so it turns less fast there. */
+const CHASE_PACE = { run: 1.7, turn: 1.6 }
+
 /** What is held: a push in the picture or the game's own forward and turn, and any of the buttons. */
 type Held = (Push | { forward: number; turn: number }) & Partial<Record<Act, boolean>>
 
@@ -239,6 +244,7 @@ export function DungeonNext() {
       return { forward: base.forward, turn: base.turn, swing: h.swing, cast: h.cast, frost: h.frost, dodge: h.dodge }
     }
     const advance = (dt: number, input: Input) => {
+      d.game.pace = cameraNow.current === 'chase' ? CHASE_PACE : PACE
       heard(k.step(dt, input))
       paint(false)
       const want = heroLookAt(d.game.hero)
