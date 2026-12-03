@@ -1040,13 +1040,20 @@ float sunReaches(vec3 w, vec3 n) {
   vec3 q = w + n * (uSunUnit * 2. + gPx) - uSunAt;
   vec2 s = vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf;
   float z = dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 - 0.0006;
-  ivec2 at = ivec2(floor(s));
   // past the map's edge (a map fitted to a creature on a wide floor) nothing stands in the sun's way
   if (any(lessThan(s, vec2(0.))) || any(greaterThanEqual(s, vec2(uSunHalf * 2.)))) return 1.;
+  // three by three texels' worth of looks, shared between the sixteen texels round the point by where it lies among
+  // them, so a shadow's edge moves evenly as the point does: whole texels each look, the edge jumped a texel at a
+  // time as the view moved and the ground's shadows flickered
+  vec2 c = s - 0.5;
+  ivec2 at = ivec2(floor(c));
+  vec2 f = c - vec2(at);
   float sum = 0.;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+  for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++) {
     ivec2 p = clamp(at + ivec2(x, y), ivec2(0), ivec2(int(uSunHalf) * 2 - 1));
-    sum += texelFetch(uShadow, p, 0).r < z ? 0. : 1.;
+    float wx = x == -1 ? 1. - f.x : x == 2 ? f.x : 1.;
+    float wy = y == -1 ? 1. - f.y : y == 2 ? f.y : 1.;
+    sum += texelFetch(uShadow, p, 0).r < z ? 0. : wx * wy;
   }
   return sum / 9.;
 }
