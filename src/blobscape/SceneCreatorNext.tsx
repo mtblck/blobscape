@@ -1,7 +1,10 @@
 import type React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
-import { Button, Chip, Slider } from '../shared/ui.tsx'
+import { Button, Field, Select, Slider } from '../shared/ui.tsx'
+import { ResetViewButton, useViewGestures, ViewButtons, type DragKind } from './diorama/viewGestures.tsx'
+import { ScenePicker } from './diorama/ScenePicker.tsx'
+import { stepped } from './diorama/pick.ts'
 import { TAB_SECTIONS } from '../shared/Workbench.tsx'
 import { ModeBar, panelId, tabId, useWorkspaceScreen, type Mode } from './sandbox/modes.tsx'
 import { useFocusHeading } from './Shell.tsx'
@@ -57,9 +60,14 @@ const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', lab
 /** What the Style panel offers, for reading a kept look back. */
 const OFFERED = { sizes: PIXEL_SIZES, motions: MOTIONS, palettes: PALETTES.map((p) => p.id) }
 const HALF_FOV = (20 * Math.PI) / 180
-const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
 /** How far a press may move and still be a tap, in CSS pixels. */
 const TAP = 6
+/** The scenes Scene mode's picker offers (every scene Scene Creator can open), with their stills. */
+const PICK_SCENES = START_SCENES.map((d) => ({ id: d.id, label: d.label, about: d.about, loop: true }))
+/** The empty lands it offers, with their cards' pictures; search finds them by their tags too. */
+const PICK_LANDS = START_LANDS.map((l) => ({ id: l.id, label: l.name, about: `${l.about} ${l.tags.join(' ')}`, picture: l.picture }))
+const SCENE_WORDS = { title: 'Select a scene', one: 'scene', many: 'scenes', current: 'Open now' }
+const LAND_WORDS = { title: 'Select a land', one: 'land', many: 'lands', current: 'Open now' }
 type CreatorMode = 'scene' | 'props' | 'arrange' | 'light' | 'style' | 'export'
 const MODES: Mode<CreatorMode>[] = [
   { id: 'scene', name: 'Scene', note: '', icon: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6' },
@@ -137,6 +145,8 @@ export function SceneCreatorNext() {
   const style = look.style, size = look.size
   const lookWith = <K extends keyof KeptLook>(k: K) => (v: KeptLook[K]) => setLook((l) => ({ ...l, [k]: v }))
   const [zoom, setZoom] = useState(1)
+  const [drag, setDrag] = useState<DragKind>('turn')
+  const [picking, setPicking] = useState<'scene' | 'land'>()
   const [picked, setPicked] = useState<number>()
   const [waiting, setWaiting] = useState(0)
   const [failed, setFailed] = useState('')
@@ -331,6 +341,8 @@ export function SceneCreatorNext() {
     }
     const keep = !!on.current && !fresh.current
     try { st.setScene(joined.scene, pixel, keep) } catch (e) { setFailed((e as Error).message); return }
+    // a scene set down afresh starts at its own view, zoom and all
+    if (!keep) setZoom(1)
     st.setExtras(player ? player.extras : [])
     on.current = { joined, project, opened: openedRef.current }
     fresh.current = false
@@ -409,8 +421,8 @@ export function SceneCreatorNext() {
     st.setStyle(styled)
     st.setLook(look.motion ? { size, hold: look.motion } : { size })
     if (calm) st.setLook({ hold: 0, screen: calmScreen(styled) })
-    st.setView({ zoom })
-  }, [styled, size, look.motion, zoom, calm])
+  }, [styled, size, look.motion, calm])
+  useEffect(() => { stage.current?.setView({ zoom }) }, [zoom])
   useEffect(() => { stage.current?.setPalette(paletteColors(look.palette), look.strength) }, [look.palette, look.strength])
 
   const open = (o: Opened, hash = '') => {
@@ -714,7 +726,7 @@ export function SceneCreatorNext() {
   }
 
   // --- the view: a tap picks, a drag on the picked prop slides it along the land, any other drag turns the view ---
-  const press = useRef<{ x: number; y: number; moved: number; grab?: { i: number; offset: [number, number]; lift: number }; lamp?: { i: number; lift: number }; turn?: { i: number; turn0: number; angle0: number } } | undefined>(undefined)
+  const press = useRef<{ x: number; y: number; moved: number; other: boolean; grab?: { i: number; offset: [number, number]; lift: number }; lamp?: { i: number; lift: number }; turn?: { i: number; turn0: number; angle0: number } } | undefined>(undefined)
   const propAt = (x: number, y: number): number | undefined => {
     const hit = stage.current?.pick(x, y), j = on.current?.joined
     if (!hit || !j) return undefined
@@ -747,8 +759,14 @@ export function SceneCreatorNext() {
     const g = groundAt(x, y, foot[1])
     return g ? (Math.atan2(g[0] - foot[0], g[2] - foot[2]) * 180) / Math.PI : undefined
   }
+  // the view's own gestures (diorama/viewGestures.tsx): the wheel zooms, two fingers pinch and slide, a drag turns or slides
+  const gestures = useViewGestures(stage, box, { zoom, setZoom, drag })
+  const reset = () => { const o = shown.orbit; stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation }); setZoom(1) }
+  const letGo = () => { press.current = undefined; preview.current = undefined; lampDraft.current = undefined; stage.current?.invalidate() }
   const onDown = (e: React.PointerEvent) => {
-    press.current = { x: e.clientX, y: e.clientY, moved: 0 }
+    // a second finger makes it a pinch: whatever the first was doing (a drag of a prop, a lamp, the turn handle) stops
+    if (gestures.fingers.down(e) >= 2) { letGo(); e.currentTarget.setPointerCapture(e.pointerId); return }
+    press.current = { x: e.clientX, y: e.clientY, moved: 0, other: e.shiftKey || e.button === 2 }
     // the turn handle on the picked prop's ring turns it about its foot
     if ((e.target as HTMLElement).closest('[data-turn-handle]') && project && picked !== undefined) {
       const p = project.props[picked]
@@ -772,6 +790,7 @@ export function SceneCreatorNext() {
     e.currentTarget.setPointerCapture(e.pointerId)
   }
   const onMove = (e: React.PointerEvent) => {
+    if (gestures.fingers.move(e)) return
     const st = stage.current, pr = press.current
     if (!st || !pr) return
     const dx = e.clientX - pr.x, dy = e.clientY - pr.y
@@ -798,9 +817,10 @@ export function SceneCreatorNext() {
       st.invalidate()
       return
     }
-    if (pr.moved > TAP) { const v = st.view; st.setView({ azimuth: (v.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, v.elevation + dy * 0.3)) }) }
+    if (pr.moved > TAP) gestures.dragView(dx, dy, pr.other)
   }
   const onUp = (e: React.PointerEvent) => {
+    gestures.fingers.up(e)
     const pr = press.current
     press.current = undefined
     if (!pr || !project) return
@@ -815,26 +835,6 @@ export function SceneCreatorNext() {
     if (pr.grab && pv) { edit(moved(project, pv.i, pv.at.at)); return }
     if (pr.moved <= TAP) { const i = propAt(e.clientX, e.clientY); setPicked(i); if (i !== undefined && mode !== 'arrange') setMode('arrange') }
   }
-  useEffect(() => {
-    const el = box.current
-    if (!el) return
-    let owed = 0, last = 0
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const now = performance.now()
-      owed += e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 6 : 1)
-      if (Math.abs(owed) < 100) return
-      if (now - last < 160) { owed = 0; return }
-      const st = stage.current, z = st?.view.zoom ?? 1
-      const at = ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0)
-      const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, at + (owed < 0 ? 1 : -1)))]
-      st?.zoomAbout(next, e.clientX, e.clientY)
-      setZoom(next)
-      owed = 0; last = now
-    }
-    el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
-  }, [])
 
   // a slider shows its change at once by posing the piece, and makes one undo step when let go
   const sliding = (i: number, at: Placement) => { preview.current = { i, at }; stage.current?.invalidate() }
@@ -962,10 +962,14 @@ export function SceneCreatorNext() {
     setPicked(undefined)
     setNote(`Set down the ${packOn.name.toLowerCase()} pack: ${packOn.items.length} props.`)
   }
+  // what the open scene started from, for the Scene mode's two pickers
+  const fromScene = opened.kind === 'whole' ? opened.scene : 'scene' in opened.from ? opened.from.scene : undefined
+  const fromLand = opened.kind === 'project' && 'land' in opened.from ? opened.from.land : undefined
+  const openFrom = (id: string) => { const o = openingScene(id); if (o) open(o) }
   const status = failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
 
   const view = (
-          <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { press.current = undefined; preview.current = undefined }} onContextMenu={(e) => e.preventDefault()}
+          <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { gestures.fingers.up(e); letGo() }} onContextMenu={(e) => e.preventDefault()}
             onDragOver={(ev) => { if (project && ev.dataTransfer.types.includes(DRAG_TYPE)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy' } }}
             onDrop={(ev) => {
               const c = CARD_BY_ID.get(ev.dataTransfer.getData(DRAG_TYPE))
@@ -982,6 +986,7 @@ export function SceneCreatorNext() {
             <div ref={dots} aria-hidden hidden={mode !== 'light'}>
               {(project?.light?.lamps ?? []).map((l, i) => <div key={i} data-lamp={i} hidden className={`pointer-events-none absolute z-10 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${i === lampPicked ? 'border-blob' : 'border-white'} shadow`} style={{ background: l.color }} />)}
             </div>
+            <ResetViewButton onClick={reset} testId="creator-next-reset" />
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
             {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
             {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?scene=${opened.scene}`}>Diorama</a>.</p>}
@@ -1015,17 +1020,25 @@ export function SceneCreatorNext() {
                     ))}
                   </ul>
                 </div>
-                <div>
-                  <h2 className="mb-2 text-sm font-semibold text-ink">Start from a scene</h2>
-                  <div className="flex max-h-56 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-scenes">
-                    {START_SCENES.map((d) => <Chip key={d.id} small active={opened.kind === 'project' ? 'scene' in opened.from && opened.from.scene === d.id : opened.scene === d.id} onClick={() => { const o = openingScene(d.id); if (o) open(o) }}>{d.label}</Chip>)}
+                <div className="grid gap-2">
+                  <h2 className="text-sm font-semibold text-ink">Start from a scene</h2>
+                  <p className="text-sm text-ink-muted" data-testid="creator-next-from-scene">{fromScene
+                    ? <>Started from: <span className="font-medium text-ink">{START_SCENES.find((d) => d.id === fromScene)?.label}</span></>
+                    : opened.kind === 'project' && 'land' in opened.from ? 'This one started on an empty land, not from a scene.' : 'This one did not start from a scene: it was kept in this browser, opened from a file or a link.'}</p>
+                  <div className="flex gap-2">
+                    <Button aria-label="Previous scene" onClick={() => openFrom(stepped(START_SCENES, fromScene ?? '', -1).id)}>‹</Button>
+                    <Button primary className="flex-1" aria-haspopup="dialog" onClick={() => setPicking('scene')} data-testid="creator-next-scene-picker">Select a Scene</Button>
+                    <Button aria-label="Next scene" onClick={() => openFrom(stepped(START_SCENES, fromScene ?? '', 1).id)}>›</Button>
                   </div>
+                  <p className="text-xs text-ink-faint">Opens one of Diorama's scenes as its land and props, to change as you like.</p>
                 </div>
-                <div>
-                  <h2 className="mb-2 text-sm font-semibold text-ink">Or from an empty land</h2>
-                  <div className="flex max-h-40 flex-wrap gap-1.5 overflow-auto">
-                    {START_LANDS.map((l) => <Chip key={l.id} small active={opened.kind === 'project' && 'land' in opened.from && opened.from.land === l.id} onClick={() => { const o = openingLand(l.id); if (o) open(o) }}>{l.name}</Chip>)}
-                  </div>
+                <div className="grid gap-2">
+                  <h2 className="text-sm font-semibold text-ink">Start on an empty land</h2>
+                  <p className="text-sm text-ink-muted" data-testid="creator-next-from-land">{fromLand
+                    ? <>Started on: <span className="font-medium text-ink">{START_LANDS.find((l) => l.id === fromLand)?.name}</span></>
+                    : 'Begins a new scene with nothing on the land.'}</p>
+                  <Button aria-haspopup="dialog" onClick={() => setPicking('land')} data-testid="creator-next-land-picker">Select a Land</Button>
+                  <p className="text-xs text-ink-faint">To put another land under the props you have, use a land's card in Props.</p>
                 </div>
               </div>
             ),
@@ -1060,10 +1073,9 @@ export function SceneCreatorNext() {
                 </div>
                 <div>
                   <h2 className="mb-2 text-sm font-semibold text-ink">Packs</h2>
-                  <div className="flex flex-wrap gap-1.5" data-testid="creator-next-packs">
-                    <Chip small active={!packOn} onClick={() => setPack(undefined)}>Everything</Chip>
-                    {PACKS.map((k) => <Chip key={k.id} small active={pack === k.id} onClick={() => setPack(k.id)}>{k.name}</Chip>)}
-                  </div>
+                  <Field label="Show">
+                    <Select testId="creator-next-packs" value={pack ?? ''} onChange={(id) => setPack(id || undefined)} options={[{ id: '', label: 'Everything' }, ...PACKS.map((k) => ({ id: k.id, label: k.name }))]} />
+                  </Field>
                   {packOn && <p className="mt-1 text-xs text-ink-faint">{packOn.about}.</p>}
                   {packOn && <div className="mt-2"><Button small disabled={!project} onClick={addPack} data-testid="creator-next-pack-add">Set the whole pack down</Button></div>}
                 </div>
@@ -1090,10 +1102,12 @@ export function SceneCreatorNext() {
               <div className={TAB_SECTIONS}>
                 <div>
                   <p className="mb-2 text-xs text-ink-faint">Tap a prop on the picture or in this list to pick it; drag the picked prop to slide it along the land.</p>
-                  <div className="flex max-h-48 flex-wrap gap-1.5 overflow-auto" data-testid="creator-next-list">
-                    {items.slice(1).map((it, i) => <Chip key={i} small active={picked === i} onClick={() => setPicked(picked === i ? undefined : i)}>{it.name}</Chip>)}
-                    {items.length < 2 && <span className="text-sm text-ink-soft">No props yet: add one from the Props tab.</span>}
-                  </div>
+                  {items.length < 2
+                    ? <p className="text-sm text-ink-soft" data-testid="creator-next-list">No props yet: add one from the Props tab.</p>
+                    : <Field label="Picked prop">
+                        <Select testId="creator-next-list" value={picked === undefined ? '' : String(picked)} onChange={(id) => setPicked(id === '' ? undefined : Number(id))}
+                          options={[{ id: '', label: 'Nothing picked' }, ...items.slice(1).map((it, i) => ({ id: String(i), label: it.name }))]} />
+                      </Field>}
                 </div>
                 {p && project && picked !== undefined && (
                   <div className="grid gap-3" data-testid="creator-next-picked">
@@ -1123,19 +1137,17 @@ export function SceneCreatorNext() {
             id: 'light', label: 'Light', content: (
               <div className={TAB_SECTIONS}>
                 <div>
-                  <h2 className="mb-2 text-sm font-semibold text-ink">Time of day</h2>
-                  <div className="flex flex-wrap gap-1.5" data-testid="creator-next-hours">
-                    <Chip small active={hour === undefined} disabled={!project} onClick={() => project && edit(lit(project, { live: undefined }))}>Scene's own</Chip>
-                    {HOURS.map((h) => <Chip key={h.hour} small active={hour === h.hour} disabled={!project || !reach.time} onClick={() => project && edit(lit(project, { live: { hour: h.hour } }))}>{h.label}</Chip>)}
-                  </div>
+                  <Field label="Time of day">
+                    <Select testId="creator-next-hours" disabled={!project} value={hour === undefined ? '' : String(hour)} onChange={(id) => project && edit(lit(project, { live: id === '' ? undefined : { hour: Number(id) } }))}
+                      options={[{ id: '', label: "Scene's own" }, ...HOURS.map((h) => ({ id: String(h.hour), label: h.label, disabled: !reach.time }))]} />
+                  </Field>
                   <p className="mt-1 text-xs text-ink-faint">{!reach.time ? reach.why : hour === undefined ? 'Lit as the land was written, with every lamp and fire on.' : `${clock(hour)}: the sun or the moon is where the sky has it then, and lamps and fires wait for the dark.`}</p>
                 </div>
                 <div>
-                  <h2 className="mb-2 text-sm font-semibold text-ink">Sky effect</h2>
-                  <div className="flex flex-wrap gap-1.5" data-testid="creator-next-sky">
-                    <Chip small active={!skyEffect} disabled={!project} onClick={() => project && edit(lit(project, { skyEffect: undefined }))}>None</Chip>
-                    {SKY_EFFECTS.map((e) => <Chip key={e.id} small active={skyEffect === e.id} disabled={!project || !reach.skyEffects} onClick={() => project && edit(lit(project, { skyEffect: e.id as SkyEffectId }))}>{e.label}</Chip>)}
-                  </div>
+                  <Field label="Sky effect">
+                    <Select testId="creator-next-sky" disabled={!project} value={skyEffect ?? ''} onChange={(id) => project && edit(lit(project, { skyEffect: (id || undefined) as SkyEffectId | undefined }))}
+                      options={[{ id: '', label: 'None' }, ...SKY_EFFECTS.map((e) => ({ id: e.id, label: e.label, disabled: !reach.skyEffects }))]} />
+                  </Field>
                   <p className="mt-1 text-xs text-ink-faint">{reach.skyEffects ? 'Out at night, under a clear enough sky.' : reach.why}</p>
                 </div>
                 {hour === undefined && cp && project && (() => {
@@ -1154,7 +1166,14 @@ export function SceneCreatorNext() {
                     <div className="grid gap-3" data-testid="creator-next-lamps">
                       <h2 className="text-sm font-semibold text-ink">Your lamps</h2>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {list.map((x, i) => <Chip key={i} small active={lampPicked === i} onClick={() => setLampPicked(lampPicked === i ? undefined : i)}><span className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle" style={{ background: x.color }} />Lamp {i + 1}</Chip>)}
+                        {list.length > 0 && (
+                          <div className="min-w-0 flex-1">
+                            <Field label="Picked lamp">
+                              <Select testId="creator-next-lamp" value={lampPicked === undefined ? '' : String(lampPicked)} onChange={(id) => setLampPicked(id === '' ? undefined : Number(id))}
+                                options={[{ id: '', label: 'None' }, ...list.map((_, i) => ({ id: String(i), label: `Lamp ${i + 1}` }))]} />
+                            </Field>
+                          </div>
+                        )}
                         <Button small disabled={list.length >= MAX_PROJECT_LAMPS} onClick={() => {
                           const g = dropSpot()
                           const next = lampAdded(project, [g[0], g[1] + 0.35, g[2]])
@@ -1186,11 +1205,14 @@ export function SceneCreatorNext() {
             id: 'export', label: 'Export', content: (
               <div className={TAB_SECTIONS}>
                 <div className="grid gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    <Chip small active={choice.kind === 'mp4'} onClick={() => setChoice({ ...choice, kind: 'mp4' })}>Video (MP4)</Chip>
-                    <Chip small active={choice.kind === 'png'} onClick={() => setChoice({ ...choice, kind: 'png', side: Math.min(choice.side, 720) })}>Animated PNG</Chip>
-                    {EXPORT_RATES.map((f) => <Chip key={f} small active={choice.fps === f} onClick={() => setChoice({ ...choice, fps: f })}>{f} a second</Chip>)}
-                  </div>
+                  <Field label="Save as">
+                    <Select testId="creator-next-kind" value={choice.kind} onChange={(k) => setChoice(k === 'png' ? { ...choice, kind: 'png', side: Math.min(choice.side, 720) } : { ...choice, kind: 'mp4' })}
+                      options={[{ id: 'mp4', label: 'Video (MP4)' }, { id: 'png', label: 'Animated PNG' }]} />
+                  </Field>
+                  <Field label="Frames a second">
+                    <Select testId="creator-next-rate" value={String(choice.fps)} onChange={(f) => setChoice({ ...choice, fps: Number(f) as typeof choice.fps })}
+                      options={EXPORT_RATES.map((f) => ({ id: String(f), label: `${f} a second` }))} />
+                  </Field>
                   <div className="flex flex-wrap gap-2">
                     {exporting !== undefined
                       ? <Button small onClick={() => { stopExport.current = true }}>Stop</Button>
@@ -1230,9 +1252,12 @@ export function SceneCreatorNext() {
               <div className={TAB_SECTIONS}>
                 <PixelStyleControls prefix="creator-next" styleId={look.style} onStyle={lookWith('style')} values={look.values} onValues={(v: Record<string, PixelStyleValues>) => lookWith('values')(v)} size={look.size} onSize={lookWith('size')}
                   palette={look.palette} onPalette={lookWith('palette')} strength={look.strength} onStrength={lookWith('strength')} motion={look.motion} onMotion={lookWith('motion')} calm={calm} />
-                <div>
-                  <h2 className="mb-2 text-sm font-semibold text-ink">Detail</h2>
-                  <div className="flex flex-wrap gap-1.5">{DETAILS.map((d) => <Chip key={d.id} small active={detail === d.id} onClick={() => setDetail(d.id)}>{d.label}</Chip>)}</div>
+                <div className="grid gap-2">
+                  <h2 className="text-sm font-semibold text-ink">View</h2>
+                  <Field label="Detail">
+                    <Select testId="creator-next-detail" value={detail} onChange={setDetail} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
+                  </Field>
+                  <ViewButtons stage={stage} zoomBy={gestures.zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 </div>
               </div>
             ),
@@ -1240,6 +1265,7 @@ export function SceneCreatorNext() {
         ]
 
   return (
+    <>
     <div ref={work} className="flex h-[calc(100svh-3.5rem-1px)] min-h-[34rem] flex-col bg-paper"
       onKeyDown={(ev) => {
         if ((ev.target as HTMLElement).closest('input[type=text], input[type=search], textarea')) return
@@ -1290,5 +1316,10 @@ export function SceneCreatorNext() {
         </section>
       </div>
     </div>
+    {/* outside the workspace, so its keys (arrows move a picked prop) are not heard inside the dialogs */}
+    <ScenePicker open={picking === 'scene'} onClose={() => setPicking(undefined)} scenes={PICK_SCENES} current={fromScene ?? ''} words={SCENE_WORDS} onPick={(id) => { openFrom(id); setPicking(undefined) }} />
+    <ScenePicker open={picking === 'land'} onClose={() => setPicking(undefined)} scenes={PICK_LANDS} current={fromLand ?? ''} prefix="land" words={LAND_WORDS}
+      onPick={(id) => { const o = openingLand(id); if (o) open(o); setPicking(undefined) }} />
+    </>
   )
 }

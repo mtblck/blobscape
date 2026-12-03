@@ -218,6 +218,42 @@ export default [
       await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next.png') })
       await axe(p, 'scene-creator-next')
 
+      // the wheel zooms the view in a whole step and Reset view puts it back
+      {
+        const box = await p.getByTestId('creator-next-view').boundingBox()
+        await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await p.mouse.wheel(0, -240)
+        const zoomed = await p.waitForFunction(() => window.__creatorNext.stage.view.zoom > 1, null, { timeout: 5000 }).then(() => true, () => false)
+        await p.getByTestId('creator-next-reset').click()
+        const back = await p.waitForFunction(() => window.__creatorNext.stage.view.zoom === 1, null, { timeout: 5000 }).then(() => true, () => false)
+        if (!(zoomed && back)) fails.push(`scene-creator-next: wheel zoom and Reset view ${JSON.stringify({ zoomed, back })}`)
+        else ok('scene-creator-next: the wheel zooms the view a step and Reset view puts it back')
+      }
+
+      // Scene mode's two pickers: the scenes (Diorama's picker) and the empty lands, each searched, with axe while open
+      await mode('Scene')
+      await p.getByTestId('creator-next-scene-picker').click()
+      const scenesOpen = await p.getByTestId('scene-picker').evaluate((el) => el.open && el.matches(':modal')).catch(() => false)
+      await p.getByTestId('scene-search').fill('koi')
+      const koiFound = await p.waitForSelector('[data-testid=scene-picker] [data-scene=koi]', { timeout: 10000 }).then(() => true, () => false)
+      await axe(p, 'scene-creator-next scene picker')
+      await p.getByRole('button', { name: 'Close the scene list' }).click()
+      if (!(scenesOpen && koiFound)) fails.push(`scene-creator-next: the scene picker ${JSON.stringify({ scenesOpen, koiFound })}`)
+      else ok('scene-creator-next: Select a Scene opens the scene picker and its search finds the koi pond')
+      await p.getByTestId('creator-next-land-picker').click()
+      const landsOpen = await p.getByTestId('land-picker').evaluate((el) => el.open && el.matches(':modal')).catch(() => false)
+      const lands = await p.evaluate(() => [...document.querySelectorAll('[data-testid=land-picker] [role=option]')].map((o) => o.dataset.scene))
+      await p.getByTestId('land-search').fill('snow')
+      await p.waitForTimeout(200)
+      const snowy = await p.evaluate(() => [...document.querySelectorAll('[data-testid=land-picker] [role=option]')].map((o) => o.dataset.scene))
+      await p.screenshot({ path: join(shots, 'blobscape-scene-creator-next-lands.png') })
+      await axe(p, 'scene-creator-next land picker')
+      const landId = snowy[0] ?? lands[0]
+      await p.evaluate((id) => document.querySelector(`[data-testid=land-picker] [data-scene="${id}"]`).click(), landId)
+      const onLand = await p.waitForFunction((id) => { const pr = window.__creatorNext.project(); return pr?.land === id && pr.props.length === 0 }, landId, { timeout: 120000 }).then(() => true, () => false)
+      if (!(landsOpen && lands.length > 3 && snowy.length > 0 && snowy.length < lands.length && onLand)) fails.push(`scene-creator-next: the land picker ${JSON.stringify({ landsOpen, lands: lands.length, snowy, landId, onLand })}`)
+      else ok(`scene-creator-next: Select a Land lists ${lands.length} lands, "snow" finds ${snowy.length}, and picking ${landId} starts an empty scene on it`)
+
       // a splat scan from Open a file is the land of a new scene (#381), and a prop set on it stands on its tabletop
       await mode('Export')
       await p.getByTestId('creator-next-open').setInputFiles({ name: 'desk.splat', mimeType: 'application/octet-stream', buffer: deskSplat() })

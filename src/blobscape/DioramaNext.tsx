@@ -1,7 +1,8 @@
 import { OPEN } from '../splat-engine/setting.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
-import { Button, Chip, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
+import { Button, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
+import { ResetViewButton, useViewGestures, ViewButtons, type DragKind } from './diorama/viewGestures.tsx'
 import { TAB_SECTIONS, ViewPopup, Workbench } from '../shared/Workbench.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
@@ -42,7 +43,6 @@ declare global {
 const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 /** Detail: how many times finer than the old page's Finest the scene is cut, each way. */
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }, { id: 'finest', label: 'Finest', by: 3 }] as const
-const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
 /** What a transition closes onto on its way through: near black, a little to the blue. */
 const COVER: [number, number, number] = [0.04, 0.06, 0.15]
 
@@ -58,10 +58,6 @@ const MADE: { title: string; about: string; style: (s: PixelStyle) => PixelStyle
   { title: 'The finish', about: 'The style you picked: its steps of color, its lines, its marks or its screen. A style is settings on these same passes and nothing more.', style: (s) => s },
 ]
 
-/** A wheel's scroll for one step of zoom, the least time between two steps (ms), and how many times its size a trackpad pinch's scroll counts. */
-const WHEEL_STEP = 100, WHEEL_REST = 160, WHEEL_PINCH = 6
-/** How much further apart (or nearer) two fingers come for one step of zoom. */
-const PINCH_STEP = 1.4
 /** A way toward the sun as a turn round the upright and a height, in degrees. */
 const turned = ([x, y, z]: readonly number[]) => ({ turn: ((Math.atan2(x, z) * 180) / Math.PI + 360) % 360, height: (Math.asin(y / Math.hypot(x, y, z)) * 180) / Math.PI })
 const one = <T extends { id: string }>(list: readonly T[], q: string | null): T['id'] | undefined => list.find((x) => x.id === q)?.id
@@ -116,7 +112,7 @@ export function DioramaNext() {
   const [exporting, setExporting] = useState<{ share: number; what?: 'path' } | undefined>()
   const [exportNote, setExportNote] = useState('')
   const stopExport = useRef(false)
-  const [drag, setDrag] = useState<'pan' | 'turn'>('turn')
+  const [drag, setDrag] = useState<DragKind>('turn')
   const [playing, setPlaying] = useState(!offscreen && !calm)
   const [picking, setPicking] = useState(false)
   // the light, as the visitor has changed it from what the style and the scene start it at
@@ -293,68 +289,8 @@ export function DioramaNext() {
   }
 
   // A drag turns the view freely (or slides it: the View tab's choice, and Shift or the right button does the other);
-  // two fingers pinch to zoom and slide it; the wheel zooms; a tap lands a drop on the water.
-  const fingers = useRef(new Map<number, { x: number; y: number }>())
-  const held = useRef({ moved: 0, other: false, apart: 0 })
-  const twoOf = () => { const [a, b] = [...fingers.current.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, apart: Math.hypot(a.x - b.x, a.y - b.y) } }
-  const onDown = (e: React.PointerEvent) => {
-    if (!fingers.current.size) held.current = { moved: 0, other: e.shiftKey || e.button === 2, apart: 0 }
-    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    if (fingers.current.size === 2) { held.current.apart = twoOf().apart; held.current.moved = 99 }
-    e.currentTarget.setPointerCapture(e.pointerId)
-  }
-  const onMove = (e: React.PointerEvent) => {
-    const st = stage.current, was = fingers.current.get(e.pointerId)
-    if (!was || !st) return
-    if (fingers.current.size >= 2) {
-      const before = twoOf()
-      fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      const now = twoOf()
-      st.pan(now.x - before.x, now.y - before.y)
-      // zoom goes in whole steps: one each time the fingers have come that much further apart, or nearer
-      const by = now.apart / Math.max(1, held.current.apart)
-      if (by > PINCH_STEP) { zoomBy(1, now); held.current.apart = now.apart } else if (by < 1 / PINCH_STEP) { zoomBy(-1, now); held.current.apart = now.apart }
-      return
-    }
-    const dx = e.clientX - was.x, dy = e.clientY - was.y
-    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    held.current.moved += Math.abs(dx) + Math.abs(dy)
-    if ((drag === 'pan') !== held.current.other) st.pan(dx, dy)
-    else { const v = st.view; st.setView({ azimuth: (v.azimuth - dx * 0.4 + 360) % 360, elevation: Math.max(5, Math.min(85, v.elevation + dy * 0.3)) }) }
-  }
-  const onUp = (e: React.PointerEvent, tap: boolean) => {
-    if (!fingers.current.delete(e.pointerId)) return
-    if (tap && !fingers.current.size && held.current.moved < 5) stage.current?.drop(e.clientX, e.clientY)
-  }
-  // a step of zoom, about a point of the page where one is given (the cursor, the middle of a pinch), else the picture's middle
-  const zoomBy = (way: 1 | -1, about?: { x: number; y: number }) => {
-    const st = stage.current, z = st?.view.zoom ?? zoom
-    const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, ZOOMS.reduce((best, x, i) => (Math.abs(x - z) < Math.abs(ZOOMS[best] - z) ? i : best), 0) + way))]
-    if (about && st) st.zoomAbout(next, about.x, about.y)
-    setZoom(next)
-  }
-  useEffect(() => {
-    const el = box.current
-    if (!el) return
-    // A wheel's click is one event of about 100; a trackpad sends dozens of small ones a second, and goes on sending
-    // them as it coasts. So what is scrolled is added up, a step is taken each `WHEEL_STEP` of it, and never two within
-    // `WHEEL_REST` (a trackpad's pinch comes as wheel events with Ctrl held, a few units each: those count for more)
-    let owed = 0, last = 0
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const now = performance.now()
-      owed += e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? WHEEL_PINCH : 1)
-      if (Math.abs(owed) < WHEEL_STEP) return
-      // within the rest after a step, what coasts in is dropped, not saved up for a second step
-      if (now - last < WHEEL_REST) { owed = 0; return }
-      zoomRef.current(owed < 0 ? 1 : -1, { x: e.clientX, y: e.clientY })
-      owed = 0; last = now
-    }
-    el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
-  }, [])
-  const zoomRef = useRef(zoomBy)
-  zoomRef.current = zoomBy
+  // two fingers pinch to zoom and slide it; the wheel zooms; a tap lands a drop on the water (diorama/viewGestures.tsx)
+  const { zoomBy, handlers } = useViewGestures(stage, box, { zoom, setZoom, drag, onTap: (e) => stage.current?.drop(e.clientX, e.clientY) })
   const reset = () => { const o = diorama.views[0].orbit; stage.current?.setView({ target: [...o.target] as Vec3, azimuth: o.azimuth, elevation: o.elevation }); setZoom(1) }
 
   // the new scene is in the view: the old picture gives way to it
@@ -504,14 +440,11 @@ export function DioramaNext() {
             data-testid="diorama-next-view"
             className="absolute inset-0 touch-none overflow-hidden bg-black"
             style={{ cursor: 'grab' }}
-            onPointerDown={onDown}
-            onPointerMove={onMove}
-            onPointerUp={(e) => onUp(e, true)}
-            onPointerCancel={(e) => onUp(e, false)}
+            {...handlers}
             onContextMenu={(e) => e.preventDefault()}
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-label={diorama.about} role="img" />
-            <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={reset} className="absolute right-3 bottom-3 z-10 cursor-pointer rounded-full bg-paper/85 px-3 py-1 text-xs text-ink shadow hover:bg-paper max-sm:right-2 max-sm:bottom-2" data-testid="diorama-next-reset">Reset view</button>
+            <ResetViewButton onClick={reset} testId="diorama-next-reset" />
             <canvas ref={overlayCanvas} aria-hidden hidden className="pointer-events-none absolute inset-0 h-full w-full" style={{ imageRendering: 'pixelated' }} data-testid="diorama-next-transition" />
             {failed && (
               <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>
@@ -657,19 +590,7 @@ export function DioramaNext() {
                 <Field label="Detail">
                   <Select testId="diorama-next-detail" value={detail} onChange={(id) => setDetail(id as typeof detail)} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
                 </Field>
-                <div className="grid gap-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    <Chip small onClick={() => stage.current?.turn(-1)}>Turn left</Chip>
-                    <Chip small onClick={() => stage.current?.turn(1)}>Turn right</Chip>
-                    <Chip small onClick={() => zoomBy(-1)}>Zoom out</Chip>
-                    <Chip small onClick={() => zoomBy(1)}>Zoom in</Chip>
-                    <Chip small onClick={reset}>Reset</Chip>
-                  </div>
-                  <Field label="Dragging">
-                    <Select value={drag} onChange={(v) => setDrag(v as typeof drag)} options={[{ id: 'turn', label: 'Turns it freely' }, { id: 'pan', label: 'Slides the view' }]} />
-                  </Field>
-                  <p className="text-xs text-ink-faint">Zooming goes toward the cursor or the pinch; Reset view on the picture puts it back. Two fingers pinch to zoom and slide the view; with a mouse, the wheel zooms and Shift or the right button does the other kind of drag. Fine detail shimmers while the view turns freely: sliding it and turning in steps hold still.</p>
-                </div>
+                <ViewButtons stage={stage} zoomBy={zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <div className="grid gap-1.5">
                   <Toggle label="Rock the view" checked={rock && !calm && diorama.swing > 0} onChange={setRock} disabled={calm || !(diorama.swing > 0)} />
