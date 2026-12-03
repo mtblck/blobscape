@@ -30,6 +30,8 @@ declare global {
       bones: number
       /** Walks `seconds` with `input` (the walk's own forward and turn, or a push in the picture) in steps of a thirtieth, then draws. */
       frame(seconds?: number, input?: Input | Push): void
+      /** Walks as `frame` does without drawing (a software GPU takes a second a frame). */
+      step(seconds: number, input?: Input | Push): void
       read(): Uint8Array
       forest: Forest
       /** Where the elf's middle is in the view box, 0 to 1 across and down. */
@@ -190,16 +192,16 @@ export function ForestNext() {
     // the far forest fades into the season's mist, as on the blob engine's page
     st.setHaze({ color: linear(mist), from: MIST_NEAR - 3, to: MIST_FAR - 6 })
     let at = 0
-    const frame = (seconds = 0, input: Input | Push = { forward: 0, turn: 0 }) => {
+    const step = (seconds: number, input: Input | Push = { forward: 0, turn: 0 }) => {
       const steps = Math.ceil(seconds * 30)
       for (let k = 0; k < steps; k++) advance(seconds / steps, 'x' in input ? steerForest(f.walker, input, st.view.azimuth) : input)
       at += seconds
-      st.frame(at)
     }
+    const frame = (seconds = 0, input: Input | Push = { forward: 0, turn: 0 }) => { step(seconds, input); st.frame(at) }
     if (offscreen) frame(0)
     const esk = f.elf.skeleton, ankles = ['lFoot', 'rFoot'].map((n) => esk.index(n))
     window.__forestNext = {
-      ready: true, stage: st, surfels: ready.scene.count, bones: ready.scene.bones.length, frame, read: () => st.read(), forest: f,
+      ready: true, stage: st, surfels: ready.scene.count, bones: ready.scene.bones.length, frame, step, read: () => st.read(), forest: f,
       elfOnScreen: () => {
         const p = st.screenAt([f.walker.x, 0.8, f.walker.z]), r = box.current?.getBoundingClientRect()
         return p && r ? [(p.x - r.left) / r.width, (p.y - r.top) / r.height] : undefined

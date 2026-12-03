@@ -382,6 +382,72 @@ export default [
       await c.ctx.close()
     },
   },
+  {
+    name: 'forest-next',
+    about: 'Forest Walk on the new pixel renderer (?engine=new): the forest drawn, one moment twice is one picture, walking moves the picture while the view keeps the elf near the middle, planted feet stay put, axe',
+    entries: ['src/blobscape/ForestNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      const c = await open('/experiments/forest-walk/?engine=new&offscreen=1&detail=light', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__forestNext?.ready && !document.querySelector('[data-testid=forest-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`forest-next: never ready (status "${await p.getByTestId('forest-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      // walk on (seconds, input), draw, keep the picture as `window.__last` and say how green and how varied it is
+      const look = (s, input) => p.evaluate(([s, input]) => {
+        const h = window.__forestNext
+        h.frame(s, input)
+        const px = h.read(), colors = new Set()
+        let green = 0
+        for (let i = 0; i < px.length; i += 4) {
+          if (px[i + 1] > px[i] + 20 && px[i + 1] > px[i + 2] + 20) green++
+          if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        }
+        const n = px.length / 4
+        window.__last = { w: n, h: 1, px }
+        return { green: green / n, colors: colors.size, z: h.forest.walker.z, elf: h.elfOnScreen(), surfels: h.surfels, bones: h.bones }
+      }, [s, input])
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(0.5, { forward: 0, turn: 0 })
+      if (!(first.colors > 24 && first.green > 0.2 && first.bones > 256)) fails.push(`forest-next: the forest looks blank ${JSON.stringify(first)}`)
+      else ok(`forest-next: the forest drawn from ${first.surfels} surfels on ${first.bones} bones (${pct(first.green)} green, ${first.colors} colors)`)
+      await keep('__once')
+      await look(0, { forward: 0, turn: 0 })
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`forest-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('forest-next: one moment drawn twice is the same picture')
+      const walked = await look(3, { forward: 1, turn: 0 })
+      const moved = await differ('__once')
+      const near = walked.elf && Math.abs(walked.elf[0] - 0.5) < 0.15 && Math.abs(walked.elf[1] - 0.5) < 0.2
+      if (!(walked.z > 2.5 && moved > 0.2 && near)) fails.push(`forest-next: walking ${JSON.stringify({ ...walked, moved })}`)
+      else ok(`forest-next: the elf walks ${walked.z.toFixed(1)} m, the picture moves (${pct(moved)} of pixels) and the view keeps the elf near the middle (${walked.elf.map((x) => x.toFixed(2)).join(', ')})`)
+      // a push in the picture: to the right, the elf turns and walks that way
+      const right = await p.evaluate(() => { const h = window.__forestNext, was = h.forest.walker.x; h.frame(2, { x: 1, y: 0 }); return h.forest.walker.x - was })
+      // the view looks from behind (+z ahead), so the picture's right is −x
+      if (!(right < -0.8)) fails.push(`forest-next: a push to the right moved the elf ${right.toFixed(2)} m along x`)
+      else ok(`forest-next: a push to the right walks the elf ${(-right).toFixed(1)} m to the picture's right`)
+      // footsteps: a foot that is down stays where it is from frame to frame
+      const feet = await p.evaluate(() => {
+        const h = window.__forestNext, taken = h.forest.elfSteps.taken
+        let slid = 0
+        for (let k = 0; k < 60; k++) {
+          const was = h.feet()
+          h.step(1 / 30, { forward: 1, turn: k > 30 ? 0.5 : 0 })
+          h.feet().forEach((f, i) => { if (f.down && was[i].down) slid = Math.max(slid, Math.hypot(f.at[0] - was[i].at[0], f.at[1] - was[i].at[1], f.at[2] - was[i].at[2])) })
+        }
+        h.frame(0)
+        return { slid, steps: h.forest.elfSteps.taken - taken }
+      })
+      if (!(feet.steps >= 3 && feet.slid < 0.03)) fails.push(`forest-next: footsteps ${JSON.stringify(feet)}`)
+      else ok(`forest-next: ${feet.steps} steps in two seconds, and a planted foot slides at most ${(feet.slid * 100).toFixed(1)} cm a frame`)
+      await p.screenshot({ path: join(shots, 'blobscape-forest-next.png') })
+      if (await p.getByTestId('forest-next-failed').count()) fails.push(`forest-next: the failure line shows "${await p.getByTestId('forest-next-failed').innerText()}"`)
+      await axe(p, 'forest-next')
+      await c.ctx.close()
+    },
+  },
   // every scene on the new page, a lane of them in one page each: opened through the page's own scene list (no
   // reload, no transition), drawn, and not blank, with nothing said in the console or the failure line
   ...Array.from({ length: LANES }, (_, lane) => ({
