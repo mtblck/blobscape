@@ -735,6 +735,7 @@ uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uInvUnit, uDepth;
 uniform vec2 uHalf;
 flat out vec2 vKind;
+flat out float vAlong;
 void main() {
   ivec2 at = ivec2((gl_InstanceID % 128) * 2, gl_InstanceID / 128);
   vec4 r0 = texelFetch(uRows, at, 0), r1 = texelFetch(uRows, at + ivec2(1, 0), 0);
@@ -752,7 +753,8 @@ void main() {
     float wide = r1.z < 1.5 && r1.w > 0.62 ? 1. : 0.5;
     px = floor(a) + 0.5 + corner * wide;
   }
-  gl_Position = vec4(px / uHalf, dot(here - uOrigin, uFwd) * uDepth, 1.);
+  vAlong = dot(here - uOrigin, uFwd);
+  gl_Position = vec4(px / uHalf, vAlong * uDepth, 1.);
 }`
 
 const FELL_FRAG = `#version 300 es
@@ -767,6 +769,42 @@ void main() {
   if (gl_FragCoord.z > texelFetch(uDepthMap, ivec2(gl_FragCoord.xy), 0).r) discard;
   vec4 c = vKind.x < 0.5 ? vec4(0.78, 0.85, 0.93, 0.42 + 0.2 * vKind.y) : vKind.x < 1.5 ? vec4(0.97, 0.98, 1., 0.9) : vec4(0.86, 0.91, 0.97, 0.7 * vKind.y);
   color = vec4(c.rgb * uDim, c.a);
+}`
+
+// What falls, once more over the clouds where it is nearer than they are: the clouds are laid over the finished
+// picture, which already has it under them, so a drop in front of a cloud is drawn again over the cloud by as much as
+// the cloud covered it (the picture under is the clouds over the drop over the scene; this makes it, near enough, the
+// drop over the clouds over the scene). Read the clouds as their pass laid them (the same soft read and the same hiding
+// behind the scene), at whatever size the finished picture is (\`uScale\` canvas pixels an art pixel).
+const FELL_OVER_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D uDepthMap, uClouds, uWhere;
+uniform vec3 uDim, uRight, uUp, uFwd, uOrigin;
+uniform vec2 uHalf;
+uniform float uUnit, uDepth, uBase, uThick, uScale;
+flat in vec2 vKind;
+flat in float vAlong;
+out vec4 color;
+void main() {
+  vec2 art = gl_FragCoord.xy / uScale, uv = art / (uHalf * 2.);
+  float z = texelFetch(uDepthMap, ivec2(art), 0).r;
+  if (gl_FragCoord.z > z) discard;
+  vec2 px = 1. / (uHalf * 2.);
+  float cover = texture(uClouds, uv).a * 0.36 + (texture(uClouds, uv + vec2(px.x, 0.)).a + texture(uClouds, uv - vec2(px.x, 0.)).a + texture(uClouds, uv + vec2(0., px.y)).a + texture(uClouds, uv - vec2(0., px.y)).a) * 0.16;
+  if (cover < 0.003) discard;
+  vec3 o = uOrigin + (uRight * (art.x - uHalf.x) + uUp * (art.y - uHalf.y)) * uUnit;
+  float a = (uBase + uThick * 1.15 - o.y) / uFwd.y, b = (uBase - uThick * 0.04 - o.y) / uFwd.y;
+  float from = min(a, b), to = max(a, b), front = from + texture(uWhere, uv).r * (to - from);
+  float reach = z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth;
+  cover *= clamp((reach - front) / (uThick * 0.25) + 0.5, 0., 1.);
+  // only where it is nearer than the cloud it is seen against, going into it over a little way
+  float nearer = clamp((front - vAlong) / (uThick * 0.25) + 0.5, 0., 1.);
+  vec4 c = vKind.x < 0.5 ? vec4(0.78, 0.85, 0.93, 0.42 + 0.2 * vKind.y) : vKind.x < 1.5 ? vec4(0.97, 0.98, 1., 0.9) : vec4(0.86, 0.91, 0.97, 0.7 * vKind.y);
+  float k = cover * nearer, alpha = c.a * k / max(1e-3, 1. - (1. - k) * c.a);
+  if (alpha < 0.003) discard;
+  color = vec4(c.rgb * uDim, alpha);
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1541,6 +1579,8 @@ export class SurfelView {
   private cloudAt: { fbo: WebGLFramebuffer; color: WebGLTexture; where: WebGLTexture; width: number; height: number } | undefined
   private readonly meteorPass: WebGLProgram
   private readonly fell: WebGLProgram
+  /** What falls drawn again over the clouds where it is nearer than they are. */
+  private readonly fellOver: WebGLProgram
   private readonly fellRows: WebGLTexture
   private fellData = new Float32Array(0)
   private readonly cloudCells: WebGLTexture
@@ -1617,6 +1657,7 @@ export class SurfelView {
     this.copy = program(gl, FULL_VERT, COPY_FRAG)
     this.meteorPass = program(gl, FULL_VERT, METEOR_FRAG)
     this.fell = program(gl, FELL_VERT, FELL_FRAG)
+    this.fellOver = program(gl, FELL_VERT, FELL_OVER_FRAG)
     this.fellRows = gl.createTexture()!
     this.cloudCells = gl.createTexture()!
     gl.bindTexture(gl.TEXTURE_2D, this.cloudCells)
@@ -2586,6 +2627,33 @@ export class SurfelView {
         // (a screen style reads how much a pixel glows from the art's fourth number: under cloud it glows less)
         gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, sc ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE)
         gl.drawArrays(gl.TRIANGLES, 0, 3)
+        // what falls nearer than the cloud it is seen against goes over it again (its rows went up for the frame already)
+        const fl = f.falling
+        if (fl && fl.count > 0) {
+          const fo = this.fellOver
+          gl.useProgram(fo)
+          for (const [i, name, t] of [[0, 'uDepthMap', this.art.depth], [1, 'uRows', this.fellRows], [2, 'uClouds', this.cloudAt!.color], [3, 'uWhere', this.cloudAt!.where]] as const) {
+            gl.activeTexture(gl.TEXTURE0 + i)
+            gl.bindTexture(gl.TEXTURE_2D, t)
+            gl.uniform1i(this.u(fo, name), i)
+          }
+          gl.uniform3fv(this.u(fo, 'uRight'), b.right)
+          gl.uniform3fv(this.u(fo, 'uUp'), b.up)
+          gl.uniform3fv(this.u(fo, 'uFwd'), b.fwd)
+          gl.uniform3fv(this.u(fo, 'uOrigin'), origin)
+          gl.uniform1f(this.u(fo, 'uInvUnit'), 1 / unit)
+          gl.uniform1f(this.u(fo, 'uUnit'), unit)
+          gl.uniform1f(this.u(fo, 'uDepth'), depth)
+          gl.uniform2f(this.u(fo, 'uHalf'), width / 2, height / 2)
+          gl.uniform1f(this.u(fo, 'uBase'), sky.base)
+          gl.uniform1f(this.u(fo, 'uThick'), sky.thick)
+          gl.uniform1f(this.u(fo, 'uScale'), scale)
+          gl.uniform3fv(this.u(fo, 'uDim'), lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, (lighting.ambient[k] + 0.5 * lighting.sunColor[k]) * 1.6)) ** (1 / 2.2)) : [1, 1, 1])
+          gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE)
+          gl.bindVertexArray(this.quad)
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, fl.count)
+          gl.bindVertexArray(null)
+        }
         gl.disable(gl.BLEND)
       }
       if (sc) over(1)

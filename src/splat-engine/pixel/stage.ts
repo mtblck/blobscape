@@ -1,5 +1,5 @@
 import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
-import { FALL_ROOM, Fall } from '../fallSim.ts'
+import { FALL_ROOM, Fall, FallLoop } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
 import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
 import type { Rgb } from '../../splat-core/pixel.ts'
@@ -242,6 +242,11 @@ export interface PixelClouds {
   share: number
   /** Lightning inside the clouds just now: where on the ground it is over (x, z, the scene's units) and how bright, 0 to 1. */
   flash?: { at: [number, number]; much: number }
+  /**
+   * Where a loop must join: how far the clouds drift in a loop, in grid sides along x and z, so what falls can be told
+   * where they stand at other moments of it (`PixelFalling.loop`). Left out, they are taken to stand where they are.
+   */
+  drift?: [number, number]
 }
 
 /** What falls over a scene at a moment (`PixelStage.setFalling`). */
@@ -258,6 +263,12 @@ export interface PixelFalling {
   half: number
   /** The height it comes in at, in the scene's units. */
   top: number
+  /**
+   * Where a loop must join (an export, a frame drawn on demand): the loop's length in seconds, the moment of it, and the
+   * wind at any moment of it. What falls is then run once through the loop and laid over itself where it ends
+   * (fallSim.ts `FallLoop`), so it joins, in place of being stepped by the clock. Left out, it is stepped.
+   */
+  loop?: { length: number; t: number; wind: (t: number) => [number, number] }
 }
 
 const AURORA_SHADES: [Vec3, Vec3, Vec3] = [[0.63, 0.97, 0.82], [0.2, 0.82, 0.6], [0.55, 0.36, 0.85]]
@@ -310,6 +321,7 @@ export class PixelStage {
   private clouds: PixelClouds | undefined
   private falling: PixelFalling | undefined
   private fallSim: { key: string; sim: Fall; rows: Float32Array; count: number; at: number | undefined } | undefined
+  private fallLoop: { key: string; run: FallLoop; rows: Float32Array } | undefined
   private meteors: { streaks: Float32Array; count: number; out: number } | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
@@ -357,6 +369,7 @@ export class PixelStage {
     this.clouds = undefined
     this.falling = undefined
     this.fallSim = undefined
+    this.fallLoop = undefined
     this.meteors = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
@@ -514,28 +527,46 @@ export class PixelStage {
     if (!f || !scene || (f.rain <= 0.004 && f.snow <= 0.004 && !this.fallSim?.count)) { if (!f) this.fallSim = undefined; return undefined }
     const field = scene.field, water = scene.water
     const bottom = field ? field.min[1] : f.top - 3 * f.half
+    const box = { min: [f.at[0] - f.half, bottom, f.at[1] - f.half] as [number, number, number], span: [2 * f.half, Math.max(0.1, f.top - bottom), 2 * f.half] as [number, number, number] }
+    // it falls from under the clouds (at `t` seconds: where a loop must join they drift by a whole number of grids a loop)
+    const under = (x: number, z: number, t: number) => {
+      const c = this.clouds
+      if (!c) return true
+      let u = (x - c.at[0]) / c.half, w = (z - c.at[1]) / c.half
+      if (u * u + w * w > 0.85 * 0.85) return false
+      const lp = f.loop
+      if (lp && c.drift) {
+        const back = ((((t - lp.t) / lp.length) % 1) + 1) % 1
+        u -= 2 * c.drift[0] * back; w -= 2 * c.drift[1] * back
+      }
+      const wrap = (v: number) => ((v * 0.5 + 0.5) % 1 + 1) % 1
+      const gx = Math.min(c.size - 1, Math.floor(wrap(u) * c.size)), gz = Math.min(c.size - 1, Math.floor(wrap(w) * c.size))
+      return c.cells[(gz * c.size + gx) * 2] / 255 > c.level + 0.06
+    }
+    const solid = (x: number, y: number, z: number) => {
+      // its water's surface, then the scene's still shapes
+      if (water && y < water.level) { const cx = Math.floor((x - water.x0) / water.cell), cz = Math.floor((z - water.z0) / water.cell); if (cx >= 0 && cz >= 0 && cx < water.nx && cz < water.nz && water.wet[cz * water.nx + cx]) return -1 }
+      if (!field) return 1
+      const gx = Math.floor((x - field.min[0]) / field.cell), gy = Math.floor((y - field.min[1]) / field.cell), gz = Math.floor((z - field.min[2]) / field.cell)
+      if (gx < 0 || gy < 0 || gz < 0 || gx >= field.size[0] || gy >= field.size[1] || gz >= field.size[2]) return 1
+      return field.data[(gz * field.size[1] + gy) * field.size[0] + gx] ? 1 : -1
+    }
+    // where a loop must join, the loop run once and laid over itself at its end, drawn at the moment asked for
+    if (f.loop) {
+      const lp = f.loop, c = this.clouds
+      const key = [box.min, box.span, lp.length, Math.round(f.rain * 200), Math.round(f.snow * 200), lp.wind(0), c ? [c.level, c.drift, c.half] : 0].join()
+      if (this.fallLoop?.key !== key) {
+        // the clouds as they stand now, and where the moment `lp.t` is in the loop, are what the run is told
+        const run = new FallLoop({ ...box, under, solid }, lp.length, (t) => ({ rain: f.rain, snow: f.snow, wind: lp.wind(t) }))
+        this.fallLoop = { key, run, rows: new Float32Array(FALL_ROOM) }
+      }
+      const m = this.fallLoop, count = m.run.write(lp.t, m.rows)
+      return count ? { rows: m.rows, count } : undefined
+    }
+    this.fallLoop = undefined
     const key = [f.at[0], f.at[1], f.half, f.top, bottom].join()
     if (this.fallSim?.key !== key) {
-      const sim = new Fall({
-        min: [f.at[0] - f.half, bottom, f.at[1] - f.half], span: [2 * f.half, Math.max(0.1, f.top - bottom), 2 * f.half],
-        // it falls from under the clouds of the moment, where there are any
-        under: (x, z) => {
-          const c = this.clouds
-          if (!c) return true
-          const u = (x - c.at[0]) / c.half, w = (z - c.at[1]) / c.half
-          if (u * u + w * w > 0.85 * 0.85) return false
-          const gx = Math.min(c.size - 1, Math.max(0, Math.floor((u * 0.5 + 0.5) * c.size))), gz = Math.min(c.size - 1, Math.max(0, Math.floor((w * 0.5 + 0.5) * c.size)))
-          return c.cells[(gz * c.size + gx) * 2] / 255 > c.level + 0.06
-        },
-        solid: (x, y, z) => {
-          // its water's surface, then the scene's still shapes
-          if (water && y < water.level) { const cx = Math.floor((x - water.x0) / water.cell), cz = Math.floor((z - water.z0) / water.cell); if (cx >= 0 && cz >= 0 && cx < water.nx && cz < water.nz && water.wet[cz * water.nx + cx]) return -1 }
-          if (!field) return 1
-          const gx = Math.floor((x - field.min[0]) / field.cell), gy = Math.floor((y - field.min[1]) / field.cell), gz = Math.floor((z - field.min[2]) / field.cell)
-          if (gx < 0 || gy < 0 || gz < 0 || gx >= field.size[0] || gy >= field.size[1] || gz >= field.size[2]) return 1
-          return field.data[(gz * field.size[1] + gy) * field.size[0] + gx] ? 1 : -1
-        },
-      })
+      const sim = new Fall({ ...box, under: (x, z) => under(x, z, 0), solid })
       this.fallSim = { key, sim, rows: new Float32Array(FALL_ROOM), count: 0, at: undefined }
       // the air is full of it from the first frame
       for (let k = 0; k < 60; k++) sim.step(1 / 30, f)

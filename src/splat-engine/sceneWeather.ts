@@ -4,7 +4,7 @@ import type { Actor } from './engine.ts'
 import { joinPalettes } from './project.ts'
 import { compileScene, type CompiledScene } from './sceneDoc.ts'
 import type { SceneWater } from './sceneWater.ts'
-import { CLOUD_COLORS, FLASH_SKY, WEATHERS, WIND_WAY, aboveView, cloudBase, lightningAt, lightningWhere, windAt, WEATHER_COLORS, isClear, showWeather, skyUnder, weatherBones, weatherDocs, type SkyState, type WeatherBones } from './skyRecipes.ts'
+import { CLOUD_COLORS, CLOUD_REACH, FLASH_SKY, WEATHERS, WIND_WAY, aboveView, cloudBase, lightningAt, lightningWhere, windAt, WEATHER_COLORS, isClear, showWeather, skyUnder, weatherBones, weatherDocs, type SkyState, type WeatherBones } from './skyRecipes.ts'
 import { buildVoxels } from './voxel.ts'
 import { CLOUD_CELLS, CLOUD_LEVEL, cloudDriftIn, cloudSpeed, cloudsAt, planClouds, type CloudPlan } from './cloudField.ts'
 import { followSnow, makeSnowCover, pileSnow, warmthOf, type Lying, type SnowCover } from './snowCover.ts'
@@ -94,10 +94,12 @@ export interface CloudSky {
   share: number
   /** Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. Left out with no storm. */
   flash?: { at: [number, number]; much: number }
+  /** Where a loop must join: how far they drift in a whole loop, in grid sides along x and z. Left out as the scene plays. */
+  drift?: [number, number]
 }
 
-/** How far out the clouds reach beside what falls, and how tall they heap for a view. */
-const CLOUD_REACH = 1.6, CLOUD_THICK = 0.2
+/** How tall the clouds heap for a view. */
+const CLOUD_THICK = 0.2
 
 /**
  * A scene's weather, made once a scene: the clouds, rain, snow and snow lying as actors of their own laid over it, shown
@@ -235,16 +237,22 @@ export class SceneWeather {
       cells: m.cells, size: CLOUD_CELLS, level: CLOUD_LEVEL, at: [v.target[0], v.target[2]], half,
       base: cloudBase(v), thick: v.distance * CLOUD_THICK, top: shade(m.colors[0]), under: shade(m.colors[1]), share,
       flash: much > 0 ? { at: [v.target[0] + (spot[0] - 0.5) * 2 * half, v.target[2] + (spot[1] - 0.5) * 2 * half], much } : undefined,
+      drift: clock?.joined ? [WIND_WAY[0] * cloudDriftIn(1, m.loop, s.wind), WIND_WAY[1] * cloudDriftIn(1, m.loop, s.wind)] : undefined,
     }
   }
 
   /**
    * What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and
    * snow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its
-   * fall, along x and z), the square it falls over and the height it comes in at.
+   * fall, along x and z), the square it falls over and the height it comes in at. Where `clock.joined` (a loop must
+   * join), also the loop, the moment of it and the wind at any moment of it.
    */
-  falling(t: number, s: SkyState): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number } {
-    return { rain: s.rain, snow: s.snow, wind: windAt(s, t, this.sim.loop), at: [this.square.at[0], this.square.at[1]], half: this.square.half, top: this.top }
+  falling(t: number, s: SkyState, clock?: { joined?: boolean }): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number; loop?: { length: number; t: number; wind: (t: number) => [number, number] } } {
+    const loop = this.sim.loop
+    return {
+      rain: s.rain, snow: s.snow, wind: windAt(s, t, loop), at: [this.square.at[0], this.square.at[1]], half: this.square.half, top: this.top,
+      loop: clock?.joined ? { length: loop, t: ((t % loop) + loop) % loop, wind: (u: number) => windAt(s, u, loop) } : undefined,
+    }
   }
 
   /** Poses both for `t` seconds under a sky. */
