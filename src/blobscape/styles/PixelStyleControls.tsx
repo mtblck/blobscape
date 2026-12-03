@@ -52,6 +52,8 @@ export interface PixelStyleControlsProps {
   onMotion: (fps: number) => void
   /** The device asks for less motion: Motion is held at Smooth. */
   calm: boolean
+  /** Styles this page cannot draw, left out of Drawn as (Forest Walk's forest has too many bones for Blocks). */
+  without?: readonly string[]
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`
@@ -61,8 +63,8 @@ export function PixelStyleControls(p: PixelStyleControlsProps) {
   const setOne = (at: string, v: PixelSettingValue) => p.onValues({ ...p.values, [p.styleId]: { ...p.values[p.styleId], [at]: v } })
   const groups = PIXEL_STYLE_GROUPS.map((g) => ({
     label: g.label,
-    options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i]).map((x) => ({ id: x.id, label: x.label })),
-  }))
+    options: g.ids.map((id) => pixelStyle(id)).filter((x, i) => x.id === g.ids[i] && !p.without?.includes(x.id)).map((x) => ({ id: x.id, label: x.label })),
+  })).filter((g) => g.options.length)
   return (
     <>
       <div className="grid gap-3">
