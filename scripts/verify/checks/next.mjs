@@ -50,6 +50,32 @@ function differIn(name) {
 
 const pct = (x) => `${(x * 100).toFixed(1)}%`
 
+/**
+ * Scrolls a picker's list to its end a wheel step at a time and says whether its scrollTop ever went back to 0 after it
+ * had left the top (the list once jumped back up each time more cards came in), how far it got and how many cards it drew.
+ */
+async function scrollPicker(page, testid) {
+  const list = page.locator(`[data-testid=${testid}] [role=group]`)
+  await list.waitFor()
+  const box = await list.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  let left = false, jumped = false, top = 0
+  for (let i = 0; i < 60; i++) {
+    await page.mouse.wheel(0, 600)
+    await page.waitForTimeout(120)
+    const [now, end] = await list.evaluate((e) => [e.scrollTop, e.scrollTop + e.clientHeight >= e.scrollHeight - 2])
+    if (now > 0) left = true
+    else if (left) jumped = true
+    top = now
+    if (end && i > 3 && !(await page.locator(`[data-testid=${testid}] [role=group] > div[aria-hidden]`).count())) break
+  }
+  const cards = await list.locator('[role=option]').count()
+  return { jumped, top: Math.round(top), cards }
+}
+
+/** Remembers a failure in the tab before the page loads, as the page does when its graphics are lost. */
+const crashed = (page) => page.addInitScript(() => { try { if (!sessionStorage.getItem('blobscape-test-crash-set')) { sessionStorage.setItem('blobscape-crashed', JSON.stringify({ page: location.pathname.startsWith('/scene-creator') ? 'creator' : 'diorama', detail: 'finest', weather: 'heavy-snow' })); sessionStorage.setItem('blobscape-test-crash-set', '1') } } catch { /* none */ } })
+
 export default [
   {
     name: 'diorama-next',
@@ -153,6 +179,51 @@ export default [
 
       await p.screenshot({ path: join(shots, 'blobscape-diorama-next.png') })
       await axe(p, 'diorama-next')
+      await d.ctx.close()
+
+      // the scene picker, on a phone: scrolled to its end it never jumps back to the top as more cards come in
+      {
+        const m = await open('/experiments/diorama/?offscreen=1&scene=windmill&detail=standard', { viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true })
+        await m.page.getByTestId('diorama-next-picker').click()
+        const r = await scrollPicker(m.page, 'scene-picker')
+        if (r.jumped || !(r.top > 0) || !(r.cards > 12)) fails.push(`diorama-next: scrolling the scene picker ${JSON.stringify(r)}`)
+        else ok(`diorama-next: the scene picker scrolls to its end (${r.cards} cards, at ${r.top} px) and never jumps back to the top`)
+        await m.ctx.close()
+      }
+
+      // playing (not off screen): the scene holds still while the picker is open, and plays on when it closes
+      {
+        const l = await open('/experiments/diorama/?scene=windmill&detail=standard', { viewport: { width: 1280, height: 900 } })
+        const lp = l.page
+        await lp.waitForFunction(() => window.__dioramaNext?.ready, null, { timeout: 300000 }).catch(() => {})
+        const playingNow = () => lp.evaluate(() => window.__dioramaNext.stage.playing)
+        const before = await playingNow()
+        await lp.getByTestId('diorama-next-picker').click()
+        await lp.getByTestId('scene-picker').waitFor()
+        await lp.waitForTimeout(300)
+        const during = await playingNow()
+        await lp.getByRole('button', { name: 'Close the scene list' }).click()
+        await lp.waitForTimeout(300)
+        const after = await playingNow()
+        if (!(before === true && during === false && after === true)) fails.push(`diorama-next: playing round the picker ${JSON.stringify({ before, during, after })}`)
+        else ok('diorama-next: the scene holds still while the picker is open and plays on when it closes')
+        await l.ctx.close()
+      }
+
+      // a failure remembered in the tab: the page opens at Standard with no weather, and says so
+      {
+        const c = await open('/experiments/diorama/?offscreen=1&scene=windmill&detail=finest&weather=heavy-snow', { viewport: { width: 1280, height: 900 } })
+        await crashed(c.page)
+        await c.page.reload({ waitUntil: 'load' })
+        const note = await c.page.getByTestId('diorama-next-lighter').waitFor({ timeout: 60000 }).then(() => true, () => false)
+        await c.page.getByRole('tab', { name: 'View' }).click()
+        const detail = await c.page.getByTestId('diorama-next-detail').inputValue().catch(() => '')
+        const address = await c.page.evaluate(() => location.search)
+        if (!(note && detail === 'standard' && !/detail=finest|heavy-snow/.test(address))) fails.push(`diorama-next: opened after a remembered failure ${JSON.stringify({ note, detail, address })}`)
+        else ok('diorama-next: after a remembered failure the page opens at Standard with no weather, and a note says so')
+        await axe(c.page, 'diorama-next opened lighter')
+        await c.ctx.close()
+      }
     },
   },
   {
@@ -183,7 +254,22 @@ export default [
 
       // a prop from Props, then Undo takes it back
       await mode('Props')
-      await p.getByTestId('creator-next-card-kit-boulder').click()
+      // the cards are drawn a batch at a time: a few at first, more as the panel is scrolled to its end
+      {
+        const cards = () => p.locator('[data-testid^=creator-next-card-]').count()
+        const at = await cards()
+        await p.locator('section[aria-label="Tools and settings"] > div').evaluate((e) => { e.scrollTop = e.scrollHeight })
+        await p.waitForTimeout(400)
+        const more = await cards()
+        if (!(at > 0 && at <= 24 && more > at)) fails.push(`scene-creator-next: Props' cards in batches ${JSON.stringify({ at, more })}`)
+        else ok(`scene-creator-next: Props draws ${at} cards at first and ${more} once scrolled down`)
+      }
+      const card = async (id, q) => {
+        await p.getByTestId('creator-next-search').fill(q)
+        await p.getByTestId(`creator-next-card-${id}`).click()
+        await p.getByTestId('creator-next-search').fill('')
+      }
+      await card('kit-boulder', 'boulder')
       const added = await p.waitForFunction((n) => { const h = window.__creatorNext; return h.project()?.props.length === n + 1 && h.pieces === n + 2 }, start.props, { timeout: 300000 }).then(() => true, () => false)
       await p.getByTestId('creator-next-undo').click()
       const undone = await p.waitForFunction((n) => { const h = window.__creatorNext; return h.project()?.props.length === n && h.pieces === n + 1 }, start.props, { timeout: 120000 }).then(() => true, () => false)
@@ -191,7 +277,7 @@ export default [
       else ok(`scene-creator-next: a boulder from Props makes ${start.props + 1} props, Undo takes it back to ${start.props}`)
 
       // a creature from Props is cut with its whole skin and plays its standing move: two moments differ
-      await p.getByTestId('creator-next-card-creature-fox').click()
+      await card('creature-fox', 'fox')
       const fox = await p.waitForFunction((n) => { const h = window.__creatorNext; return h.ready && h.project()?.props.length === n + 1 && h.pieces === n + 2 }, start.props, { timeout: 300000 }).then(() => true, () => false)
       if (!fox) fails.push(`scene-creator-next: the fox never came ${JSON.stringify(await count())}`)
       else {
@@ -280,7 +366,7 @@ export default [
       if (!(scanned && desk.scene > 0.02)) fails.push(`scene-creator-next: a splat scan did not open as the land ${JSON.stringify({ scanned, desk, note: await p.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
       else {
         await mode('Props')
-        await p.getByTestId('creator-next-card-kit-boulder').click()
+        await card('kit-boulder', 'boulder')
         const stood = await p.waitForFunction(() => { const h = window.__creatorNext; return h.project()?.props.length === 1 && h.pieces === 2 }, null, { timeout: 300000 }).then(() => true, () => false)
         // it stands on the scan's ground (the leveled tabletop at 0, or the block on it), never under it
         const y = await p.evaluate(() => window.__creatorNext.project()?.props[0]?.at[1] ?? -1)
@@ -323,6 +409,47 @@ export default [
           if (!(described && drawn.scene > 0.02)) fails.push(`scene-creator-next: a scene description from Open a file ${JSON.stringify({ described, drawn, note: await f.page.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
           else ok(`scene-creator-next: a scene description from Open a file opens as its land and its two marked props (${pct(drawn.scene)} scene)`)
         }
+        await f.ctx.close()
+      }
+      await c.ctx.close()
+
+      // playing, on a bare land: the scene holds still while the land picker is open or Props' cards scroll, and plays on after
+      {
+        const l = await open('/scene-creator/?land=snowy-knoll', { viewport: { width: 1280, height: 900 } })
+        const lp = l.page
+        await lp.waitForFunction(() => window.__creatorNext?.stage, null, { timeout: 120000 }).catch(() => {})
+        const playingNow = () => lp.evaluate(() => window.__creatorNext.stage.playing)
+        const before = await playingNow()
+        await lp.getByTestId('creator-next-land-picker').click()
+        await lp.getByTestId('land-picker').waitFor()
+        await lp.waitForTimeout(300)
+        const picking = await playingNow()
+        await lp.getByRole('button', { name: 'Close the land list' }).click()
+        await lp.waitForTimeout(300)
+        const closed = await playingNow()
+        await lp.getByRole('tablist', { name: 'Scene Creator modes' }).getByRole('tab', { name: 'Props' }).click()
+        const panel = lp.locator('section[aria-label="Tools and settings"] > div')
+        await panel.evaluate((e) => { e.scrollTop += 300 })
+        await lp.waitForTimeout(100)
+        const scrolling = await playingNow()
+        await lp.waitForTimeout(700)
+        const rested = await playingNow()
+        const r = { before, picking, closed, scrolling, rested }
+        if (!(before && !picking && closed && !scrolling && rested)) fails.push(`scene-creator-next: playing round the land picker and Props' scrolling ${JSON.stringify(r)}`)
+        else ok('scene-creator-next: the scene holds still while the land picker is open and while Props\' cards scroll, and plays on after')
+        await l.ctx.close()
+      }
+
+      // a failure remembered in the tab: the page opens at Standard detail, and says so
+      {
+        const f = await open('/scene-creator/?offscreen=1&scene=koi', { viewport: { width: 1280, height: 900 } })
+        await crashed(f.page)
+        await f.page.reload({ waitUntil: 'load' })
+        const note = await f.page.getByTestId('creator-next-lighter').waitFor({ timeout: 60000 }).then(() => true, () => false)
+        await f.page.getByRole('tablist', { name: 'Scene Creator modes' }).getByRole('tab', { name: 'Style' }).click()
+        const detail = await f.page.getByTestId('creator-next-detail').inputValue().catch(() => '')
+        if (!(note && detail === 'standard')) fails.push(`scene-creator-next: opened after a remembered failure ${JSON.stringify({ note, detail })}`)
+        else ok('scene-creator-next: after a remembered failure the page opens at Standard detail, and a note says so')
         await f.ctx.close()
       }
     },

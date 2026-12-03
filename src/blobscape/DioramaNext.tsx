@@ -27,6 +27,7 @@ import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/s
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
 import { DEFAULT_PIXEL_LIGHT, PIXEL_STYLES, PixelStage, backdropOf, pixelPlayerFor, pixelStyle, pixelView, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { FRAMES_TO_FORGET, crashRemembered, forgetCrash, graphicsOff, lighterAddress, rememberCrash, sessionStore } from '../shared/crashMemory.ts'
 
 declare global {
   // `picture(t, step)` is one frame for a recorder, as Export draws it: the stage's own water moved on by `step` seconds,
@@ -121,6 +122,12 @@ export function DioramaNext() {
   const [failed, setFailed] = useState<string>()
   const [note, setNote] = useState('')
   const [shownId, setShownId] = useState<string>()
+  // After the graphics were lost in this tab the page opens lighter (shared/crashMemory.ts): read once in an effect,
+  // and nothing is cut until it has been read, so a heavy scene is never cut only to be dropped
+  const [checked, setChecked] = useState(false)
+  const [lighter, setLighter] = useState(false)
+  // no WebGL 2 at all: after a crash the browser may have switched graphics off for this site until the tab is closed
+  const [noGraphics, setNoGraphics] = useState(false)
 
   const canvas = useRef<HTMLCanvasElement>(null)
   const box = useRef<HTMLDivElement>(null)
@@ -142,6 +149,24 @@ export function DioramaNext() {
   const lampsOn = timeNow && !timeOf(timeNow).dark && gloomy(weather) ? 'always' as const : undefined
   const by = DETAILS.find((d) => d.id === detail)!.by
 
+  useEffect(() => {
+    if (crashRemembered(sessionStore(), 'diorama')) {
+      setDetail('standard'); setWeather(undefined); setClouds(undefined); setWind(undefined); setLighter(true)
+      // and the address no longer asks for the heavy view, so a reload once the failure is forgotten stays light
+      history.replaceState(null, '', lighterAddress(location.href))
+    }
+    setChecked(true)
+  }, [])
+  // what is on show, kept for the failure to be remembered with
+  const onShow = useRef({ detail, weather: weather ?? clouds })
+  onShow.current = { detail, weather: weather ?? clouds }
+  const fail = (message: string) => {
+    setFailed(message)
+    rememberCrash(sessionStore(), { page: 'diorama', ...onShow.current, message })
+  }
+  // frames the scene on show has drawn by itself: once a few have, the failure remembered is forgotten
+  const drawn = useRef(0)
+
   // the address follows what is picked
   useEffect(() => {
     const url = new URL(location.href), put = (k: string, v: string | undefined) => { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
@@ -158,9 +183,12 @@ export function DioramaNext() {
   // the stage
   useEffect(() => {
     let st: PixelStage
-    try { st = stage.current = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
-    st.onFrame = (info) => setNote(`${info.surfels.toLocaleString('en-US')} surfels, art ${info.art[0] - 2} × ${info.art[1] - 2}${info.fps ? `, ${info.fps.toFixed(0)} frames a second` : ''}`)
-    st.onError = (message) => setFailed(message)
+    try { st = stage.current = new PixelStage(canvas.current!) } catch (e) { if (graphicsOff()) setNoGraphics(true); else setFailed((e as Error).message); return }
+    st.onFrame = (info) => {
+      setNote(`${info.surfels.toLocaleString('en-US')} surfels, art ${info.art[0] - 2} × ${info.art[1] - 2}${info.fps ? `, ${info.fps.toFixed(0)} frames a second` : ''}`)
+      if (info.surfels && ++drawn.current === FRAMES_TO_FORGET) forgetCrash(sessionStore())
+    }
+    st.onError = (message) => fail(message)
     window.__dioramaNext = {
       ready: false, stage: st, surfels: 0, draw: (t) => st.frame(t ?? 0), read: () => st.read(),
       picture: (t, step = 0) => { if (step) st.stepWater(step); st.frame(t); const p = pictureOf(st, canvas.current!, 1); return p.getContext('2d')!.getImageData(0, 0, p.width, p.height) },
@@ -172,6 +200,7 @@ export function DioramaNext() {
 
   // the cut, in a worker: the newest job's answer is the one kept
   useEffect(() => {
+    if (!checked) return
     const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
     const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing: FINEST / by, time: timeNow, lamps: lampsOn }
     const began = performance.now()
@@ -179,7 +208,7 @@ export function DioramaNext() {
     setCutting({ seconds: 0 })
     const clock = setInterval(() => setCutting({ seconds: Math.round((performance.now() - began) / 1000) }), 1000)
     const stop = () => { clearInterval(clock); setCutting(undefined) }
-    worker.onerror = (e) => { stop(); setFailed(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`) }
+    worker.onerror = (e) => { stop(); fail(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`) }
     worker.onmessage = (ev: MessageEvent<PixelCutDone | { id: number; error: string }>) => {
       const m = ev.data, st = stage.current
       stop()
@@ -197,7 +226,8 @@ export function DioramaNext() {
         view: pixelView(start),
       }
       const same = cutOf.current?.scene.id === scene.id || (cutOf.current?.scene.of ?? cutOf.current?.scene)?.id === of.id
-      try { st.setScene(m.scene, pixel, same) } catch (e) { setFailed((e as Error).message); return }
+      try { st.setScene(m.scene, pixel, same) } catch (e) { fail((e as Error).message); return }
+      drawn.current = 0
       const asked = askedView.current
       askedView.current = undefined
       if (asked) st.setView({ azimuth: asked[0], elevation: asked[1], target: [asked[3], asked[4], asked[5]] })
@@ -208,7 +238,7 @@ export function DioramaNext() {
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
-  }, [which, openDoc, openMesh, by, timeNow, lampsOn])
+  }, [which, openDoc, openMesh, by, timeNow, lampsOn, checked])
 
   // the sky eases to the weather asked for (at once as the page opens, off screen and under reduced motion)
   const begun = useRef(false)
@@ -257,7 +287,15 @@ export function DioramaNext() {
   useEffect(() => { stage.current?.setPalette(paletteColors(theme), themeBy) }, [theme, themeBy])
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, shownId])
   useEffect(() => { stage.current?.setSwing(rock && !calm ? diorama.swing : 0) }, [rock, diorama, shownId])
-  useEffect(() => { if (!offscreen) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing, shownId])
+  // the scene holds still while a picker is open (its cards scroll smoothly then), and plays on after only if it was playing;
+  // a stage that failed has stopped and is left so
+  useEffect(() => { if (!offscreen && !failed) { if (playing && !picking) stage.current?.play(); else stage.current?.pause() } }, [playing, shownId, picking, failed])
+  // a scene that holds still draws no frames to count: shown without failing for a few seconds, the failure is forgotten too
+  useEffect(() => {
+    if (!shownId || failed) return
+    const t = setTimeout(() => forgetCrash(sessionStore()), 6000)
+    return () => clearTimeout(t)
+  }, [shownId, failed])
 
   // The picture on show is kept over the view while the next scene is cut, and gives way to it by the rule picked
   const keepPicture = () => {
@@ -447,15 +485,33 @@ export function DioramaNext() {
             <ResetViewButton onClick={reset} testId="diorama-next-reset" />
             <canvas ref={overlayCanvas} aria-hidden hidden className="pointer-events-none absolute inset-0 h-full w-full" style={{ imageRendering: 'pixelated' }} data-testid="diorama-next-transition" />
             {failed && (
-              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed">Could not draw this scene: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>
+              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-failed" onPointerDown={(e) => e.stopPropagation()}>
+                Could not draw this scene: {failed}.{' '}
+                <button type="button" className="cursor-pointer underline" onClick={() => location.reload()}>Load the page again</button>{' or '}
+                <button type="button" className="cursor-pointer underline" data-testid="diorama-next-lighter-button" onClick={() => { rememberCrash(sessionStore(), { page: 'diorama', ...onShow.current, message: failed }); location.href = lighterAddress(location.href, 'standard') }}>Open it lighter</button>
+                {' '}(Standard detail, no weather).
+              </p>
             )}
-            {cutting && !failed && <LoadingMark testid="diorama-next-loading" />}
+            {noGraphics && (
+              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-no-graphics" onPointerDown={(e) => e.stopPropagation()}>
+                Graphics are switched off for this page. After a crash a browser can turn them off for a site until the tab is closed: close this tab, or restart the browser, and open the page again.
+              </p>
+            )}
+            {lighter && !failed && (
+              <p role="status" className="absolute inset-x-3 top-3 flex items-start justify-between gap-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="diorama-next-lighter" onPointerDown={(e) => e.stopPropagation()}>
+                <span>The last view was too much for this device, so the page opened lighter: Standard detail and no weather. You can pick them again.</span>
+                <button type="button" aria-label="Dismiss" className="grid size-6 flex-none cursor-pointer place-items-center rounded-full hover:bg-paper-sunk" onClick={() => setLighter(false)}>
+                  <svg aria-hidden viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+              </p>
+            )}
+            {cutting && !failed && !noGraphics && <LoadingMark testid="diorama-next-loading" />}
             {cutting && cutting.seconds > 2 && (
               <p aria-hidden className="pointer-events-none absolute inset-x-0 bottom-3 text-center text-sm"><span className="rounded-full bg-paper/80 px-3 py-1 text-ink">{waiting}</span></p>
             )}
           </div>
         }
-        status={<span role="status" data-testid="diorama-next-status">{failed ? `Could not draw: ${failed}` : cutting ? waiting : note}</span>}
+        status={<span role="status" data-testid="diorama-next-status">{noGraphics ? 'Graphics are switched off for this page' : failed ? `Could not draw: ${failed}` : cutting ? waiting : note}</span>}
         tabsLabel="Options"
         fullTools={
           <ViewPopup label="Export" title="Export" testId="diorama-next-full-export">
@@ -589,6 +645,7 @@ export function DioramaNext() {
               <div className={TAB_SECTIONS}>
                 <Field label="Detail">
                   <Select testId="diorama-next-detail" value={detail} onChange={(id) => setDetail(id as typeof detail)} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
+                  {coarse && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-hint">Fine and Finest can be slow on a phone, or fail.</p>}
                 </Field>
                 <ViewButtons stage={stage} zoomBy={zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />

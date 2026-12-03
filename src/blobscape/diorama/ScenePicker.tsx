@@ -67,10 +67,11 @@ export function ScenePicker({ open, onClose, scenes, current, onPick, words = SC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
-  // the card marked stays in sight as the arrows move it (and as the picker opens on the playing scene)
+  // the card marked stays in sight as the arrows move it (and as the picker opens on the playing scene). Only then:
+  // run again as more cards came in, it scrolled the list back up to the marked card every time a batch was added.
   useEffect(() => {
     if (open) list.current?.querySelector(`[data-scene="${CSS.escape(active)}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [open, active, shown.length])
+  }, [open, active])
 
   // more cards as the end of the list nears the screen
   const all = shown.length >= found.length

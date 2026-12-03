@@ -49,6 +49,7 @@ import { writeRiggedGlb } from '../splat-engine/glb.ts'
 import type { Built } from '../splat-engine/body.ts'
 import { PathControls } from './diorama/PathControls.tsx'
 import type { PixelPiece, PixelPieceAsk, PixelPieceDone, PixelPieceJob } from './creator/pixelCut.ts'
+import { FRAMES_TO_FORGET, crashRemembered, forgetCrash, graphicsOff, rememberCrash, sessionStore } from '../shared/crashMemory.ts'
 import { START_LANDS, START_SCENES, nameFor, slug, openingAsked, openingLand, openingScene, queryFor, shownOf, type Opened } from './creator/shown.ts'
 
 declare global {
@@ -57,6 +58,10 @@ declare global {
 
 const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }] as const
+/** Library cards drawn at first in Props, and added as the end of the list nears the screen. */
+const CARD_BATCH = 24
+/** How long after the cards stop scrolling the scene plays on. */
+const SCROLL_REST = 300
 /** What the Style panel offers, for reading a kept look back. */
 const OFFERED = { sizes: PIXEL_SIZES, motions: MOTIONS, palettes: PALETTES.map((p) => p.id) }
 const HALF_FOV = (20 * Math.PI) / 180
@@ -150,6 +155,14 @@ export function SceneCreatorNext() {
   const [picked, setPicked] = useState<number>()
   const [waiting, setWaiting] = useState(0)
   const [failed, setFailed] = useState('')
+  // After the graphics were lost in this tab the page opens lighter (shared/crashMemory.ts): Standard detail, and the
+  // project's weather left off (not taken out of it) until a weather is picked again. Nothing is cut until it is read.
+  const [checked, setChecked] = useState(false)
+  const [lighter, setLighter] = useState(false)
+  const [weatherOff, setWeatherOff] = useState(false)
+  const [noGraphics, setNoGraphics] = useState(false)
+  // the Props cards are being scrolled: the scene holds still meanwhile
+  const [scrolling, setScrolling] = useState(false)
   const [note, setNote] = useState('')
   const [query, setQuery] = useState('')
   // the visitor's own models: a number that changes when one is opened or forgotten, and each one's own file
@@ -201,7 +214,7 @@ export function SceneCreatorNext() {
   const hour = project?.light?.live?.hour
   const skyEffect = project?.light?.skyEffect
   const reach = shown.exposure ?? OPEN
-  const sky = useMemo(() => (!reach.weather ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind])
+  const sky = useMemo(() => (!reach.weather || weatherOff ? skyState() : skyState(weather, clouds, reach.windPicked ? wind : undefined)), [reach, weather, clouds, wind, weatherOff])
   const weathered = !isClear(sky)
   const ease = useRef(new SkyEase())
   const begun = useRef(false)
@@ -215,11 +228,26 @@ export function SceneCreatorNext() {
 
   const edit = (next: SceneProject) => setHist((h) => (h ? did(h, next) : h))
 
+  useEffect(() => {
+    if (crashRemembered(sessionStore(), 'creator')) { setDetail('standard'); setWeatherOff(true); setLighter(true) }
+    setChecked(true)
+  }, [])
+  // what is on show, kept for the failure to be remembered with
+  const onShow = useRef({ detail, weather: weather ?? clouds })
+  onShow.current = { detail, weather: weatherOff ? undefined : weather ?? clouds }
+  const fail = (message: string) => {
+    setFailed(message)
+    rememberCrash(sessionStore(), { page: 'creator', ...onShow.current, message })
+  }
+  // frames drawn by themselves since the stage started: once a few have, the failure remembered is forgotten
+  const drawn = useRef(0)
+
   // the stage
   useEffect(() => {
     let st: PixelStage
-    try { st = new PixelStage(canvas.current!) } catch (e) { setFailed((e as Error).message); return }
-    st.onError = (m) => setFailed(m)
+    try { st = new PixelStage(canvas.current!) } catch (e) { if (graphicsOff()) setNoGraphics(true); else setFailed((e as Error).message); return }
+    st.onError = (m) => fail(m)
+    st.onFrame = (info) => { if (info.surfels && ++drawn.current === FRAMES_TO_FORGET) forgetCrash(sessionStore()) }
     stage.current = st
     window.__creatorNext = { ready: false, stage: st, pieces: 0, draw: (t) => st.frame(t ?? 0), project: () => live.current.project, pick: (i) => setPicked(i) }
     if (!offscreen) st.play()
@@ -342,7 +370,7 @@ export function SceneCreatorNext() {
       },
     }
     const keep = !!on.current && !fresh.current
-    try { st.setScene(joined.scene, pixel, keep) } catch (e) { setFailed((e as Error).message); return }
+    try { st.setScene(joined.scene, pixel, keep) } catch (e) { fail((e as Error).message); return }
     // a scene set down afresh starts at its own view, zoom and all
     if (!keep) setZoom(1)
     st.setExtras(player ? player.extras : [])
@@ -376,7 +404,7 @@ export function SceneCreatorNext() {
   // ask for what the project on show has not been cut for yet
   useEffect(() => {
     const w = worker.current
-    if (!w || !project) return
+    if (!w || !project || !checked) return
     const pending = new Set(asked.current.values())
     const want = (i: number, job: PixelPieceJob) => {
       const key = keyOf(project, i, spacing)
@@ -401,7 +429,7 @@ export function SceneCreatorNext() {
     lastSig.current = sig
     assemble()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project, spacing, modelsVersion])
+  }, [project, spacing, modelsVersion, checked])
 
   // other weather, played over the cuts on show
   useEffect(() => { if (on.current) assemble() }, [weathered, overhead, hour, skyEffect]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -488,6 +516,22 @@ export function SceneCreatorNext() {
   const [savedList, setSavedList] = useState<SavedScene[]>([])
   const [exportNote, setExportNote] = useState('')
   const [exporting, setExporting] = useState<number>()
+  // the scene holds still while a picker is open or the Props cards scroll, and plays on after; an export holds it
+  // itself, and a stage that failed has stopped and is left so
+  useEffect(() => {
+    const st = stage.current
+    if (!st || offscreen || failed || exporting !== undefined) return
+    if (picking || scrolling) st.pause(); else st.play()
+  }, [picking, scrolling, failed, exporting, offscreen])
+  const scrollRest = useRef(0)
+  const scrolled = () => {
+    if (mode !== 'props') return
+    setScrolling(true)
+    clearTimeout(scrollRest.current)
+    scrollRest.current = window.setTimeout(() => setScrolling(false), SCROLL_REST)
+  }
+  useEffect(() => () => clearTimeout(scrollRest.current), [])
+  useEffect(() => { if (mode !== 'props') { clearTimeout(scrollRest.current); setScrolling(false) } }, [mode])
   const [choice, setChoice] = useState<NextExportChoice>({ kind: 'mp4', fps: 24, side: 1080 })
   const stopExport = useRef(false)
   const savedId = opened.kind === 'project' && 'saved' in opened.from ? opened.from.saved : undefined
@@ -950,6 +994,24 @@ export function SceneCreatorNext() {
   const [pack, setPack] = useState<string>()
   const packOn = PACKS.find((k) => k.id === pack)
   const found = useMemo(() => cardsFound(query, packOn ? packOn.items.map((id) => CARD_BY_ID.get(id)!).filter(Boolean) : CARDS), [query, packOn])
+  // the cards are drawn a batch at a time as the list is scrolled, as the scene picker's are, so the panel never holds hundreds at once
+  const [cardCount, setCardCount] = useState(CARD_BATCH)
+  useEffect(() => setCardCount(CARD_BATCH), [query, pack])
+  const cardsIn = found.reduce((n, g) => n + g.cards.length, 0)
+  const cardGroups = useMemo(() => {
+    let left = cardCount
+    return found.map((g) => { const cards = g.cards.slice(0, Math.max(0, left)); left -= cards.length; return { ...g, cards } }).filter((g) => g.cards.length)
+  }, [found, cardCount])
+  const panel = useRef<HTMLDivElement>(null)
+  const moreCards = useRef<HTMLDivElement>(null)
+  const allCards = cardCount >= cardsIn
+  useEffect(() => {
+    const end = moreCards.current
+    if (mode !== 'props' || allCards || !end || typeof IntersectionObserver === 'undefined') return
+    const seen = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setCardCount((c) => c + CARD_BATCH) }, { root: panel.current, rootMargin: '600px' })
+    seen.observe(end)
+    return () => seen.disconnect()
+  }, [mode, allCards, cardCount])
   /** Sets the whole of a pack down round the middle of the view, in one step to undo. */
   const addPack = () => {
     if (!project || !packOn) return
@@ -968,7 +1030,7 @@ export function SceneCreatorNext() {
   const fromScene = opened.kind === 'whole' ? opened.scene : 'scene' in opened.from ? opened.from.scene : undefined
   const fromLand = opened.kind === 'project' && 'land' in opened.from ? opened.from.land : undefined
   const openFrom = (id: string) => { const o = openingScene(id); if (o) open(o) }
-  const status = failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
+  const status = noGraphics ? 'Graphics are switched off for this page' : failed ? `Could not draw: ${failed}` : opened.kind === 'whole' ? (shown.note ?? 'This scene opens whole.') : waiting ? `Cutting ${waiting} ${waiting === 1 ? 'piece' : 'pieces'}…` : note || `${items.length - 1} ${items.length === 2 ? 'prop' : 'props'} on ${items[0]?.name ?? 'the land'}`
 
   const view = (
           <div ref={box} tabIndex={0} data-testid="creator-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black" style={{ cursor: picked === undefined ? 'grab' : 'move' }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={(e) => { gestures.fingers.up(e); letGo() }} onContextMenu={(e) => e.preventDefault()}
@@ -989,8 +1051,28 @@ export function SceneCreatorNext() {
               {(project?.light?.lamps ?? []).map((l, i) => <div key={i} data-lamp={i} hidden className={`pointer-events-none absolute z-10 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${i === lampPicked ? 'border-blob' : 'border-white'} shadow`} style={{ background: l.color }} />)}
             </div>
             <ResetViewButton onClick={reset} testId="creator-next-reset" />
-            {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">Could not draw this scene: {failed}.</p>}
-            {waiting > 0 && !on.current && !failed && <LoadingMark testid="creator-next-loading" />}
+            {failed && (
+              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="creator-next-failed" onPointerDown={(e) => e.stopPropagation()}>
+                Could not draw this scene: {failed}.{' '}
+                <button type="button" className="cursor-pointer underline" onClick={() => location.reload()}>Load the page again</button>{' or '}
+                <button type="button" className="cursor-pointer underline" data-testid="creator-next-lighter-button" onClick={() => { rememberCrash(sessionStore(), { page: 'creator', ...onShow.current, message: failed }); location.reload() }}>Open it lighter</button>
+                {' '}(Standard detail, no weather). Your scene is kept in this browser.
+              </p>
+            )}
+            {noGraphics && (
+              <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="creator-next-no-graphics" onPointerDown={(e) => e.stopPropagation()}>
+                Graphics are switched off for this page. After a crash a browser can turn them off for a site until the tab is closed: close this tab, or restart the browser, and open the page again.
+              </p>
+            )}
+            {lighter && !failed && (
+              <p role="status" className="absolute inset-x-3 top-3 z-30 flex items-start justify-between gap-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="creator-next-lighter" onPointerDown={(e) => e.stopPropagation()}>
+                <span>The last view was too much for this device, so the page opened lighter: Standard detail and no weather. You can pick them again.</span>
+                <button type="button" aria-label="Dismiss" className="grid size-6 flex-none cursor-pointer place-items-center rounded-full hover:bg-paper-sunk" onClick={() => setLighter(false)}>
+                  <svg aria-hidden viewBox="0 0 24 24" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                </button>
+              </p>
+            )}
+            {waiting > 0 && !on.current && !failed && !noGraphics && <LoadingMark testid="creator-next-loading" />}
             {opened.kind === 'whole' && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">{shown.note} It can be seen on <a className="underline" href={`${href({ page: 'diorama' })}?scene=${opened.scene}`}>Diorama</a>.</p>}
           </div>
   )
@@ -1082,7 +1164,7 @@ export function SceneCreatorNext() {
                   {packOn && <div className="mt-2"><Button small disabled={!project} onClick={addPack} data-testid="creator-next-pack-add">Set the whole pack down</Button></div>}
                 </div>
                 {!found.length && <p className="text-sm text-ink-soft">Nothing {packOn ? `in the ${packOn.name.toLowerCase()} pack` : 'in the library'} matches “{query}”.</p>}
-                {found.map((g) => (
+                {cardGroups.map((g) => (
                   <div key={g.id}>
                     <h2 className="mb-2 text-sm font-semibold text-ink">{g.name}</h2>
                     <div className="grid grid-cols-3 gap-2">
@@ -1096,6 +1178,7 @@ export function SceneCreatorNext() {
                     </div>
                   </div>
                 ))}
+                {!allCards && <div ref={moreCards} aria-hidden className="h-px" data-testid="creator-next-more-cards" />}
               </div>
             ),
           },
@@ -1195,8 +1278,10 @@ export function SceneCreatorNext() {
                     </div>
                   )
                 })()}
+                {weatherOff && (weather || clouds) && <p className="text-xs text-ink-faint" data-testid="creator-next-weather-off">The weather is left off for now, since the last view was too much for this device. Pick one again to bring it back.</p>}
                 <WeatherControls drop weather={weather} clouds={clouds} wind={wind} overhead={overhead} onPick={(key, id) => {
                   if (!project) return
+                  setWeatherOff(false)
                   const r = key === 'wind' ? (id ? windPicked(recipe, id as WindId) : recipe && { ...recipe, wind: undefined }) : weatherPicked(recipe, key, id as WeatherId | CloudId | undefined)
                   edit(lit(project, { recipe: r && Object.values(r).some((v) => v !== undefined) ? r : undefined }))
                 }} onOverhead={(on) => project && edit(lit(project, { recipe: overheadPicked(recipe, on) }))} calm={calm} prefix="creator-next" exposure={reach} />
@@ -1258,6 +1343,7 @@ export function SceneCreatorNext() {
                   <h2 className="text-sm font-semibold text-ink">View</h2>
                   <Field label="Detail">
                     <Select testId="creator-next-detail" value={detail} onChange={setDetail} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
+                    {coarse && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-next-detail-hint">Fine can be slow on a phone, or fail.</p>}
                   </Field>
                   <ViewButtons stage={stage} zoomBy={gestures.zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 </div>
@@ -1304,7 +1390,7 @@ export function SceneCreatorNext() {
           <ModeBar mode={mode} setMode={setMode} base="creator-next" modes={MODES} label="Scene Creator modes" />
         </div>
         <section aria-label="Tools and settings" className="order-2 flex h-[38%] min-h-0 flex-none flex-col border-t border-rule bg-paper-sunk lg:h-auto lg:w-[22rem] lg:rounded-2xl lg:border">
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+          <div ref={panel} onScroll={scrolled} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
             {tabs.map((t) => (
               <div key={t.id} role="tabpanel" id={panelId('creator-next', t.id)} aria-labelledby={tabId('creator-next', t.id)} hidden={t.id !== mode}>
                 <h2 className="mb-3 font-display text-xl max-lg:sr-only">{t.label}</h2>
