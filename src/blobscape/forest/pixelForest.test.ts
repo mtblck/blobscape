@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Skeleton } from '../../splat-engine/rig.ts'
 import { Forest } from './forest.ts'
-import { copyPose, cutForest, followed, forestBody, steerForest } from './pixelForest.ts'
+import { basisOf } from '../../splat-engine/pixel/index.ts'
+import { CHASE, chaseView, chased, copyPose, cutForest, followed, forestBody, steerChase, steerForest } from './pixelForest.ts'
 
 // a skin record's floats (pixel/creature.ts `SKIN_FLOATS`; pages reach the renderer through its public entry alone)
 const SKIN_FLOATS = 16
@@ -63,4 +64,24 @@ test('the view eases toward the elf and never passes it', () => {
   let at: [number, number, number] = [0, 0, 0]
   for (let k = 0; k < 120; k++) at = followed(at, [0, 0, 10], 1 / 30)
   assert.ok(at[2] > 9.9 && at[2] <= 10, String(at[2]))
+})
+
+test('the chase view stands behind the elf, looks ahead of it and swings round after a turn', () => {
+  const w = { x: 2, z: 5, heading: 0.4 } as Parameters<typeof chased>[1]
+  const c = chased(undefined, w, 0), v = chaseView(c)
+  // the stage's eye for that view is the chase's eye
+  const b = basisOf(v.azimuth, v.elevation), eye = v.target.map((t, i) => t - b.fwd[i] * v.distance)
+  for (const k of [0, 1, 2]) assert.ok(Math.abs(eye[k] - c.eye[k]) < 1e-9)
+  // behind: the elf is between the eye and the point looked at, along its heading
+  const way = [Math.sin(w.heading), Math.cos(w.heading)]
+  assert.ok((w.x - c.eye[0]) * way[0] + (w.z - c.eye[2]) * way[1] > CHASE.back - 1e-9)
+  assert.ok((c.look[0] - w.x) * way[0] + (c.look[2] - w.z) * way[1] > 0)
+  assert.ok(v.elevation > 0 && v.elevation < 30)
+  // a turn: the view swings round after it, not at once, and gets there
+  const turned = { ...w, heading: w.heading + 1.2 }
+  const soon = chased(c, turned, 0.1), later = Array.from({ length: 120 }).reduce<typeof c>((a) => chased(a, turned, 1 / 30), c)
+  assert.ok(soon.heading > w.heading && soon.heading < turned.heading)
+  assert.ok(Math.abs(later.heading - turned.heading) < 1e-3)
+  // and the keys in it are the walk's own: up walks on, right turns right
+  assert.deepEqual(steerChase({ x: 1, y: 1 }), { forward: 1, turn: 1 })
 })

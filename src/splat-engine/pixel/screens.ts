@@ -381,6 +381,8 @@ uniform int uInts[${SCREEN_INTS}];
 // the camera the art was drawn through, and how far the scene reaches from the world's origin
 uniform vec3 uOrigin, uRight, uUp, uFwd;
 uniform float uUnit, uDepth, uReach;
+// 0 for a flat view; with perspective how much wider an art pixel is a unit further along the view (camera.ts)
+uniform float uPersp;
 out vec4 color;
 ivec2 artCell(vec2 d) { return clamp(ivec2(floor(d / uScale)), ivec2(0), textureSize(uArt, 0) - 1); }
 // the finished art at a place on the canvas (device pixels from the bottom left); its fourth number is how much it glows
@@ -392,7 +394,9 @@ float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 worldAt(vec2 d) {
   ivec2 p = artCell(d);
   vec2 s = vec2(p) + 0.5 - vec2(textureSize(uArt, 0)) * 0.5;
-  return uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((texelFetch(uDepthMap, p, 0).r * 2. - 1.) / uDepth);
+  float along = (texelFetch(uDepthMap, p, 0).r * 2. - 1.) / uDepth;
+  // (camera.ts \`unprojectView\` is the twin)
+  return uOrigin + uFwd * along + (uRight * s.x + uUp * s.y) * (uUnit + uPersp * along);
 }
 float hash(vec2 p) { uvec2 q = uvec2(ivec2(floor(p))) * uvec2(1597334673u, 3812015801u); uint n = (q.x ^ q.y) * 1597334673u; return float(n >> 8) / 16777216.; }
 `

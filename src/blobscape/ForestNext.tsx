@@ -12,13 +12,14 @@ import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './s
 import { Forest } from './forest/forest.ts'
 import { SEASONS, type Season } from './forest/plants.ts'
 import { AIR, MIST_FAR, MIST_NEAR, type Input } from './forest/world.ts'
-import { copyPose, firstBones, followed, lookAt, steerForest, type ForestCutJob, type Push } from './forest/pixelForest.ts'
+import { CHASE_FOV, CHASE_FOV_NARROW, chaseView, chased, copyPose, firstBones, followed, lookAt, steerChase, steerForest, type Chase, type ForestCutJob, type Push } from './forest/pixelForest.ts'
 
 /**
  * Forest Walk on the pixel renderer (`?engine=new`): the elf, the fox and the whole forest cut into hard surfels that bend
  * with their bones (pixel/creature.ts `cutPixelCreature`, the forest's some 760 bones named in full), drawn by a
- * `PixelStage` through its flat view snapped to the art's pixels, which follows the elf. The page on the blob engine
- * (ForestWalk.tsx) is still the default; this one has no grass fire and no turning chase camera.
+ * `PixelStage` through its flat view snapped to the art's pixels, which follows the elf, or (Camera: Chase, `?camera=chase`)
+ * through the stage's view with perspective, behind the elf and swinging round after it as the blob engine's page's
+ * camera does. The page on the blob engine (ForestWalk.tsx) is still the default; this one has no grass fire.
  */
 
 declare global {
@@ -51,9 +52,21 @@ const HEIGHTS = [{ id: 25, label: 'Low' }, { id: 35, label: 'Middle' }, { id: 55
 const VIEW_HEIGHT = 7
 /** The view starts behind the elf, looking up the path (+z). */
 const BEHIND = 180
+/** The two cameras: flat, following the elf and turned only by the visitor, or chasing it with perspective. */
+const CAMERAS = [{ id: 'flat', label: 'Flat' }, { id: 'chase', label: 'Chase' }] as const
+type CameraId = (typeof CAMERAS)[number]['id']
 
 const srgb = (hex: number): Vec3 => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255].map((c) => c / 255) as Vec3
 const linear = (c: Vec3): Vec3 => c.map((x) => x ** 2.2) as Vec3
+/**
+ * The season's mist as the stage's haze: in the flat view measured past the view's target, as before; in the chase view
+ * from about where the blob engine's page starts it by distance from the eye (which stands some 5.5 m back).
+ */
+function hazeFor(mist: Vec3, camera: CameraId) {
+  const back = 5.5
+  return camera === 'chase' ? { color: linear(mist), from: MIST_NEAR - back, to: MIST_FAR - back } : { color: linear(mist), from: MIST_NEAR - 3, to: MIST_FAR - 6 }
+}
+
 const KEYS: Record<string, [number, number]> = { ArrowUp: [0, 1], KeyW: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0] }
 
 export function ForestNext() {
@@ -81,6 +94,10 @@ export function ForestNext() {
   const [themeBy, setThemeBy] = useState(1)
   const [zoom, setZoom] = useState(1)
   const [height, setHeight] = useState(35)
+  const [camera, setCamera] = useState<CameraId>(() => (params.get('camera') === 'chase' ? 'chase' : 'flat'))
+  // read by what plays the forest each frame, so a change of camera needs no new player
+  const cameraNow = useRef(camera)
+  cameraNow.current = camera
   const [playing, setPlaying] = useState(!offscreen)
   const [ready, setReady] = useState<{ scene: PixelScene; forest: Forest } | undefined>()
   const [cutting, setCutting] = useState(true)
@@ -106,11 +123,12 @@ export function ForestNext() {
     const url = new URL(location.href), put = (k: string, v: string | undefined) => { if (v) url.searchParams.set(k, v); else url.searchParams.delete(k) }
     put('season', season === 'summer' ? undefined : season); put('look', look === 'forest' ? undefined : look)
     put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('palette', theme === 'none' ? undefined : theme)
+    put('camera', camera === 'flat' ? undefined : camera)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
     for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
-  }, [season, look, styleId, theme, styleValues])
+  }, [season, look, styleId, theme, styleValues, camera])
 
   // the stage
   useEffect(() => {
@@ -169,8 +187,12 @@ export function ForestNext() {
     const st = stage.current
     if (!st || !ready) return
     const f = ready.forest, first = firstBones(f)
-    let last = NaN, cam = lookAt(f.walker)
-    const advance = (dt: number, input: Input) => { f.update(dt, input); cam = followed(cam, lookAt(f.walker), dt) }
+    let last = NaN, cam = lookAt(f.walker), chase: Chase = chased(undefined, f.walker, 0)
+    const advance = (dt: number, input: Input) => { f.update(dt, input); cam = followed(cam, lookAt(f.walker), dt); chase = chased(chase, f.walker, dt) }
+    // a push in the flat view walks the elf that way across the picture; in the chase view it is the walk's own: up walks on, right turns right
+    const steered = (p: Push) => (cameraNow.current === 'chase' ? steerChase(p) : steerForest(f.walker, p, st.view.azimuth))
+    // a narrow (phone) view sees more by widening the lens a little, as on the blob engine's page
+    const fov = () => { const b = box.current; return b && b.clientWidth < b.clientHeight ? CHASE_FOV_NARROW : CHASE_FOV }
     const mist = srgb(AIR[season].mist)
     const player: PixelPlayer = {
       // the walk never loops: its clock just runs on
@@ -180,21 +202,23 @@ export function ForestNext() {
       pose: (sk, t) => {
         if (!offscreen) {
           const dt = Number.isFinite(last) ? Math.max(0, Math.min(0.1, t - last)) : 0
-          advance(dt, steerForest(f.walker, push(), st.view.azimuth))
+          advance(dt, steered(push()))
         }
         last = t
         copyPose(f, sk, first)
       },
       target: () => cam,
+      // the chase view: the stage's view with perspective, behind the elf and swinging round after it
+      camera: () => (cameraNow.current === 'chase' ? { ...chaseView(chase), fov: fov() } : undefined),
     }
     const kept = !!window.__forestNext
     try { st.setScene(ready.scene, player, kept) } catch (e) { setFailed((e as Error).message); return }
-    // the far forest fades into the season's mist, as on the blob engine's page
-    st.setHaze({ color: linear(mist), from: MIST_NEAR - 3, to: MIST_FAR - 6 })
+    // the far forest fades into the season's mist, as on the blob engine's page (set again with the camera, below)
+    st.setHaze(hazeFor(mist, cameraNow.current))
     let at = 0
     const step = (seconds: number, input: Input | Push = { forward: 0, turn: 0 }) => {
       const steps = Math.ceil(seconds * 30)
-      for (let k = 0; k < steps; k++) advance(seconds / steps, 'x' in input ? steerForest(f.walker, input, st.view.azimuth) : input)
+      for (let k = 0; k < steps; k++) advance(seconds / steps, 'x' in input ? steered(input) : input)
       at += seconds
     }
     const frame = (seconds = 0, input: Input | Push = { forward: 0, turn: 0 }) => { step(seconds, input); st.frame(at) }
@@ -210,14 +234,16 @@ export function ForestNext() {
     }
   }, [ready, offscreen]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the season's mist, the view's height and zoom
+  // the season's mist, the camera, the view's height and zoom. Back from the chase, the flat view looks the way the chase
+  // did, turned to the nearest whole step
   useEffect(() => {
     const st = stage.current
     if (!st || !ready) return
-    st.setHaze({ color: linear(srgb(AIR[season].mist)), from: MIST_NEAR - 3, to: MIST_FAR - 6 })
-    st.setView({ elevation: height, zoom })
+    st.setHaze(hazeFor(srgb(AIR[season].mist), camera))
+    if (camera === 'flat') st.setView({ fov: 0, distance: undefined, azimuth: st.view.fov ? (Math.round(st.view.azimuth / 45) * 45) % 360 : st.view.azimuth, elevation: height, zoom })
+    else st.setView({ zoom })
     if (offscreen) st.frame(st.time)
-  }, [height, zoom, ready]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [height, zoom, ready, camera]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style and the finish: settings on the stage
   const plain = pixelStyle(styleId), mine = styleValues[styleId]
@@ -270,7 +296,7 @@ export function ForestNext() {
         view={
           <div ref={box} data-testid="forest-next-view" className="absolute inset-0 touch-none overflow-hidden bg-black">
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} role="img"
-              aria-label="An elf and a fox on a forest path, seen from above and behind. Arrow keys or W, A, S and D walk the elf that way across the picture; E waves." />
+              aria-label={camera === 'chase' ? 'An elf and a fox on a forest path, seen from just behind the elf. Up and down walk on and back, left and right turn; E waves.' : 'An elf and a fox on a forest path, seen from above and behind. Arrow keys or W, A, S and D walk the elf that way across the picture; E waves.'} />
             {failed && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="forest-next-failed">Could not draw the forest: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>}
             {waiting && !failed && <LoadingMark testid="forest-next-loading" />}
             <Stick testid="forest-next-stick" onChange={(v) => { stick.current = { x: v.turn, y: v.forward } }} />
@@ -278,7 +304,7 @@ export function ForestNext() {
               <Button onClick={() => forest.current?.wave()} className="rounded-full bg-paper/85 font-medium text-ink shadow-sm backdrop-blur-sm hover:bg-paper">Wave</Button>
             </div>
             <p aria-hidden className="pointer-events-none absolute top-2 right-2 rounded-full bg-paper/80 px-2.5 py-0.5 text-xs text-ink backdrop-blur-sm">
-              {coarse ? 'push the stick the way to walk' : 'arrow keys or WASD walk that way · E to wave'}
+              {camera === 'chase' ? (coarse ? 'up walks on, sideways turns' : 'up and down walk, left and right turn · E to wave') : coarse ? 'push the stick the way to walk' : 'arrow keys or WASD walk that way · E to wave'}
             </p>
           </div>
         }
@@ -316,24 +342,30 @@ export function ForestNext() {
             id: 'view', label: 'View', content: (
               <div className={TAB_SECTIONS}>
                 <div className="grid gap-3">
+                  <Field label="Camera">
+                    <Select testId="forest-next-camera" value={camera} onChange={(v) => setCamera(v as CameraId)} options={CAMERAS.map((c) => ({ id: c.id, label: c.label }))} />
+                  </Field>
                   <Field label="Look down from">
-                    <Select testId="forest-next-height" value={String(height)} onChange={(v) => setHeight(Number(v))} options={HEIGHTS.map((h) => ({ id: String(h.id), label: h.label }))} />
+                    <Select testId="forest-next-height" disabled={camera === 'chase'} value={String(height)} onChange={(v) => setHeight(Number(v))} options={HEIGHTS.map((h) => ({ id: String(h.id), label: h.label }))} />
                   </Field>
                   <div className="flex flex-wrap gap-1.5">
-                    <Button small onClick={() => { stage.current?.turn(-1); if (offscreen) stage.current?.frame(stage.current.time) }}>Turn left</Button>
-                    <Button small onClick={() => { stage.current?.turn(1); if (offscreen) stage.current?.frame(stage.current.time) }}>Turn right</Button>
+                    <Button small disabled={camera === 'chase'} onClick={() => { stage.current?.turn(-1); if (offscreen) stage.current?.frame(stage.current.time) }}>Turn left</Button>
+                    <Button small disabled={camera === 'chase'} onClick={() => { stage.current?.turn(1); if (offscreen) stage.current?.frame(stage.current.time) }}>Turn right</Button>
                     <Button small onClick={() => zoomBy(-1)}>Zoom out</Button>
                     <Button small onClick={() => zoomBy(1)}>Zoom in</Button>
                   </div>
-                  <p className="text-xs text-ink-faint">The view follows the elf and turns only when you turn it, so a push on the keys or the stick walks the elf that way across the picture.</p>
+                  <p className="text-xs text-ink-faint">
+                    {camera === 'chase'
+                      ? 'The camera rides behind the elf with perspective and swings round after it: up walks on, down backs up, left and right turn. Fine detail shimmers as it moves, since a view with perspective cannot hold still on the art\'s pixels.'
+                      : 'The view follows the elf and turns only when you turn it, so a push on the keys or the stick walks the elf that way across the picture.'}
+                  </p>
                 </div>
                 <Field label="Detail">
                   <Select testId="forest-next-detail" value={String(detail)} onChange={(v) => { const d = DETAIL.find((x) => String(x.id) === v)!; setDetail(d.id); writeDetail(d.label.toLowerCase()) }} options={DETAIL.map((d) => ({ id: String(d.id), label: d.label }))} />
                 </Field>
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <p className="text-xs leading-relaxed text-ink-faint">
-                  Not here yet, still on the page you know: lighting the grass, the mist drawn by the camera's distance, and a
-                  camera that swings round behind the elf.
+                  Not here yet, still on the page you know: lighting the grass.
                 </p>
               </div>
             ),

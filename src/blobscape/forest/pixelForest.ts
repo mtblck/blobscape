@@ -141,3 +141,44 @@ export function followed(from: Vec3, to: Vec3, dt: number): Vec3 {
   const k = 1 - Math.exp(-dt * FOLLOW)
   return [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k, from[2] + (to[2] - from[2]) * k]
 }
+
+/**
+ * The chase view (the stage's view with perspective), with the numbers of the page on the blob engine's Close camera
+ * (forest/stage.ts): the eye `BACK` behind the elf and `UP` high, looking at a point `AHEAD` in front of it at `AT_HEIGHT`.
+ */
+export const CHASE = { back: 3.2, up: 1.75, ahead: 2.2, atHeight: 1.05 }
+/** The chase view's field of view up the picture, degrees, and a wider one for a narrow (phone) view, as on the blob engine's page. */
+export const CHASE_FOV = 55, CHASE_FOV_NARROW = 68
+/** How fast the chase view swings round after the elf's heading, and how fast its eye and the point it looks at catch up, a second. */
+export const SWING = 2.5, CATCH = 6
+
+/** Where the chase view stands: the heading it has swung round to, its eye and the point it looks at. */
+export interface Chase { heading: number; eye: Vec3; look: Vec3 }
+
+/** The chase view moved `dt` seconds on after the walker (from nowhere, it starts where it wants to be). */
+export function chased(c: Chase | undefined, w: Walker, dt: number): Chase {
+  // the shortest way round to the elf's heading
+  let heading = w.heading
+  if (c) { const d = Math.atan2(Math.sin(w.heading - c.heading), Math.cos(w.heading - c.heading)); heading = c.heading + d * (1 - Math.exp(-dt * SWING)) }
+  const s = Math.sin(heading), co = Math.cos(heading)
+  const eye: Vec3 = [w.x - s * CHASE.back, CHASE.up, w.z - co * CHASE.back], look: Vec3 = [w.x + s * CHASE.ahead, CHASE.atHeight, w.z + co * CHASE.ahead]
+  if (!c) return { heading, eye, look }
+  const m = 1 - Math.exp(-dt * CATCH), ease = (a: Vec3, b: Vec3): Vec3 => [a[0] + (b[0] - a[0]) * m, a[1] + (b[1] - a[1]) * m, a[2] + (b[2] - a[2]) * m]
+  return { heading, eye: ease(c.eye, eye), look: ease(c.look, look) }
+}
+
+/** A chase as the stage's view: what it looks at, from which way (degrees, as a `PixelView`) and how far back the eye stands. */
+export function chaseView(c: Chase): { target: Vec3; azimuth: number; elevation: number; distance: number } {
+  const d = [c.eye[0] - c.look[0], c.eye[1] - c.look[1], c.eye[2] - c.look[2]], distance = Math.hypot(d[0], d[1], d[2])
+  return {
+    target: [...c.look] as Vec3,
+    azimuth: (((Math.atan2(d[0], d[2]) * 180) / Math.PI) % 360 + 360) % 360,
+    elevation: (Math.asin(d[1] / distance) * 180) / Math.PI,
+    distance,
+  }
+}
+
+/** A push on the keys or the stick in the chase view: up walks on (down backs up), and right and left turn the elf. */
+export function steerChase(push: Push): Input {
+  return { forward: Math.max(-1, Math.min(1, push.y)), turn: Math.max(-1, Math.min(1, push.x)) }
+}

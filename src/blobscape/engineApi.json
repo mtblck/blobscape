@@ -22835,6 +22835,16 @@
          "code": "target(t: number): Vec3"
         }
        ]
+      },
+      {
+       "name": "camera",
+       "optional": true,
+       "doc": "The view itself for a player that steers it (a chase view behind a walker): asked each frame right after `pose` (and\n`target`), and whatever it gives is laid on the view: where it looks, from which way, and with perspective its field\nof view and how far back the eye stands. A `target` here is followed as `target`'s is. Left out, the view stays where\nit is put.",
+       "signatures": [
+        {
+         "code": "camera(t: number): Partial<PixelView> | undefined"
+        }
+       ]
       }
      ]
     },
@@ -23063,6 +23073,18 @@
        "name": "zoom",
        "type": "number",
        "doc": "How far it is zoomed in: 1 as the scene starts, 2 for twice as close."
+      },
+      {
+       "name": "fov",
+       "optional": true,
+       "type": "number",
+       "doc": "Perspective: the field of view up the picture, in degrees; left out or 0, the view is flat (every line of sight runs\nthe same way, and the picture is snapped to whole art pixels so still things never shimmer). With perspective nothing\nis snapped (it cannot hold still under an eye that moves), so fine detail shimmers as the view moves; a pattern laid\nby pixel (the dither) is laid on the picture, not on the world. Discs keep their reach in their own standard\ndeviations and are never drawn under a pixel wide, as in a flat view; a disc very near the eye is not drawn."
+      },
+      {
+       "name": "distance",
+       "optional": true,
+       "type": "number",
+       "doc": "With perspective, how far the eye stands back from `target`, in the scene's units (`zoom` narrows the field of view\nand leaves the eye where it is: twice the zoom, half the picture's height at the target). Left out, as far as makes\nthe picture's height at the target the player's own `view.height` at zoom 1. A flat view does not use it."
       }
      ]
     },
@@ -23119,7 +23141,12 @@
       {
        "name": "shift",
        "type": "[number, number]",
-       "doc": "The part of an art pixel the finished picture is slid by, across and up."
+       "doc": "The part of an art pixel the finished picture is slid by, across and up (none with perspective)."
+      },
+      {
+       "name": "distance",
+       "type": "number",
+       "doc": "With perspective, how far the eye stood from the view's target when last drawn, in the scene's units; 0 for a flat view."
       },
       {
        "name": "fps",
@@ -23522,7 +23549,7 @@
       },
       {
        "name": "rayAt",
-       "doc": "The line of sight under a point of the page (client coordinates): a point on it at the view's target's depth and\nthe way the view looks. The view has no perspective, so every pixel's line runs the same way.",
+       "doc": "The line of sight under a point of the page (client coordinates), as a point on it and the way it runs (of unit\nlength). In a flat view every pixel's line runs the view's own way and the point is at the view's target's depth;\nwith perspective (`PixelView.fov`) the point is the eye, and each pixel's line runs its own way from it.",
        "signatures": [
         {
          "code": "rayAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | undefined"
@@ -23540,7 +23567,7 @@
       },
       {
        "name": "pick",
-       "doc": "What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through,\nas the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,\n`joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.",
+       "doc": "What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through\n(meeting the disc's own plane within its reach, or a cube's face within its square), as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,\n`joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.",
        "signatures": [
         {
          "code": "pick(clientX: number, clientY: number): { part: number; bone: number; at: Vec3 } | undefined"
@@ -26204,6 +26231,68 @@
      "signatures": [
       {
        "code": "turnStep(azimuth: number, way: -1 | 1, step?: number): number"
+      }
+     ]
+    },
+    {
+     "name": "Perspective",
+     "kind": "interface",
+     "doc": "A view with perspective: the eye stands `distance` back from the target along the view's way, and the picture's\nheight at the target is `2 · distance · tan(fov / 2)`. The arithmetic below is written for both kinds of view at once:\na world point `along` past the target's plane (along the view's way) is drawn `unit + persp · along` world units an\nart pixel, where `persp` is 0 for a flat view and `unit / distance` with perspective (so at the eye, `along` =\n−distance, a pixel covers nothing). Every pass that puts a pixel back in the world goes by this (renderer.ts\n`VIEW_GLSL` is its shader twin), and the depth buffer holds `along` as it does for a flat view, so depth stays even\nin the world.",
+     "props": [
+      {
+       "name": "unit",
+       "type": "number",
+       "doc": "World units an art pixel covers at the target's plane."
+      },
+      {
+       "name": "persp",
+       "type": "number",
+       "doc": "How much more an art pixel covers a unit further off: `unit / distance` (0 for a flat view)."
+      },
+      {
+       "name": "distance",
+       "type": "number",
+       "doc": "How far the eye stands back from the target."
+      }
+     ]
+    },
+    {
+     "name": "perspectiveOf",
+     "kind": "function",
+     "doc": "A perspective view's numbers: a vertical field of view `fov` (degrees), the eye `distance` back, a picture `artHeight` art pixels tall.",
+     "signatures": [
+      {
+       "code": "perspectiveOf(fov: number, distance: number, artHeight: number): Perspective"
+      }
+     ]
+    },
+    {
+     "name": "projectView",
+     "kind": "function",
+     "doc": "Where a world point is drawn (the twin of `viewOf` in the shaders): art pixels across and up from the picture's\nmiddle, and how far along the view's way it lies past `origin`'s plane. `persp` 0 is a flat view (`pixelOf`, with the\nthird number).",
+     "signatures": [
+      {
+       "code": "projectView(p: readonly number[], origin: readonly number[], b: Basis, unit: number, persp?: number): [number, number, number]"
+      }
+     ]
+    },
+    {
+     "name": "unprojectView",
+     "kind": "function",
+     "doc": "The world point drawn at art pixel `s` (across and up from the middle) whose depth is `along` past `origin`'s plane:\nthe twin of `worldOf` in the shaders, which is how the light pass, the lines and the water put a pixel back in the world.",
+     "signatures": [
+      {
+       "code": "unprojectView(s: readonly [number, number], along: number, origin: readonly number[], b: Basis, unit: number, persp?: number): Vec3"
+      }
+     ]
+    },
+    {
+     "name": "sightOf",
+     "kind": "function",
+     "doc": "The way a pixel's line of sight runs (`s` across and up from the middle), scaled so it goes one unit along the view's\nway for every unit it is followed: a flat view's is the view's own way. The twin of `sightOf` in the shaders.",
+     "signatures": [
+      {
+       "code": "sightOf(s: readonly [number, number], b: Basis, persp?: number): Vec3"
       }
      ]
     }

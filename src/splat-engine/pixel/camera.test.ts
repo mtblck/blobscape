@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { basisOf, panned, pixelOf, snapped, turnStep, type IsoView } from './camera.ts'
+import { alongOf, basisOf, depthOf, panned, perspectiveOf, pixelOf, projectView, sightOf, snapped, turnStep, unprojectView, type IsoView } from './camera.ts'
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
@@ -44,6 +44,50 @@ test('the snapped origin and the shift give the target back', () => {
   const s = snapped(view, b)
   const at = pixelOf(view.target, s.origin, b, view.unit)
   assert.ok(Math.abs(at[0] - s.shift[0]) < 1e-9 && Math.abs(at[1] - s.shift[1]) < 1e-9)
+})
+
+test('with perspective a point goes to its pixel and back, through the depth buffer as the shaders read it', () => {
+  const b = basisOf(200, 12), origin = [3.1, 0.8, -7.4]
+  const v = perspectiveOf(55, 5.4, 240)
+  const depth = 1 / 80
+  for (const p of [[3, 0.2, -5], [4.2, 1.9, -12], [-1, 0, -20], [3.3, 0.85, -7.2]]) {
+    const [x, y, along] = projectView(p, origin, b, v.unit, v.persp)
+    // as a depth buffer holds it (a float target here; the real one rounds to 24 bits)
+    const back = unprojectView([x, y], alongOf(depthOf(along, depth), depth), origin, b, v.unit, v.persp)
+    for (const k of [0, 1, 2]) assert.ok(Math.abs(back[k] - p[k]) < 1e-9, `${p}: ${back}`)
+  }
+})
+
+test('every pixel\'s line of sight starts at the eye and runs along its own way', () => {
+  const b = basisOf(75, 20), origin = [0, 1, 0], v = perspectiveOf(60, 4, 200)
+  const eye = origin.map((c, i) => c - b.fwd[i] * v.distance)
+  for (const s of [[0, 0], [90, -40], [-60, 70]] as [number, number][]) {
+    const at = unprojectView(s, -v.distance, origin, b, v.unit, v.persp)
+    for (const k of [0, 1, 2]) assert.ok(Math.abs(at[k] - eye[k]) < 1e-9)
+    // a step `t` along the sight from the target's plane is `t` further along the view and on the same pixel
+    const way = sightOf(s, b, v.persp), from = unprojectView(s, 0, origin, b, v.unit, v.persp)
+    const q = from.map((c, i) => c + way[i] * 3.7)
+    const [x, y, along] = projectView(q, origin, b, v.unit, v.persp)
+    assert.ok(Math.abs(x - s[0]) < 1e-9 && Math.abs(y - s[1]) < 1e-9 && Math.abs(along - 3.7) < 1e-9)
+  }
+})
+
+test('with perspective a thing twice as far from the eye is half as big; with none it is the same size', () => {
+  const b = basisOf(0, 0), origin = [0, 0, 0], v = perspectiveOf(50, 5, 300)
+  const wide = (z: number, persp: number) => projectView([1, 0, z], origin, b, v.unit, persp)[0] - projectView([0, 0, z], origin, b, v.unit, persp)[0]
+  // looking along -z from +5: z = 0 is 5 from the eye, z = -5 is 10
+  assert.ok(Math.abs(wide(0, v.persp) / wide(-5, v.persp) - 2) < 1e-9)
+  assert.ok(Math.abs(wide(0, 0) - wide(-5, 0)) < 1e-12)
+  // and at the target's plane the picture is as tall as the field of view says
+  assert.ok(Math.abs(v.unit * 300 - 2 * 5 * Math.tan((50 * Math.PI) / 360)) < 1e-9)
+})
+
+test('with no perspective the arithmetic is the flat view\'s', () => {
+  const b = basisOf(33, 41), origin = [0.2, 0.1, -0.3], p = [1, 2, 3]
+  const [x, y] = projectView(p, origin, b, 0.01)
+  const flat = pixelOf(p, origin, b, 0.01)
+  assert.ok(Math.abs(x - flat[0]) < 1e-9 && Math.abs(y - flat[1]) < 1e-9)
+  assert.deepEqual(sightOf([12, -4], b), b.fwd)
 })
 
 test('turning in steps goes to the next whole step either way', () => {

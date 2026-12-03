@@ -28,6 +28,11 @@ export const GLINT_BRIGHT = 8
  * the lines between things are drawn from. A surface seen must face the eye, so a normal is turned to: the cutter's sign is not relied on.
  */
 export interface Finish {
+  /**
+   * The view's perspective (camera.ts `Perspective.persp`): how much wider an art pixel is in the world a unit further
+   * along the view, `unit / distance`. Left out or 0, the view is flat.
+   */
+  persp?: number
   /** Steps a channel is rounded to (2 to 256); under 2, colors are left as they are. */
   levels: number
   /** How much of a step the ordered dither moves a color, 0 to 1. */
@@ -275,6 +280,11 @@ export const WATER_TICK = 1 / 60
 const SHADOW_SIZE = 2048
 /** The side of the sun's map of glass: coarser, since a tinted shadow's edge is soft anyway. */
 const GLASS_SHADOW_SIZE = 1024
+/**
+ * With perspective, a disc whose middle is nearer the eye than this share of the way from the eye to the target's plane
+ * is not drawn (a fern brushing the lens would fill the picture).
+ */
+const NEAR_SHARE = 0.06
 
 const BAYER = `
 uniform ivec2 uCell;
@@ -293,6 +303,22 @@ vec3 finish(vec3 c, ivec2 cell) {
   return clamp(floor(c * (uLevels - 1.) + bayerAt(cell) * uDither + 0.5) / (uLevels - 1.), 0., 1.);
 }`
 
+// The view's arithmetic for a flat view and one with perspective alike (camera.ts \`projectView\`, \`unprojectView\` and
+// \`sightOf\` are the twins: change both). A point \`along\` past the target's plane is drawn \`unit + uPersp · along\`
+// world units an art pixel; uPersp is 0 for a flat view. The depth buffer holds \`along\` (evenly) for both. Needs
+// uRight, uUp, uFwd and uOrigin declared before it.
+const VIEW_GLSL = `
+uniform float uPersp;
+// how wide an art pixel is in the world at \`along\` past the target's plane
+float pixelAt(float along, float unit) { return max(unit + uPersp * along, unit * 1e-3); }
+// where a world point is drawn: art pixels across and up from the middle, and how far along the view it lies
+vec3 viewOf(vec3 p, float unit) { vec3 q = p - uOrigin; float a = dot(q, uFwd); return vec3(vec2(dot(q, uRight), dot(q, uUp)) / pixelAt(a, unit), a); }
+// the way a pixel's line of sight runs (\`s\` from the middle), one unit along the view for each unit it is followed
+vec3 sightOf(vec2 s) { return uFwd + (uRight * s.x + uUp * s.y) * uPersp; }
+// the world point drawn at \`s\` whose depth is \`along\`
+vec3 worldOf(vec2 s, float along, float unit) { return uOrigin + uFwd * along + (uRight * s.x + uUp * s.y) * (unit + uPersp * along); }
+`
+
 const VERT = `#version 300 es
 precision highp float;
 precision highp int;
@@ -304,7 +330,9 @@ uniform float uMorphW[${MAX_PIXEL_MORPH_TARGETS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uInvUnit, uDepth, uReach, uGlass, uSettle;
 uniform vec2 uHalf;
+${VIEW_GLSL}
 out vec2 vQ;
+out float vAlong;
 flat out float vSettle;
 out vec4 vColor;
 out vec3 vNormal;
@@ -418,11 +446,23 @@ void main() {
   vec3 u = u0 * reach, v = v0 * reach;
   // the same two axes in the rest pose: where on the part each corner lies, for paint worked out a pixel at a time
   vec3 ru = b.xyz * reach, rv = c4.xyz * reach;
-  vec2 sc = vec2(dot(c, uRight), dot(c, uUp)) * uInvUnit;
-  vec2 su = vec2(dot(u, uRight), dot(u, uUp)) * uInvUnit, sv = vec2(dot(v, uRight), dot(v, uUp)) * uInvUnit;
+  // With perspective a disc is drawn the size its middle's distance makes it, whole (each disc is small beside its
+  // distance, so its own foreshortening is left out): its corners keep a depth even in the world, which is what every
+  // later pass reads back. One too near the eye, or behind it, is not drawn.
+  float ac = dot(c, uFwd), k = 1.;
+  if (uPersp > 0.) {
+    k = 1. + uPersp * uInvUnit * ac;
+    if (k < ${NEAR_SHARE.toFixed(3)}) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  }
+  vec2 sc = vec2(dot(c, uRight), dot(c, uUp)) * uInvUnit / k;
+  vec2 su = vec2(dot(u, uRight), dot(u, uUp)) * uInvUnit / k, sv = vec2(dot(v, uRight), dot(v, uUp)) * uInvUnit / k;
+  // the way from the eye to the disc: the view's own way when it is flat
+  vec3 look = uPersp > 0. ? normalize(c + uFwd / (uPersp * uInvUnit)) : uFwd;
   float zu = dot(u, uFwd), zv = dot(v, uFwd);
   float lu = length(su), lv = length(sv);
-  if (lv > lu) { vec2 t = su; su = sv; sv = t; float z = zu; zu = zv; zv = z; lu = lv; vec3 r = ru; ru = rv; rv = r; }
+  // (the two axes in the world go with their places on the picture, for a disc drawn with true perspective)
+  vec3 wu = u, wv = v;
+  if (lv > lu) { vec2 t = su; su = sv; sv = t; float z = zu; zu = zv; zv = z; lu = lv; vec3 r = ru; ru = rv; rv = r; r = wu; wu = wv; wv = r; }
   float whole = 0.;
   if (face) {
     // a face is drawn as it projects, however thin
@@ -434,13 +474,17 @@ void main() {
     vec2 n = vec2(-su.y, su.x) / lu;
     if (abs(dot(sv, n)) < 0.5) { sv = n * 0.5; zv = 0.; rv = vec3(0.); whole = 1.; }
   }
+  // With perspective a face, and a disc not widened to a pixel, is drawn with true perspective, a corner at a time: a
+  // big square of floor near the eye is far bigger at its near edge than at its far one, and drawn whole at the size of
+  // its middle its edges left gaps to the sky. A disc widened to a pixel keeps the size its middle's distance gives it.
+  bool exact = uPersp > 0. && (face || whole < 0.5);
   // it faces along the cross of its axes, and what is seen faces the eye
   vec3 n = normalize(cross(u0, v0));
-  if (face) { if (dot(n, uFwd) > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; } whole = 1.; }
+  if (face) { if (dot(n, look) > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; } whole = 1.; }
   // glass whose outside is known is drawn only where that side faces the eye: the front of the near wall and the
   // inside of the far one, never the two skins of one wall
-  if (uGlass > 0.5 && ((kind >> 4) & ${FLAG.outward}) != 0 && dot(n, uFwd) > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vNormal = dot(n, uFwd) > 0. ? -n : n;
+  if (uGlass > 0.5 && ((kind >> 4) & ${FLAG.outward}) != 0 && dot(n, look) > 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vNormal = dot(n, look) > 0. ? -n : n;
   vQ = corner;
   // beside its paint a solid surfel says how much it glows; a glass one how much shows through it, and how much it mirrors
   vColor = vec4(vec3(float(paint & 255), float((paint >> 8) & 255), float(paint >> 16)) / 255., uGlass > 0.5 ? d.z : d.y);
@@ -459,7 +503,13 @@ void main() {
   // a blade): strands lie over one another, not side by side on a surface, and pushed back a coat read as scales
   float lu0 = length(u0), lv0 = length(v0);
   vSettle = whole > 0.5 || max(lu0, lv0) > 1.6 * min(lu0, lv0) ? 0. : uSettle * max(length(u), length(v)) * uDepth * 0.5;
-  gl_Position = vec4((sc + su * corner.x + sv * corner.y) / uHalf, (dot(c, uFwd) + zu * corner.x + zv * corner.y) * uDepth, 1.);
+  // how far along the view each corner is: the depth written, even in the world for both kinds of view
+  vAlong = ac + zu * corner.x + zv * corner.y;
+  if (exact) {
+    vec3 pc = c + wu * corner.x + wv * corner.y;
+    float kp = 1. + uPersp * uInvUnit * vAlong;
+    gl_Position = vec4(vec2(dot(pc, uRight), dot(pc, uUp)) * uInvUnit / uHalf, vAlong * uDepth * kp, kp);
+  } else gl_Position = vec4((sc + su * corner.x + sv * corner.y) / uHalf, vAlong * uDepth, 1.);
 }`
 
 const FRAG = `#version 300 es
@@ -467,8 +517,9 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 uniform sampler2D uSolid, uPeel;
-uniform float uGlass, uPeelGap;
+uniform float uGlass, uPeelGap, uPersp, uDepth;
 in vec2 vQ;
+in float vAlong;
 in vec4 vColor;
 in vec3 vNormal;
 flat in float vWhole, vBack;
@@ -506,15 +557,18 @@ float markAt(vec3 q, vec3 n) {
 vec3 dressedPaint(vec3 p) { return vDress.x > 1. ? p * (vDress.x - 1.) : mix(p, vColor.rgb, vDress.x); }
 void main() {
   if (vWhole < 0.5 && dot(vQ, vQ) > 1.) discard;
+  // the depth: with perspective worked out from how far along the view this point of the disc is (the rasterizer's own
+  // would be laid evenly across the picture, which a disc drawn with perspective is not)
+  float z = uPersp > 0. ? vAlong * uDepth * 0.5 + 0.5 : gl_FragCoord.z;
   // glass is drawn into a layer of its own, and only where nothing solid stands in front of it
-  if (uGlass > 0.5 && uGlass < 1.5 && gl_FragCoord.z >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
+  if (uGlass > 0.5 && uGlass < 1.5 && z >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
   // the second layer of glass: the nearest that lies behind the first
-  if (uPeelGap > 0. && gl_FragCoord.z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
+  if (uPeelGap > 0. && z <= texelFetch(uPeel, ivec2(gl_FragCoord.xy), 0).r + uPeelGap) discard;
   // A disc is drawn on its own plane, which on a rounded surface stands further out the further from its middle: where
   // two overlap, the one whose middle is further would show, and colors that change between neighbors interleave in
   // teeth. Pushed back by the square of the distance from its middle, the nearer middle shows, as if each pixel took
   // the disc it lies most in. Only the order of overlaps changes: what is covered stays covered.
-  gl_FragDepth = gl_FragCoord.z + dot(vQ, vQ) * vSettle;
+  gl_FragDepth = z + dot(vQ, vQ) * vSettle;
   oPaint = vColor;
   // a creature's paint may say \`own\`: the surfel's own color
   paintOwn = vColor.rgb;
@@ -573,8 +627,9 @@ precision highp int;
 precision highp sampler2D;
 uniform sampler2D uSolid;
 uniform vec3 uTint;
-uniform float uOnlyGlow, uGlowGain;
+uniform float uOnlyGlow, uGlowGain, uPersp, uDepth;
 in vec2 vQ;
+in float vAlong;
 in vec4 vColor;
 in vec3 vNormal;
 flat in float vWhole, vBack;
@@ -587,7 +642,7 @@ out vec4 color;
 void main() {
   float r2 = dot(vQ, vQ);
   if (vWhole < 0.5 && r2 > 1.) discard;
-  if (gl_FragCoord.z >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
+  if ((uPersp > 0. ? vAlong * uDepth * 0.5 + 0.5 : gl_FragCoord.z) >= texelFetch(uSolid, ivec2(gl_FragCoord.xy), 0).r) discard;
   float glow = vColor.a, a = vDress.x * mix(1., vWhole > 0.5 ? 1. : 1. - r2 * 0.75, glow);
   if (uOnlyGlow > 0.5) { color = vec4(0., 0., 0., glow * a); return; }
   // premultiplied: what glows covers less than it adds
@@ -669,6 +724,7 @@ uniform vec2 uHalf;
 uniform vec4 uBox;
 uniform float uUnit, uLevel, uBase, uThick, uShare;
 uniform vec3 uFlash;
+${VIEW_GLSL}
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 where;
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -700,11 +756,14 @@ float cloud(vec3 q) {
 void main() {
   color = vec4(0.);
   where = vec4(0.);
-  if (abs(uFwd.y) < 0.02) return;
   vec2 s = gl_FragCoord.xy - uHalf;
-  vec3 o = uOrigin + (uRight * s.x + uUp * s.y) * uUnit;
-  float a = (uBase + uThick * 1.15 - o.y) / uFwd.y, b = (uBase - uThick * 0.04 - o.y) / uFwd.y;
+  // each pixel's own line of sight (with perspective they fan out from the eye), from the target's plane
+  vec3 o = worldOf(s, 0., uUnit), way = sightOf(s);
+  if (abs(way.y) < 0.02) return;
+  float a = (uBase + uThick * 1.15 - o.y) / way.y, b = (uBase - uThick * 0.04 - o.y) / way.y;
   float from = min(a, b), to = max(a, b);
+  // not behind the eye
+  if (uPersp > 0.) { float eye = -uUnit / uPersp; from = max(from, eye); if (to <= from) return; }
   const int STEPS = 48;
   float dl = (to - from) / float(STEPS);
   // each pixel starts a different share of a step in, so the steps do not show as bands (the grain that leaves is
@@ -714,7 +773,7 @@ void main() {
   float through = 1., along = 0.;
   for (int i = 0; i < STEPS; i++) {
     float t = (float(i) + start) / float(STEPS);
-    vec3 q = o + uFwd * (from + t * (to - from));
+    vec3 q = o + way * (from + t * (to - from));
     float d = cloud(q);
     if (d <= 0.001) continue;
     float cover = 1. - exp(-d * 9. * dl / uThick);
@@ -752,6 +811,7 @@ uniform sampler2D uClouds, uWhere, uDepthMap;
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform vec2 uHalf;
 uniform float uUnit, uDepth, uBase, uThick, uScale;
+${VIEW_GLSL}
 out vec4 color;
 void main() {
   vec2 art = gl_FragCoord.xy / uScale, uv = art / (uHalf * 2.);
@@ -759,9 +819,12 @@ void main() {
   vec2 px = 1. / (uHalf * 2.);
   vec4 c = texture(uClouds, uv) * 0.36 + (texture(uClouds, uv + vec2(px.x, 0.)) + texture(uClouds, uv - vec2(px.x, 0.)) + texture(uClouds, uv + vec2(0., px.y)) + texture(uClouds, uv - vec2(0., px.y))) * 0.16;
   if (c.a < 0.003) discard;
-  vec3 o = uOrigin + (uRight * (art.x - uHalf.x) + uUp * (art.y - uHalf.y)) * uUnit;
-  float a = (uBase + uThick * 1.15 - o.y) / uFwd.y, b = (uBase - uThick * 0.04 - o.y) / uFwd.y;
-  float from = min(a, b), to = max(a, b), front = from + texture(uWhere, uv).r * (to - from);
+  vec2 s = art - uHalf;
+  vec3 o = worldOf(s, 0., uUnit), way = sightOf(s);
+  float a = (uBase + uThick * 1.15 - o.y) / way.y, b = (uBase - uThick * 0.04 - o.y) / way.y;
+  float from = min(a, b), to = max(a, b);
+  if (uPersp > 0.) from = max(from, -uUnit / uPersp);
+  float front = from + texture(uWhere, uv).r * max(to - from, 0.);
   float z = texelFetch(uDepthMap, ivec2(art), 0).r;
   float reach = z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth;
   // the scene in front of the cloud hides it; a thing standing in the cloud goes into it over a little way
@@ -821,6 +884,7 @@ uniform sampler2D uRows;
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uInvUnit, uDepth;
 uniform vec2 uHalf;
+${VIEW_GLSL}
 flat out vec2 vKind;
 flat out float vAlong;
 void main() {
@@ -828,7 +892,10 @@ void main() {
   vec4 r0 = texelFetch(uRows, at, 0), r1 = texelFetch(uRows, at + ivec2(1, 0), 0);
   vec3 here = r0.xyz, tail = vec3(r0.w, r1.xy);
   vKind = r1.zw;
-  vec2 a = vec2(dot(here - uOrigin, uRight), dot(here - uOrigin, uUp)) * uInvUnit, b = vec2(dot(tail - uOrigin, uRight), dot(tail - uOrigin, uUp)) * uInvUnit;
+  vec3 ha = viewOf(here, 1. / uInvUnit), ta = viewOf(tail, 1. / uInvUnit);
+  // with perspective, none behind or right by the eye
+  if (uPersp > 0. && min(ha.z, ta.z) < -(1. - ${NEAR_SHARE.toFixed(3)}) / (uPersp * uInvUnit)) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec2 a = ha.xy, b = ta.xy;
   vec2 px;
   if (r1.z < 0.5) {
     vec2 along = b - a;
@@ -871,6 +938,7 @@ uniform sampler2D uDepthMap, uClouds, uWhere;
 uniform vec3 uDim, uRight, uUp, uFwd, uOrigin;
 uniform vec2 uHalf;
 uniform float uUnit, uDepth, uBase, uThick, uScale;
+${VIEW_GLSL}
 flat in vec2 vKind;
 flat in float vAlong;
 out vec4 color;
@@ -881,9 +949,12 @@ void main() {
   vec2 px = 1. / (uHalf * 2.);
   float cover = texture(uClouds, uv).a * 0.36 + (texture(uClouds, uv + vec2(px.x, 0.)).a + texture(uClouds, uv - vec2(px.x, 0.)).a + texture(uClouds, uv + vec2(0., px.y)).a + texture(uClouds, uv - vec2(0., px.y)).a) * 0.16;
   if (cover < 0.003) discard;
-  vec3 o = uOrigin + (uRight * (art.x - uHalf.x) + uUp * (art.y - uHalf.y)) * uUnit;
-  float a = (uBase + uThick * 1.15 - o.y) / uFwd.y, b = (uBase - uThick * 0.04 - o.y) / uFwd.y;
-  float from = min(a, b), to = max(a, b), front = from + texture(uWhere, uv).r * (to - from);
+  vec2 s = art - uHalf;
+  vec3 o = worldOf(s, 0., uUnit), way = sightOf(s);
+  float a = (uBase + uThick * 1.15 - o.y) / way.y, b = (uBase - uThick * 0.04 - o.y) / way.y;
+  float from = min(a, b), to = max(a, b);
+  if (uPersp > 0.) from = max(from, -uUnit / uPersp);
+  float front = from + texture(uWhere, uv).r * max(to - from, 0.);
   float reach = z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth;
   cover *= clamp((reach - front) / (uThick * 0.25) + 0.5, 0., 1.);
   // only where it is nearer than the cloud it is seen against, going into it over a little way
@@ -917,6 +988,10 @@ uniform vec4 uStandA[${MAX_STAND_INS}], uStandB[${MAX_STAND_INS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uUnit, uDepth;
 uniform vec2 uHalf;
+${VIEW_GLSL}
+// how wide an art pixel is in the world at the pixel being lit, and the way its line of sight runs (set first in main)
+float gPx;
+vec3 gWay;
 uniform vec3 uSunRight, uSunUp, uSunFwd, uSunWay, uSunColor, uAmbient, uSunAt;
 uniform float uSunUnit, uSunDepth, uSunHalf, uShade, uLive, uGlow;
 uniform int uLamps;
@@ -962,7 +1037,7 @@ float underCloud(vec3 w) {
   return 1. - uCloudAt.z * smoothstep(0., 0.4, over) * min(1., cell.g * 1.8);
 }
 float sunReaches(vec3 w, vec3 n) {
-  vec3 q = w + n * (uSunUnit * 2. + uUnit) - uSunAt;
+  vec3 q = w + n * (uSunUnit * 2. + gPx) - uSunAt;
   vec2 s = vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf;
   float z = dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 - 0.0006;
   ivec2 at = ivec2(floor(s));
@@ -978,7 +1053,7 @@ float sunReaches(vec3 w, vec3 n) {
 // the color the sun's light has left when it reaches a point through glass (white where no glass is in its way): each
 // pane keeps its own color's share, and a hollow thing is two panes
 vec3 throughGlass(vec3 w, vec3 n) {
-  vec3 q = w + n * (uSunUnit * 4. + uUnit) - uSunAt;
+  vec3 q = w + n * (uSunUnit * 4. + gPx) - uSunAt;
   float scale = float(textureSize(uSunGlass, 0).x) / (uSunHalf * 2.);
   ivec2 at = ivec2(floor((vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf) * scale));
   at = clamp(at, ivec2(0), textureSize(uSunGlass, 0) - 1);
@@ -1057,7 +1132,7 @@ vec3 beamsAlong(vec3 from, float until) {
     if (abs(through) < 0.05) continue;
     // a point's place in the beam: how far the light has come since the window, and where on the opening it came in
     // (all three change evenly along a line of sight, so two readings give the whole line)
-    vec3 p0 = from - c, p1 = p0 + uFwd;
+    vec3 p0 = from - c, p1 = p0 + gWay;
     float t0 = dot(p0, n) / through, t1 = dot(p1, n) / through;
     vec3 q0 = p0 - go * t0, q1 = p1 - go * t1;
     vec3 at0 = vec3(dot(q0, a), q0.y, t0), by = vec3(dot(q1, a), q1.y, t1) - at0;
@@ -1069,11 +1144,11 @@ vec3 beamsAlong(vec3 from, float until) {
       enter = max(enter, min(x, y)); leave = min(leave, max(x, y));
     }
     // and no lower than the floor it lands on
-    if (uFwd.y < -1e-4) leave = min(leave, (uWinHalf[i].z - from.y) / uFwd.y);
+    if (gWay.y < -1e-4) leave = min(leave, (uWinHalf[i].z - from.y) / gWay.y);
     if (leave <= enter) continue;
     float step = (leave - enter) / 10., lit = 0.;
     for (int k = 0; k < 10; k++) {
-      vec3 q = from + uFwd * (enter + (float(k) + 0.5 + bayerAt(uCell)) * step);
+      vec3 q = from + gWay * (enter + (float(k) + 0.5 + bayerAt(uCell)) * step);
       vec3 qs = q - uSunAt;
       ivec2 px = ivec2(floor(vec2(dot(qs, uSunRight), dot(qs, uSunUp)) / uSunUnit + uSunHalf));
       lit += texelFetch(uShadow, clamp(px, ivec2(0), ivec2(int(uSunHalf) * 2 - 1)), 0).r < dot(qs, uSunFwd) * uSunDepth * 0.5 + 0.5 ? 0. : 1.;
@@ -1084,19 +1159,18 @@ vec3 beamsAlong(vec3 from, float until) {
 }
 // Ground mist: how much of a pixel's line of sight, inside the scene's ball, runs under the mist's top
 float mistAlong(vec3 from, float until) {
-  float along = dot(from, uFwd), c = dot(from, from) - uAirReach * uAirReach, disc = along * along - c;
+  // (the line's way need not be of unit length: with perspective it goes one unit along the view a unit)
+  float ww = dot(gWay, gWay), along = dot(from, gWay) / ww, c = (dot(from, from) - uAirReach * uAirReach) / ww, disc = along * along - c;
   if (disc <= 0.) return 0.;
   float root = sqrt(disc), t0 = -along - root, t1 = min(-along + root, until);
+  if (uPersp > 0.) t0 = max(t0, -uUnit / uPersp);
   // the stretch of it under the top
-  if (uFwd.y < -1e-4) t0 = max(t0, (uMistTop - from.y) / uFwd.y);
-  else if (uFwd.y > 1e-4) t1 = min(t1, (uMistTop - from.y) / uFwd.y);
+  if (gWay.y < -1e-4) t0 = max(t0, (uMistTop - from.y) / gWay.y);
+  else if (gWay.y > 1e-4) t1 = min(t1, (uMistTop - from.y) / gWay.y);
   else if (from.y > uMistTop) return 0.;
-  return max(t1 - t0, 0.);
+  return max(t1 - t0, 0.) * sqrt(ww);
 }
-vec3 placeOf(ivec2 p, float depth) {
-  vec2 s = vec2(p) + 0.5 - uHalf;
-  return uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((depth * 2. - 1.) / uDepth);
-}
+vec3 placeOf(ivec2 p, float depth) { return worldOf(vec2(p) + 0.5 - uHalf, (depth * 2. - 1.) / uDepth, uUnit); }
 // how shut in a pixel is by what is drawn round it: eight looks at fixed places, so it holds still
 const ivec2 ROUND[8] = ivec2[8](ivec2(2, 0), ivec2(-2, 1), ivec2(1, 2), ivec2(-1, -2), ivec2(4, 3), ivec2(-3, 4), ivec2(-4, -3), ivec2(3, -4));
 float shutIn(ivec2 p, vec3 w, vec3 n) {
@@ -1109,7 +1183,7 @@ float shutIn(ivec2 p, vec3 w, vec3 n) {
     vec3 v = placeOf(q, z) - w;
     float l = length(v);
     // only what is close counts, and only as far as it stands over this pixel's own surface
-    sum += max(dot(n, v) / max(l, 1e-5) - 0.2, 0.) * smoothstep(uUnit * 14., uUnit * 5., l);
+    sum += max(dot(n, v) / max(l, 1e-5) - 0.2, 0.) * smoothstep(gPx * 14., gPx * 5., l);
   }
   return sum / 8.;
 }
@@ -1118,8 +1192,11 @@ void main() {
   float depth = texelFetch(uDepthMap, p, 0).r;
   vec3 beams = vec3(0.);
   vec2 s0 = gl_FragCoord.xy - uHalf;
-  vec3 eye = uOrigin + (uRight * s0.x + uUp * s0.y) * uUnit;
+  // the line of sight from the target's plane (eye), and how far along it this pixel's surface lies
+  vec3 eye = worldOf(s0, 0., uUnit);
+  gWay = sightOf(s0);
   float reach = depth >= 1. ? 1e4 : (depth * 2. - 1.) / uDepth;
+  gPx = pixelAt(depth >= 1. ? 0. : reach, uUnit);
   if (uLive > 0.5 && uShafts > 0. && uWindows > 0) beams = uSunColor * uShafts * beamsAlong(eye, reach);
   // a beam is seen against the backdrop too, where a line of sight passes through it and out the other side
   if (depth >= 1.) { color = vec4(1. - (1. - mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.))) * (1. - clamp(beams, 0., 1.)), 0.); return; }
@@ -1277,6 +1354,7 @@ float foamNoise(vec2 p) {
 uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
 uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
 uniform vec2 uHalf, uWaterCells;
+${VIEW_GLSL}
 uniform vec4 uWaterGrid;
 // a pool of lava (1) or potion (2) in place of water: its colors from cold to hot (or deep, own, second, froth), sRGB,
 // how much it glows, how curved its deepest hollow is, the light from all round and how bright what glows is drawn
@@ -1310,10 +1388,15 @@ void main() {
   vec4 lit = texelFetch(uLit, p, 0);
   color = lit;
   vec2 s = gl_FragCoord.xy - uHalf;
-  vec3 from = uOrigin + (uRight * s.x + uUp * s.y) * uUnit;
-  bool down = uFwd.y < -0.02;
-  float top = down ? (uWaterLevel - from.y) / uFwd.y : 0., bed = reachOf(p);
-  vec3 at = from + uFwd * top;
+  // this pixel's own line of sight (with perspective they fan out from the eye), from the target's plane
+  vec3 from = worldOf(s, 0., uUnit), way = sightOf(s), look = normalize(way);
+  bool down = way.y < -0.02;
+  float top = down ? (uWaterLevel - from.y) / way.y : 0., bed = reachOf(p);
+  // the water's surface must be in front of the eye
+  if (uPersp > 0. && top < -uUnit / uPersp) down = false;
+  vec3 at = from + way * top;
+  // how wide an art pixel is in the world where the line meets the surface
+  float px = pixelAt(top, uUnit);
   vec2 g = (at.xz - uWaterGrid.xy) / uWaterGrid.z;
   bool off = !down || bed <= top || any(lessThan(g, vec2(0.))) || any(greaterThanEqual(g, uWaterCells)) || texelFetch(uWet, ivec2(g), 0).r < 0.5;
   if (uMolten > 0) {
@@ -1325,7 +1408,7 @@ void main() {
     float hx = waterH(uv + vec2(e.x, 0.)) - waterH(uv - vec2(e.x, 0.)), hz = waterH(uv + vec2(0., e.y)) - waterH(uv - vec2(0., e.y));
     vec3 n = normalize(vec3(-hx, 2. * uWaterGrid.z / uRipple, -hz));
     // grain fixed on the pool, finer than a cell, so the crust is not one smooth color
-    float grain = foamNoise(at.xz / uWaterGrid.z * 2.7) - 0.5, fine = foamHash(floor(at.xz / max(uUnit, 1e-5)) + 0.5) - 0.5;
+    float grain = foamNoise(at.xz / uWaterGrid.z * 2.7) - 0.5, fine = foamHash(floor(at.xz / max(px, 1e-5)) + 0.5) - 0.5;
     vec3 own;
     float shine;
     if (uMolten == 1) {
@@ -1348,7 +1431,7 @@ void main() {
     float gain = uMolten == 1 ? max(uGlow, 1.) : mix(1., max(uGlow, 1.), 0.35);
     vec3 c = mix(own * light, own * gain, shine);
     // a glint off the molten skin where it tips the sun into the eye
-    c += uSunColor * pow(max(dot(reflect(uFwd, n), uSunWay), 0.), 120.) * 0.4 * (1. - shine);
+    c += uSunColor * pow(max(dot(reflect(look, n), uSunWay), 0.), 120.) * 0.4 * (1. - shine);
     // how much of it feeds the halo: a pool is wide, and all of it glowing at full blurred into a cloud of light
     color = vec4(toDisplay(c), shine * (uMolten == 1 ? 0.6 : 0.3));
     return;
@@ -1359,13 +1442,13 @@ void main() {
     // the water's color by how much of that stretch is water.
     float enter = -1e6, leave = bed;
     // between the water's level and its lowest bed
-    if (abs(uFwd.y) > 1e-4) {
-      float a = (uWaterLevel - from.y) / uFwd.y, b = (uWaterFloor - from.y) / uFwd.y;
+    if (abs(way.y) > 1e-4) {
+      float a = (uWaterLevel - from.y) / way.y, b = (uWaterFloor - from.y) / way.y;
       enter = max(enter, min(a, b)); leave = min(leave, max(a, b));
     } else if (from.y > uWaterLevel || from.y < uWaterFloor) return;
     vec2 lo = uWaterGrid.xy, hi = lo + uWaterCells * uWaterGrid.z;
     for (int k = 0; k < 2; k++) {
-      float o = k == 0 ? from.x : from.z, d = k == 0 ? uFwd.x : uFwd.z;
+      float o = k == 0 ? from.x : from.z, d = k == 0 ? way.x : way.z;
       if (abs(d) < 1e-5) { if (o < lo[k] || o > hi[k]) return; continue; }
       float a = (lo[k] - o) / d, b = (hi[k] - o) / d;
       enter = max(enter, min(a, b)); leave = min(leave, max(a, b));
@@ -1373,11 +1456,11 @@ void main() {
     if (leave <= enter) return;
     float step = (leave - enter) / 12., wet = 0.;
     for (int k = 0; k < 12; k++) {
-      vec3 q = from + uFwd * (enter + (float(k) + 0.5) * step);
+      vec3 q = from + way * (enter + (float(k) + 0.5) * step);
       ivec2 c = clamp(ivec2((q.xz - lo) / uWaterGrid.z), ivec2(0), ivec2(uWaterCells) - 1);
       if (texelFetch(uWet, c, 0).r > 0.5) wet += step;
     }
-    if (wet < 2. * uUnit) return;
+    if (wet < 2. * px) return;
     // water in a vessel is looked through sideways further than a pond is looked down into: it is taken as clearer
     float keep = exp(-uMurk * 0.15 * wet);
     vec3 c = toLinear(lit.rgb) * mix(uBody * 3.5, vec3(1.), keep) * keep + uBody * (1. - keep);
@@ -1390,30 +1473,30 @@ void main() {
   vec3 n = normalize(vec3(-hx, 2. * uWaterGrid.z / uRipple, -hz));
   float through = min(bed - top, 4.);
   // what is under, read a whole number of pixels aside by the ripple's slope and the water's depth
-  ivec2 aside = clamp(p + ivec2(round(vec2(dot(n, uRight), dot(n, uUp)) * uRefract * min(through / uUnit, 12.))), ivec2(0), most);
+  ivec2 aside = clamp(p + ivec2(round(vec2(dot(n, uRight), dot(n, uUp)) * uRefract * min(through / px, 12.))), ivec2(0), most);
   float bedThere = reachOf(aside);
   if (bedThere <= top) { aside = p; bedThere = bed; }
   through = min(bedThere - top, 4.);
   float keep = exp(-uMurk * through);
   vec3 under = toLinear(texelFetch(uLit, aside, 0).rgb) * mix(uBody * 3.5, vec3(1.), keep) * keep + uBody * (1. - keep);
   // the mirror: a walk from the surface along the mirrored line, looking for something drawn that stands in it
-  vec3 r = reflect(uFwd, n);
+  vec3 r = reflect(look, n);
   vec3 seen = mix(uSkyLow, uSkyUp, clamp(r.y, 0., 1.));
   for (int i = 1; i <= 40; i++) {
-    vec3 q = at + r * (float(i) * 2.5 * uUnit) - uOrigin;
-    ivec2 px = ivec2(floor(vec2(dot(q, uRight), dot(q, uUp)) / uUnit + uHalf));
-    if (px.x < 0 || px.y < 0 || px.x > most.x || px.y > most.y) break;
-    float there = reachOf(px), here = dot(q, uFwd);
-    if (there < here && here - there < 10. * uUnit && there < 1e5) { seen = toLinear(texelFetch(uLit, px, 0).rgb); break; }
+    vec3 v = viewOf(at + r * (float(i) * 2.5 * px), uUnit);
+    ivec2 q = ivec2(floor(v.xy + uHalf));
+    if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y || (uPersp > 0. && v.z < -uUnit / uPersp)) break;
+    float there = reachOf(q), here = v.z;
+    if (there < here && here - there < 10. * pixelAt(here, uUnit) && there < 1e5) { seen = toLinear(texelFetch(uLit, q, 0).rgb); break; }
   }
-  float glance = 1. - max(dot(n, -uFwd), 0.);
+  float glance = 1. - max(dot(n, -look), 0.);
   float mirror = clamp((0.03 + 0.97 * glance * glance * glance * glance * glance) * uMirror, 0., 0.9);
   vec3 c = mix(under, seen, mirror);
   // the sun's glint where the surface tips the mirrored line onto it
   c += uSunColor * pow(max(dot(r, uSunWay), 0.), 260.) * 2.;
   // foam where the water is shallow against a bank or a stone, coming and going with the ripples
   if (uFoam > 0.) {
-    float deep = (bed - top) * -uFwd.y;
+    float deep = (bed - top) * -way.y;
     float edge = 1. - smoothstep(0., uFoam * (1. + clamp(h / max(uFoam, 1e-4) * 4., -0.6, 1.5)), deep);
     c = mix(c, vec3(0.86, 0.92, 0.94), edge * 0.7);
   }
@@ -1441,7 +1524,11 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uPaint, uFacing, uIds, uDepthMap;
-uniform float uUnit, uDepth, uCreaseCos, uOwn, uEngrave, uKeep, uWeight;
+uniform float uUnit, uDepth, uCreaseCos, uOwn, uEngrave, uKeep, uWeight, uPersp;
+// the haze (the light pass's): how strong, where it starts and is whole along the view, and how far past the target's
+// plane the picture's own plane is; a line fades into it as what it is drawn on does
+uniform float uHazeOn, uHazeShift;
+uniform vec2 uHazeRange;
 uniform vec4 uStrength;
 uniform vec3 uInk, uPen, uPaper;
 uniform vec2 uHalf;
@@ -1472,7 +1559,7 @@ void main() {
   if ((flags & ${FLAG.noOutline}) != 0) return;
   int part = int(id.r * 255. + 0.5) | (int(id.g * 255. + 0.5) << 8);
   vec3 n = normalize(texelFetch(uFacing, p, 0).xyz * 2. - 1.);
-  float step = 4. * uUnit * uDepth, mine = uStrength.w > 0. ? lightAt(p) : 0., line = 0.;
+  float step = 4. * max(uUnit + uPersp * (z * 2. - 1.) / uDepth, uUnit * 1e-3) * uDepth, mine = uStrength.w > 0. ? lightAt(p) : 0., line = 0.;
   for (int i = 0; i < 4; i++) {
     ivec2 d = ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0);
     ivec2 q = p + d, o = clamp(p - d, ivec2(0), most);
@@ -1495,6 +1582,7 @@ void main() {
     // a shadow's edge, on the dark side: a clear step down in light where the paint and the facing are the same
     if (uStrength.w > 0.) { float there = lightAt(q); if (mine < there * 0.72 && there - mine > 0.12 && dot(n, normalize(texelFetch(uFacing, q, 0).xyz * 2. - 1.)) > 0.9) line = max(line, uStrength.w); }
   }
+  if (uHazeOn > 0.) line *= 1. - uHazeOn * smoothstep(uHazeRange.x, uHazeRange.y, (z * 2. - 1.) / uDepth + uHazeShift);
   if (line <= 0.) return;
   color = vec4(mix(lit.rgb, uOwn > 0.5 ? lit.rgb * vec3(0.3, 0.28, 0.36) : uInk, line), lit.a);
 }`
@@ -1507,13 +1595,13 @@ precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uDepthMap;
 uniform vec2 uWay, uHalf;
-uniform float uReach, uSoft, uStrength, uGrain, uUnit, uDepth;
+uniform float uReach, uSoft, uStrength, uGrain, uUnit, uDepth, uPersp;
 uniform ivec2 uCell;
 out vec4 color;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), most = ivec2(uHalf * 2.) - 1;
   vec4 lit = texelFetch(uLit, p, 0);
-  float z = texelFetch(uDepthMap, p, 0).r, gap = 3. * uUnit * uDepth, shade = 0.;
+  float z = texelFetch(uDepthMap, p, 0).r, gap = 3. * max(uUnit + uPersp * (z * 2. - 1.) / uDepth, uUnit * 1e-3) * uDepth, shade = 0.;
   int n = int(min(uReach, 16.));
   for (int k = 1; k <= n; k++) {
     ivec2 q = p + ivec2(round(uWay * float(k)));
@@ -1544,6 +1632,7 @@ uniform float uWaterLevel, uSide;
 uniform vec3 uRight, uUp, uFwd, uOrigin, uTop, uBottom, uSunWay, uSunColor, uAmbient;
 uniform float uUnit, uDepth, uBend, uRim, uShine, uTint;
 uniform vec2 uHalf;
+${VIEW_GLSL}
 uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
@@ -1558,9 +1647,11 @@ void main() {
   if (z >= 1.) return;
   vec4 paint = texelFetch(uPaint, p, 0), facing = texelFetch(uFacing, p, 0);
   vec3 n = normalize(facing.xyz * 2. - 1.), tint = toLinear(paint.rgb);
-  float see = paint.a, cosv = max(dot(n, -uFwd), 0.), glance = 1. - cosv;
   vec2 s = vec2(p) + 0.5 - uHalf;
-  vec3 w = uOrigin + (uRight * s.x + uUp * s.y) * uUnit + uFwd * ((z * 2. - 1.) / uDepth);
+  vec3 look = normalize(sightOf(s));
+  float see = paint.a, cosv = max(dot(n, -look), 0.), glance = 1. - cosv;
+  float along = (z * 2. - 1.) / uDepth;
+  vec3 w = worldOf(s, along, uUnit);
   // glass under the water is laid on before the water is, glass over it after: this pass draws one side or the other
   if (uSide != 0.) {
     vec2 g = (w.xz - uWaterGrid.xy) / uWaterGrid.z;
@@ -1574,7 +1665,7 @@ void main() {
   // the glass's own color: the line runs through more of it at a slant
   float body = clamp((1. - see) * (1. + glance * 1.5) * uTint, 0., 1.);
   vec3 light = uAmbient * (0.75 + 0.25 * n.y) + uSunColor * max(dot(n, uSunWay), 0.) * 0.6;
-  vec3 r = reflect(uFwd, n);
+  vec3 r = reflect(look, n);
   vec3 glint = uSunColor * pow(max(dot(r, uSunWay), 0.), 90.) * 1.5;
   for (int i = 0; i < uLamps; i++) {
     vec3 to = uLampAt[i].xyz - w;
@@ -1596,7 +1687,7 @@ void main() {
       ivec2 d = ivec2(i == 0 ? 1 : i == 1 ? -1 : 0, i == 2 ? 1 : i == 3 ? -1 : 0), q = p + d, q2 = clamp(q + d, ivec2(0), most);
       if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y) continue;
       // the glass ends here only if it is gone two pixels on as well: a one-pixel gap between discs is not an edge
-      float there = texelFetch(uGlassDepth, q, 0).r, beyond = texelFetch(uGlassDepth, q2, 0).r, far = z + 5. * uUnit * uDepth;
+      float there = texelFetch(uGlassDepth, q, 0).r, beyond = texelFetch(uGlassDepth, q2, 0).r, far = z + 5. * pixelAt(along, uUnit) * uDepth;
       if ((there >= 1. || there > far) && (beyond >= 1. || beyond > far)) edge = 1.;
     }
     c += (tint * 0.5 + 0.2) * light * edge * uRim;
@@ -1618,6 +1709,7 @@ layout(location = 0) in vec2 corner;
 uniform vec3 uRight, uUp, uFwd, uOrigin, uBoxMin, uBoxSpan;
 uniform float uInvUnit, uDepth, uTime, uSnow;
 uniform vec2 uHalf, uWind;
+${VIEW_GLSL}
 float hash(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
 void main() {
   float i = float(gl_InstanceID);
@@ -1630,7 +1722,9 @@ void main() {
   // a flake wanders a little as it comes down
   at.xz += uSnow * 0.02 * uBoxSpan.y * vec2(sin(uTime * 1.3 + i), cos(uTime * 1.1 + i * 1.9));
   vec3 tail = at - way * mix(uBoxSpan.y * 0.05, 0., uSnow);
-  vec2 a = vec2(dot(at - uOrigin, uRight), dot(at - uOrigin, uUp)) * uInvUnit, b = vec2(dot(tail - uOrigin, uRight), dot(tail - uOrigin, uUp)) * uInvUnit;
+  vec3 ha = viewOf(at, 1. / uInvUnit), ta = viewOf(tail, 1. / uInvUnit);
+  if (uPersp > 0. && min(ha.z, ta.z) < -(1. - ${NEAR_SHARE.toFixed(3)}) / (uPersp * uInvUnit)) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec2 a = ha.xy, b = ta.xy;
   vec2 along = b - a;
   float l = length(along);
   vec2 dir = l > 1e-4 ? along / l : vec2(0., 1.), side = vec2(-dir.y, dir.x);
@@ -2264,7 +2358,7 @@ export class SurfelView {
    * what lies behind that layer; `sun` draws every glass surfel that faces the view, for the sun's own map of glass.
    * `whole` poses with nothing taken away for the view's sake.
    */
-  private surfels(width: number, height: number, origin: readonly number[], b: Basis, unit: number, depth: number, reach: number, { behind, whole = false, peel, sun = false, paintCell = 0 }: { behind?: WebGLTexture; whole?: boolean; peel?: WebGLTexture; sun?: boolean; paintCell?: number } = {}) {
+  private surfels(width: number, height: number, origin: readonly number[], b: Basis, unit: number, depth: number, reach: number, { behind, whole = false, peel, sun = false, paintCell = 0, persp = 0 }: { behind?: WebGLTexture; whole?: boolean; peel?: WebGLTexture; sun?: boolean; paintCell?: number; persp?: number } = {}) {
     const gl = this.gl, p = this.surfel
     gl.viewport(0, 0, width, height)
     gl.disable(gl.BLEND)
@@ -2323,6 +2417,7 @@ export class SurfelView {
     gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
     gl.uniform3fv(this.u(p, 'uOrigin'), origin)
     gl.uniform1f(this.u(p, 'uInvUnit'), 1 / unit)
+    gl.uniform1f(this.u(p, 'uPersp'), persp)
     gl.uniform1f(this.u(p, 'uDepth'), depth)
     // glass discs reach a little further, so no gaps open between them on a curved wall
     gl.uniform1f(this.u(p, 'uReach'), glass ? reach * 1.3 : reach)
@@ -2343,9 +2438,10 @@ export class SurfelView {
     const sc = f.screen, big = sc ? sc.scale : f.clouds ? Math.max(1, Math.round(f.clouds.scale)) : 1, across = width * big, down = height * big
     if (this.canvas.width !== across || this.canvas.height !== down) { this.canvas.width = across; this.canvas.height = down }
     this.sized(width, height)
-    // everything lies within the cut's reach of the world's origin
+    // everything lies within the cut's reach of the world's origin (and with perspective, the eye stands its distance back)
+    const persp = f.persp ?? 0
     const far = this.reach * 1.5 + 1
-    const depth = 1 / (far + Math.hypot(origin[0], origin[1], origin[2]))
+    const depth = 1 / (far + Math.hypot(origin[0], origin[1], origin[2]) + (persp > 0 ? unit / persp : 0))
     const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunUnit = ((this.sunReach || this.reach) * 2.1) / SHADOW_SIZE, sunDepth = 1 / far
     // the sun's map about a point moved onto whole texels of its own, so its shadows stay put as that point moves
     const sunAt = lighting?.sunAt ? onTexels(lighting.sunAt, sun, sunUnit) : [0, 0, 0]
@@ -2365,21 +2461,21 @@ export class SurfelView {
     this.stroke = f.strokes
     this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
     this.settle = f.settle ?? 0
-    this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
+    this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell, persp })
     this.settle = 0
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
     // the layers of glass drawn this frame, nearest first: each the nearest glass behind the one before
     const layers = [this.pane]
     if (glass) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.pane.fbo)
-      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, paintCell })
+      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, paintCell, persp })
       const more = [this.pane2, this.pane3, this.pane4]
       for (let k = 0; k < more.length; k++) {
         // a layer past the second only while the one before it held glass when last asked
         if (k > 0 && !this.layerHeld[k - 1]) break
         gl.bindFramebuffer(gl.FRAMEBUFFER, more[k].fbo)
         const q = this.askLayer(k)
-        this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, peel: layers[layers.length - 1].depth, paintCell })
+        this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, peel: layers[layers.length - 1].depth, paintCell, persp })
         if (q) gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE)
         layers.push(more[k])
       }
@@ -2400,6 +2496,7 @@ export class SurfelView {
     gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
     gl.uniform3fv(this.u(p, 'uOrigin'), origin)
     gl.uniform1f(this.u(p, 'uUnit'), unit)
+    gl.uniform1f(this.u(p, 'uPersp'), persp)
     gl.uniform1f(this.u(p, 'uDepth'), depth)
     gl.uniform2f(this.u(p, 'uHalf'), width / 2, height / 2)
     gl.uniform3fv(this.u(p, 'uTop'), f.sky[0])
@@ -2531,6 +2628,7 @@ export class SurfelView {
         gl.uniform3fv(this.u(gp, 'uFwd'), b.fwd)
         gl.uniform3fv(this.u(gp, 'uOrigin'), origin)
         gl.uniform1f(this.u(gp, 'uUnit'), unit)
+        gl.uniform1f(this.u(gp, 'uPersp'), persp)
         gl.uniform1f(this.u(gp, 'uDepth'), depth)
         gl.uniform2f(this.u(gp, 'uHalf'), width / 2, height / 2)
         gl.uniform3fv(this.u(gp, 'uTop'), f.sky[0])
@@ -2643,6 +2741,7 @@ export class SurfelView {
         gl.uniform1i(this.u(ip, name), i)
       }
       gl.uniform1f(this.u(ip, 'uUnit'), unit)
+      gl.uniform1f(this.u(ip, 'uPersp'), persp)
       gl.uniform1f(this.u(ip, 'uDepth'), depth)
       gl.uniform2f(this.u(ip, 'uHalf'), width / 2, height / 2)
       gl.uniform4f(this.u(ip, 'uStrength'), ln?.outline ?? 0, ln?.creases ?? 0, ln?.parts ?? 0, lighting ? ln?.shadows ?? 0 : 0)
@@ -2656,6 +2755,10 @@ export class SurfelView {
       gl.uniform3fv(this.u(ip, 'uPaper'), eg ? eg.paper.slice(0, 3) : [1, 1, 1])
       gl.uniform1f(this.u(ip, 'uKeep'), eg?.color ?? 0)
       gl.uniform1f(this.u(ip, 'uWeight'), eg?.weight ?? 1)
+      const hz = lighting?.haze
+      gl.uniform1f(this.u(ip, 'uHazeOn'), hz && hz.to > hz.from ? 1 : 0)
+      gl.uniform2f(this.u(ip, 'uHazeRange'), hz?.from ?? 0, hz?.to ?? 1)
+      gl.uniform1f(this.u(ip, 'uHazeShift'), (origin[0] * b.fwd[0] + origin[1] * b.fwd[1] + origin[2] * b.fwd[2]) - (hz?.at ?? 0))
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       lit = to
       }
@@ -2681,6 +2784,7 @@ export class SurfelView {
       gl.uniform1f(this.u(cp, 'uStrength'), co.strength)
       gl.uniform1f(this.u(cp, 'uGrain'), co.grain)
       gl.uniform1f(this.u(cp, 'uUnit'), unit)
+      gl.uniform1f(this.u(cp, 'uPersp'), persp)
       gl.uniform1f(this.u(cp, 'uDepth'), depth)
       gl.uniform2i(this.u(cp, 'uCell'), corner[0], corner[1])
       gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -2704,6 +2808,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(wp, 'uFwd'), b.fwd)
       gl.uniform3fv(this.u(wp, 'uOrigin'), origin)
       gl.uniform1f(this.u(wp, 'uUnit'), unit)
+      gl.uniform1f(this.u(wp, 'uPersp'), persp)
       gl.uniform1f(this.u(wp, 'uDepth'), depth)
       gl.uniform2f(this.u(wp, 'uHalf'), width / 2, height / 2)
       gl.uniform4f(this.u(wp, 'uWaterGrid'), w.x0, w.z0, w.cell, 0)
@@ -2761,6 +2866,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(lp, 'uFwd'), b.fwd)
       gl.uniform3fv(this.u(lp, 'uOrigin'), origin)
       gl.uniform1f(this.u(lp, 'uInvUnit'), 1 / unit)
+      gl.uniform1f(this.u(lp, 'uPersp'), persp)
       gl.uniform1f(this.u(lp, 'uDepth'), depth)
       gl.uniform1f(this.u(lp, 'uReach'), f.reach)
       gl.uniform2f(this.u(lp, 'uHalf'), width / 2, height / 2)
@@ -2811,6 +2917,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(cp, 'uFwd'), b.fwd)
       gl.uniform3fv(this.u(cp, 'uOrigin'), origin)
       gl.uniform1f(this.u(cp, 'uUnit'), unit)
+      gl.uniform1f(this.u(cp, 'uPersp'), persp)
       gl.uniform2f(this.u(cp, 'uHalf'), width / 2, height / 2)
       gl.uniform4f(this.u(cp, 'uBox'), sky.at[0], sky.at[1], sky.half, 0)
       gl.uniform1f(this.u(cp, 'uLevel'), sky.level)
@@ -2855,6 +2962,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(fp, 'uFwd'), b.fwd)
       gl.uniform3fv(this.u(fp, 'uOrigin'), origin)
       gl.uniform1f(this.u(fp, 'uInvUnit'), 1 / unit)
+      gl.uniform1f(this.u(fp, 'uPersp'), persp)
       gl.uniform1f(this.u(fp, 'uDepth'), depth)
       gl.uniform2f(this.u(fp, 'uHalf'), width / 2, height / 2)
       gl.uniform3fv(this.u(fp, 'uDim'), lighting ? [0, 1, 2].map((k) => Math.min(1, Math.max(0, (lighting.ambient[k] + 0.5 * lighting.sunColor[k]) * 1.6)) ** (1 / 2.2)) : [1, 1, 1])
@@ -2884,6 +2992,7 @@ export class SurfelView {
       gl.uniform3fv(this.u(fp, 'uBoxMin'), min)
       gl.uniform3fv(this.u(fp, 'uBoxSpan'), span)
       gl.uniform1f(this.u(fp, 'uInvUnit'), 1 / unit)
+      gl.uniform1f(this.u(fp, 'uPersp'), persp)
       gl.uniform1f(this.u(fp, 'uDepth'), depth)
       gl.uniform2f(this.u(fp, 'uHalf'), width / 2, height / 2)
       gl.uniform2fv(this.u(fp, 'uWind'), f.fall.wind)
@@ -2960,6 +3069,7 @@ export class SurfelView {
         gl.uniform3fv(this.u(op, 'uFwd'), b.fwd)
         gl.uniform3fv(this.u(op, 'uOrigin'), origin)
         gl.uniform1f(this.u(op, 'uUnit'), unit)
+        gl.uniform1f(this.u(op, 'uPersp'), persp)
         gl.uniform1f(this.u(op, 'uDepth'), depth)
         gl.uniform2f(this.u(op, 'uHalf'), width / 2, height / 2)
         gl.uniform1f(this.u(op, 'uBase'), sky.base)
@@ -2985,6 +3095,7 @@ export class SurfelView {
           gl.uniform3fv(this.u(fo, 'uOrigin'), origin)
           gl.uniform1f(this.u(fo, 'uInvUnit'), 1 / unit)
           gl.uniform1f(this.u(fo, 'uUnit'), unit)
+          gl.uniform1f(this.u(fo, 'uPersp'), persp)
           gl.uniform1f(this.u(fo, 'uDepth'), depth)
           gl.uniform2f(this.u(fo, 'uHalf'), width / 2, height / 2)
           gl.uniform1f(this.u(fo, 'uBase'), sky.base)
@@ -3056,6 +3167,7 @@ export class SurfelView {
     gl.uniform3fv(this.u(sp, 'uUp'), b.up)
     gl.uniform3fv(this.u(sp, 'uFwd'), b.fwd)
     gl.uniform1f(this.u(sp, 'uUnit'), unit)
+    gl.uniform1f(this.u(sp, 'uPersp'), persp)
     gl.uniform1f(this.u(sp, 'uDepth'), depth)
     gl.uniform1f(this.u(sp, 'uReach'), this.reach)
     gl.drawArrays(gl.TRIANGLES, 0, 3)

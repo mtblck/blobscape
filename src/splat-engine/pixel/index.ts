@@ -24,7 +24,7 @@ export { cutPixelScene, pixelSceneBuffers, type PixelCutOptions, type PixelCutSo
 export { cutPixelCreature, morphTargetWeights, MAX_PIXEL_MORPH_TARGETS, type PixelCreature, type PixelCreatureOptions, type PixelFloor } from './creature.ts'
 export { joinPixelScenes, type JoinedScene } from './join.ts'
 export { placePixelScene } from './place.ts'
-export { basisOf, eyeOf, panned, pixelOf, snapped, turnStep, type Basis, type IsoView, type Vec3 } from './camera.ts'
+export { basisOf, eyeOf, panned, perspectiveOf, pixelOf, projectView, sightOf, snapped, turnStep, unprojectView, type Basis, type IsoView, type Perspective, type Vec3 } from './camera.ts'
 export { ENGRAVINGS } from './renderer.ts'
 export type { PixelCutoutLook, EngravingLook, PixelGlassLook, StrokeLook, PixelLamp, LineLook, PixelWaterLook, WindowBeam } from './renderer.ts'
 export type { Rgb } from '../../splat-core/pixel.ts'

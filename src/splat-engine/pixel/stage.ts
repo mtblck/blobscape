@@ -1,12 +1,12 @@
 import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
 import { FALL_ROOM, Fall, FallLoop } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
-import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
+import { basisOf, panned, perspectiveOf, projectView, sightOf, snapped, turnStep, unprojectView, type Basis, type IsoView, type Vec3 } from './camera.ts'
 import type { Rgb } from '../../splat-core/pixel.ts'
 import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
+import { KIND, MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
 import { SKIN_FLOATS, morphTargetWeights, skinnedSurfel } from './creature.ts'
@@ -48,6 +48,13 @@ export interface PixelPlayer {
    * the view stays where it is put.
    */
   target?(t: number): Vec3
+  /**
+   * The view itself for a player that steers it (a chase view behind a walker): asked each frame right after `pose` (and
+   * `target`), and whatever it gives is laid on the view: where it looks, from which way, and with perspective its field
+   * of view and how far back the eye stands. A `target` here is followed as `target`'s is. Left out, the view stays where
+   * it is put.
+   */
+  camera?(t: number): Partial<PixelView> | undefined
 }
 
 /** The light a stage works out for each art pixel. Every field has a default; `setLight` takes any of them. */
@@ -152,6 +159,20 @@ export interface PixelView {
   elevation: number
   /** How far it is zoomed in: 1 as the scene starts, 2 for twice as close. */
   zoom: number
+  /**
+   * Perspective: the field of view up the picture, in degrees; left out or 0, the view is flat (every line of sight runs
+   * the same way, and the picture is snapped to whole art pixels so still things never shimmer). With perspective nothing
+   * is snapped (it cannot hold still under an eye that moves), so fine detail shimmers as the view moves; a pattern laid
+   * by pixel (the dither) is laid on the picture, not on the world. Discs keep their reach in their own standard
+   * deviations and are never drawn under a pixel wide, as in a flat view; a disc very near the eye is not drawn.
+   */
+  fov?: number
+  /**
+   * With perspective, how far the eye stands back from `target`, in the scene's units (`zoom` narrows the field of view
+   * and leaves the eye where it is: twice the zoom, half the picture's height at the target). Left out, as far as makes
+   * the picture's height at the target the player's own `view.height` at zoom 1. A flat view does not use it.
+   */
+  distance?: number
 }
 
 /** What a stage says about the scene on show and the picture it last drew. */
@@ -174,8 +195,10 @@ export interface PixelInfo {
   art: [number, number]
   /** The world units one art pixel covers. */
   unit: number
-  /** The part of an art pixel the finished picture is slid by, across and up. */
+  /** The part of an art pixel the finished picture is slid by, across and up (none with perspective). */
   shift: [number, number]
+  /** With perspective, how far the eye stood from the view's target when last drawn, in the scene's units; 0 for a flat view. */
+  distance: number
   /** Frames drawn a second while playing. */
   fps: number
 }
@@ -198,6 +221,11 @@ export const DEFAULT_PIXEL_LOOK: PixelStageLook = {
 
 /** What lies on the scene is read afresh once in this many frames while nothing changed it (it only rides the bones it lies on). */
 const LIES_EVERY = 4
+/**
+ * With perspective the sun's shadow map is laid about a point this share of its reach ahead of the view's target along
+ * the ground: a view with perspective sees further off in front than behind.
+ */
+const SUN_AHEAD = 0.45
 /** How many times its own color a glowing thing is drawn. */
 const GLOW = 1.6
 /** Raindrops a second that ring the water when the most rain falls, and the most streaks and flakes in the air. */
@@ -324,7 +352,7 @@ export class PixelStage {
   private lastDrawn = performance.now()
   private frames = 0
   private since = performance.now()
-  private state: PixelInfo = { surfels: 0, loose: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
+  private state: PixelInfo = { surfels: 0, loose: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], distance: 0, fps: 0 }
   private extras: LooseActor[] = []
   private looseEnds = new Map<LooseActor, number>()
   private changed = new Set<LooseActor>()
@@ -342,6 +370,8 @@ export class PixelStage {
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
   private sunAt: Vec3 | undefined
+  // the view the picture was last drawn through, for what is laid over it and for taps
+  private drawn: { origin: Vec3; b: Basis; unit: number; persp: number; distance: number } = { origin: [0, 0, 0], b: basisOf(0, 30), unit: 1, persp: 0, distance: 0 }
   private loose = new Float32Array(0)
   private hostLights: PixelLamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
@@ -673,25 +703,32 @@ export class PixelStage {
 
   /** Lands a drop on the scene's water where a point of the page (client coordinates) looks at it. */
   drop(clientX: number, clientY: number) {
-    const w = this.scene?.water, el = this.canvas.parentElement
-    if (!w || !el) return
-    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
-    if (b.fwd[1] > -0.02) return
-    const across = (clientX - r.left - r.width / 2) / px, up = -(clientY - r.top - r.height / 2) / px
-    const from = [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit)
-    const t = (w.level - from[1]) / b.fwd[1]
-    this.drops.push({ x: from[0] + b.fwd[0] * t, z: from[2] + b.fwd[2] * t, r: w.splash.r * 1.6, depth: w.splash.depth * 2 })
+    const w = this.scene?.water, ray = this.rayAt(clientX, clientY)
+    if (!w || !ray) return
+    const { origin: from, dir } = ray
+    if (dir[1] > -0.02) return
+    const t = (w.level - from[1]) / dir[1]
+    // (with perspective the ray starts at the eye: the water must be in front of it)
+    if (this.drawn.persp > 0 && t < 0) return
+    this.drops.push({ x: from[0] + dir[0] * t, z: from[2] + dir[2] * t, r: w.splash.r * 1.6, depth: w.splash.depth * 2 })
   }
 
   /**
-   * The line of sight under a point of the page (client coordinates): a point on it at the view's target's depth and
-   * the way the view looks. The view has no perspective, so every pixel's line runs the same way.
+   * The line of sight under a point of the page (client coordinates), as a point on it and the way it runs (of unit
+   * length). In a flat view every pixel's line runs the view's own way and the point is at the view's target's depth;
+   * with perspective (`PixelView.fov`) the point is the eye, and each pixel's line runs its own way from it.
    */
   rayAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | undefined {
     const el = this.canvas.parentElement
     if (!el || !this.player) return undefined
-    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
+    const r = el.getBoundingClientRect(), px = this.pixel()
     const across = (clientX - r.left - r.width / 2) / px, up = -(clientY - r.top - r.height / 2) / px
+    const dv = this.drawn
+    if (dv.persp > 0) {
+      const way = sightOf([across, up], dv.b, dv.persp), l = Math.hypot(way[0], way[1], way[2])
+      return { origin: unprojectView([across, up], -dv.distance, dv.origin, dv.b, dv.unit, dv.persp), dir: way.map((c) => c / l) as Vec3 }
+    }
+    const b = basisOf(this.at.azimuth, this.at.elevation)
     return { origin: [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit) as Vec3, dir: [...b.fwd] as Vec3 }
   }
 
@@ -699,15 +736,22 @@ export class PixelStage {
   screenAt(p: readonly number[]): { x: number; y: number } | undefined {
     const el = this.canvas.parentElement
     if (!el || !this.player) return undefined
-    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
+    const r = el.getBoundingClientRect(), px = this.pixel(), dv = this.drawn
+    if (dv.persp > 0) {
+      // with perspective, by the view it was last drawn through; nothing for a point behind the eye
+      const [x, y, along] = projectView(p, dv.origin, dv.b, dv.unit, dv.persp)
+      if (along <= -dv.distance * 0.99) return undefined
+      return { x: r.left + r.width / 2 + x * px, y: r.top + r.height / 2 - y * px }
+    }
+    const b = basisOf(this.at.azimuth, this.at.elevation)
     const d = [0, 1, 2].map((i) => p[i] - this.at.target[i])
     const dot = (v: readonly number[]) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
     return { x: r.left + r.width / 2 + (dot(b.right) / this.state.unit) * px, y: r.top + r.height / 2 - (dot(b.up) / this.state.unit) * px }
   }
 
   /**
-   * What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through,
-   * as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,
+   * What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through
+   * (meeting the disc's own plane within its reach, or a cube's face within its square), as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,
    * `joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.
    */
   pick(clientX: number, clientY: number): { part: number; bone: number; at: Vec3 } | undefined {
@@ -720,7 +764,7 @@ export class PixelStage {
     for (let k = 0; k < scene.solid; k++) {
       const s = k * SURFEL_FLOATS, b = (d[s + 3] % 256) * 16
       let bone = d[s + 3] % 256
-      let cx: number, cy: number, cz: number, r: number
+      let cx: number, cy: number, cz: number, u: number[], v: number[]
       if (skin) {
         // a creature's surfel, where its four bones and its morphs put it
         const at = skinnedSurfel(d, skin, k, m, morph)
@@ -728,19 +772,26 @@ export class PixelStage {
         const q = k * SKIN_FLOATS, w = [1 - skin[q + 4] - skin[q + 5] - skin[q + 6], skin[q + 4], skin[q + 5], skin[q + 6]]
         bone = skin[q + w.indexOf(Math.max(...w))]
         cx = at.center[0] - o[0]; cy = at.center[1] - o[1]; cz = at.center[2] - o[2]
-        r = Math.max(Math.hypot(at.u[0], at.u[1], at.u[2]), Math.hypot(at.v[0], at.v[1], at.v[2])) * reach
+        u = at.u; v = at.v
       } else {
         const x = d[s], y = d[s + 1], z = d[s + 2]
         cx = m[b] * x + m[b + 4] * y + m[b + 8] * z + m[b + 12] - o[0]; cy = m[b + 1] * x + m[b + 5] * y + m[b + 9] * z + m[b + 13] - o[1]; cz = m[b + 2] * x + m[b + 6] * y + m[b + 10] * z + m[b + 14] - o[2]
-        // as far as its longer axis reaches where its bone has sized it (a bone sized to nothing hides its surfels)
-        r = Math.hypot(d[s + 4], d[s + 5], d[s + 6]) * Math.hypot(m[b], m[b + 1], m[b + 2]) * reach
+        // its two axes where its bone has turned and sized them (a bone sized to nothing hides its surfels)
+        const ax = (k0: number) => [0, 1, 2].map((i) => m[b + i] * d[k0] + m[b + 4 + i] * d[k0 + 1] + m[b + 8 + i] * d[k0 + 2])
+        u = ax(s + 4); v = ax(s + 8)
       }
-      const along = cx * f[0] + cy * f[1] + cz * f[2]
-      if (along >= best) continue
-      const px = cx - f[0] * along, py = cy - f[1] * along, pz = cz - f[2] * along
-      if (px * px + py * py + pz * pz > r * r) continue
+      // where the line meets the disc's own plane, and whether that is within its reach (a cube's face: within its square)
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      const fn = f[0] * n[0] + f[1] * n[1] + f[2] * n[2], nn = Math.hypot(n[0], n[1], n[2])
+      if (!(nn > 0) || Math.abs(fn) < 1e-6 * nn) continue
+      const along = (cx * n[0] + cy * n[1] + cz * n[2]) / fn
+      // (with perspective the line starts at the eye: nothing behind it)
+      if (along >= best || (along < 0 && this.drawn.persp > 0)) continue
+      const q = [f[0] * along - cx, f[1] * along - cy, f[2] * along - cz]
+      const a = (q[0] * u[0] + q[1] * u[1] + q[2] * u[2]) / (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]), c = (q[0] * v[0] + q[1] * v[1] + q[2] * v[2]) / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+      if ((d[s + 12] & 15) === KIND.face ? Math.max(Math.abs(a), Math.abs(c)) > 1 : a * a + c * c > reach * reach) continue
       best = along
-      hit = { part: d[s + 11] % MAX_IDS, bone, at: [cx + o[0], cy + o[1], cz + o[2]] }
+      hit = { part: d[s + 11] % MAX_IDS, bone, at: [f[0] * along + o[0], f[1] * along + o[1], f[2] * along + o[2]] }
     }
     return hit
   }
@@ -835,7 +886,6 @@ export class PixelStage {
     // an art pixel is a whole number of device pixels
     const px = this.pixel()
     const w = Math.ceil(el.clientWidth / px) + 2, h = Math.ceil(el.clientHeight / px) + 2
-    const unit = p.view.height / (el.clientHeight / px) / this.at.zoom
     const sk = this.skeleton, now = performance.now()
     // paused, the scene holds the moment it was last drawn at
     const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : this.last)
@@ -844,15 +894,28 @@ export class PixelStage {
     const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
     // the scene is posed before the view is placed, so a view that follows something sees it where it is this frame
     if (sk) p.pose(sk, t)
-    const follow = p.target?.(t)
+    let follow = p.target?.(t)
+    const steered = p.camera?.(t)
+    if (steered) { Object.assign(this.at, steered); if (steered.target) { this.at.target = [...steered.target] as Vec3; follow = this.at.target } }
     if (follow) this.at.target = [follow[0], follow[1], follow[2]]
+    // with perspective the eye stands back from the target, and zooming in narrows the field of view (the eye stays put,
+    // so a view behind a walker never comes into it); the picture's height at the target is what the field of view makes it
+    const fov = this.at.fov ?? 0, half = Math.tan((fov * Math.PI) / 360)
+    const view = fov > 0 ? perspectiveOf((Math.atan(half / this.at.zoom) * 360) / Math.PI, this.at.distance ?? p.view.height / 2 / half, el.clientHeight / px) : undefined
+    const unit = view ? view.unit : p.view.height / (el.clientHeight / px) / this.at.zoom
     // the view rocks to either side once a loop, where it is asked to: by the scene's own time, so a loop still joins
     const rocked = this.at.azimuth + (this.swing ? Math.sin((live / p.loop) * Math.PI * 2) * this.swing : 0)
     const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit }
     const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
-    // a followed view is moved onto whole art pixels: the picture is never slid by part of one
-    if (follow) s.shift = [0, 0]
-    this.sunAt = follow && s.origin
+    // a followed view is moved onto whole art pixels: the picture is never slid by part of one. With perspective nothing
+    // is snapped: the picture is drawn about the target itself, and the dither is laid on the picture
+    if (follow || view) s.shift = [0, 0]
+    if (view) { s.origin = [...this.at.target] as Vec3; s.cell = [0, 0] }
+    this.drawn = { origin: s.origin, b, unit, persp: view?.persp ?? 0, distance: view?.distance ?? 0 }
+    // the sun's map is laid about what is followed; with perspective, about a point ahead of the target along the ground,
+    // since a view with perspective sees further off in front than behind
+    const ahead = view && this.scene?.sunReach ? this.scene.sunReach * SUN_AHEAD : 0, flat = Math.hypot(b.fwd[0], b.fwd[2]) || 1
+    this.sunAt = (follow || view) ? [s.origin[0] + (b.fwd[0] / flat) * ahead, s.origin[1], s.origin[2] + (b.fwd[2] / flat) * ahead] : undefined
     this.hazeAt = this.at.target[0] * b.fwd[0] + this.at.target[1] * b.fwd[1] + this.at.target[2] * b.fwd[2]
     if (sk) {
       // a wall the view has taken away still stands in the sun's way: the light is worked out with every wall in place
@@ -860,7 +923,8 @@ export class PixelStage {
       if (p.cutAway) {
         sk.update()
         whole = sk.matrix.slice()
-        p.cutAway(sk, eyeOf(iso, p.view.distance))
+        const back = view ? view.distance : p.view.distance
+        p.cutAway(sk, [0, 1, 2].map((i) => this.at.target[i] - b.fwd[i] * back) as Vec3)
       }
       sk.update()
       v.setBones(rustling(sk.matrix, sk), sk.bones.length, whole && rustling(whole, sk))
@@ -934,7 +998,7 @@ export class PixelStage {
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,
@@ -949,7 +1013,7 @@ export class PixelStage {
     c.style.top = `${(el.clientHeight - h * px) / 2}px`
     // the part of a pixel the snapped camera left over: the finished picture slides by it
     c.style.transform = `translate(${-s.shift[0] * px}px, ${s.shift[1] * px}px)`
-    Object.assign(this.state, { art: [w, h], unit, shift: s.shift })
+    Object.assign(this.state, { art: [w, h], unit, shift: s.shift, distance: this.drawn.distance })
   }
 
   /** Lets go of the canvas's graphics context. */

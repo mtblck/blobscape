@@ -89,3 +89,63 @@ export function turnStep(azimuth: number, way: 1 | -1, step = 45): number {
   const next = way > 0 ? Math.floor(at + 1e-6) + 1 : Math.ceil(at - 1e-6) - 1
   return (((next * step) % 360) + 360) % 360
 }
+
+/**
+ * A view with perspective: the eye stands `distance` back from the target along the view's way, and the picture's
+ * height at the target is `2 · distance · tan(fov / 2)`. The arithmetic below is written for both kinds of view at once:
+ * a world point `along` past the target's plane (along the view's way) is drawn `unit + persp · along` world units an
+ * art pixel, where `persp` is 0 for a flat view and `unit / distance` with perspective (so at the eye, `along` =
+ * −distance, a pixel covers nothing). Every pass that puts a pixel back in the world goes by this (renderer.ts
+ * `VIEW_GLSL` is its shader twin), and the depth buffer holds `along` as it does for a flat view, so depth stays even
+ * in the world.
+ */
+export interface Perspective {
+  /** World units an art pixel covers at the target's plane. */
+  unit: number
+  /** How much more an art pixel covers a unit further off: `unit / distance` (0 for a flat view). */
+  persp: number
+  /** How far the eye stands back from the target. */
+  distance: number
+}
+
+/** A perspective view's numbers: a vertical field of view `fov` (degrees), the eye `distance` back, a picture `artHeight` art pixels tall. */
+export function perspectiveOf(fov: number, distance: number, artHeight: number): Perspective {
+  const unit = (2 * distance * Math.tan((Math.max(1, Math.min(150, fov)) * Math.PI) / 360)) / Math.max(1, artHeight)
+  return { unit, persp: unit / distance, distance }
+}
+
+/**
+ * Where a world point is drawn (the twin of `viewOf` in the shaders): art pixels across and up from the picture's
+ * middle, and how far along the view's way it lies past `origin`'s plane. `persp` 0 is a flat view (`pixelOf`, with the
+ * third number).
+ */
+export function projectView(p: readonly number[], origin: readonly number[], b: Basis, unit: number, persp = 0): [number, number, number] {
+  const d = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]]
+  const along = dot(d, b.fwd), size = unit + persp * along
+  return [dot(d, b.right) / size, dot(d, b.up) / size, along]
+}
+
+/**
+ * The world point drawn at art pixel `s` (across and up from the middle) whose depth is `along` past `origin`'s plane:
+ * the twin of `worldOf` in the shaders, which is how the light pass, the lines and the water put a pixel back in the world.
+ */
+export function unprojectView(s: readonly [number, number], along: number, origin: readonly number[], b: Basis, unit: number, persp = 0): Vec3 {
+  const size = unit + persp * along
+  return [0, 1, 2].map((i) => origin[i] + b.fwd[i] * along + (b.right[i] * s[0] + b.up[i] * s[1]) * size) as Vec3
+}
+
+/**
+ * The way a pixel's line of sight runs (`s` across and up from the middle), scaled so it goes one unit along the view's
+ * way for every unit it is followed: a flat view's is the view's own way. The twin of `sightOf` in the shaders.
+ */
+export function sightOf(s: readonly [number, number], b: Basis, persp = 0): Vec3 {
+  return [0, 1, 2].map((i) => b.fwd[i] + (b.right[i] * s[0] + b.up[i] * s[1]) * persp) as Vec3
+}
+
+/**
+ * What a picture's depth buffer holds at a pixel for a point `along` past the target's plane, and back: depth is even in
+ * the world for both kinds of view (`depth` is the renderer's scale, 1 over the furthest `along` it draws).
+ */
+export const depthOf = (along: number, depth: number) => along * depth * 0.5 + 0.5
+/** The `along` a depth buffer's value stands for (`depthOf` turned round). */
+export const alongOf = (z: number, depth: number) => (z * 2 - 1) / depth

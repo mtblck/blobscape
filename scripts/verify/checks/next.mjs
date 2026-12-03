@@ -384,9 +384,9 @@ export default [
   },
   {
     name: 'forest-next',
-    about: 'Forest Walk on the new pixel renderer (?engine=new): the forest drawn, one moment twice is one picture, walking moves the picture while the view keeps the elf near the middle, planted feet stay put, axe',
+    about: 'Forest Walk on the new pixel renderer (?engine=new): the forest drawn, one moment twice is one picture, walking moves the picture while the view keeps the elf near the middle, planted feet stay put, the chase view drawn alike twice with the elf below the middle after walking, axe',
     entries: ['src/blobscape/ForestNext.tsx'],
-    async run({ shots, join, fails, ok, open, axe }) {
+    async run({ shots, join, fails, ok, open, axe, tabClick }) {
       const c = await open('/experiments/forest-walk/?engine=new&offscreen=1&detail=light', { viewport: { width: 1280, height: 900 } })
       const p = c.page
       const up = await p.waitForFunction(() => window.__forestNext?.ready && !document.querySelector('[data-testid=forest-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
@@ -443,6 +443,25 @@ export default [
       if (!(feet.steps >= 3 && feet.slid < 0.03)) fails.push(`forest-next: footsteps ${JSON.stringify(feet)}`)
       else ok(`forest-next: ${feet.steps} steps in two seconds, and a planted foot slides at most ${(feet.slid * 100).toFixed(1)} cm a frame`)
       await p.screenshot({ path: join(shots, 'blobscape-forest-next.png') })
+      // the chase view (Camera: Chase): drawn with perspective from behind the elf, one moment twice is one picture, and
+      // after walking on and turning the elf is near the middle of the picture, below its middle
+      await tabClick(p.getByTestId('forest-next-camera'))
+      await p.getByTestId('forest-next-camera').selectOption('chase')
+      const chased = await look(1, { forward: 0, turn: 0 })
+      if (!(chased.colors > 24 && chased.green > 0.15)) fails.push(`forest-next: the chase view looks blank ${JSON.stringify({ ...chased, surfels: undefined })}`)
+      else ok(`forest-next: the chase view drawn (${pct(chased.green)} green, ${chased.colors} colors)`)
+      await keep('__chase')
+      await look(0, { forward: 0, turn: 0 })
+      const chaseTwice = await differ('__chase')
+      if (chaseTwice !== 0) fails.push(`forest-next: in the chase view one moment drawn twice differs in ${pct(chaseTwice)} of pixels`)
+      else ok('forest-next: in the chase view one moment drawn twice is the same picture')
+      const z0 = await p.evaluate(() => window.__forestNext.forest.walker.z)
+      await look(2, { forward: 1, turn: 0.4 })
+      const after = await look(2, { forward: 1, turn: 0 })
+      const behind = after.elf && Math.abs(after.elf[0] - 0.5) < 0.15 && after.elf[1] > 0.5 && after.elf[1] < 0.8
+      if (!(Math.abs(after.z - z0) > 0.5 && behind)) fails.push(`forest-next: walking in the chase view ${JSON.stringify({ z0, z: after.z, elf: after.elf })}`)
+      else ok(`forest-next: walking in the chase view keeps the elf near the middle, below it (${after.elf.map((x) => x.toFixed(2)).join(', ')})`)
+      await p.screenshot({ path: join(shots, 'blobscape-forest-next-chase.png') })
       if (await p.getByTestId('forest-next-failed').count()) fails.push(`forest-next: the failure line shows "${await p.getByTestId('forest-next-failed').innerText()}"`)
       await axe(p, 'forest-next')
       await c.ctx.close()
