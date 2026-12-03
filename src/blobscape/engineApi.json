@@ -22791,6 +22791,16 @@
          "code": "morphs(t: number): ArrayLike<number>"
         }
        ]
+      },
+      {
+       "name": "target",
+       "optional": true,
+       "doc": "A point the view follows, for a player that moves through its scene (a walk): asked each frame right after `pose`,\nit becomes the view's target, moved onto whole art pixels so the picture never slides by part of one, and the sun's\nshadow map is laid about it in place of the world's origin (keep the cut's `sunReach` to what is near it). Left out,\nthe view stays where it is put.",
+       "signatures": [
+        {
+         "code": "target(t: number): Vec3"
+        }
+       ]
       }
      ]
     },
@@ -22981,7 +22991,7 @@
       {
        "name": "blocks",
        "type": "{ size: number } | undefined",
-       "doc": "Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are."
+       "doc": "Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. A scene of more than 256 bones is never cubes."
       },
       {
        "name": "screen",
@@ -24824,6 +24834,12 @@
        "optional": true,
        "type": "number",
        "doc": "The grid it was cut on, where it was sculpted (blocks are whole cells of it)."
+      },
+      {
+       "name": "joints",
+       "optional": true,
+       "type": "Uint16Array<ArrayBufferLike>",
+       "doc": "Its bones' numbers, four a blob, in place of the skin's own (which are bytes), for a body of more than 256 bones:\nmany rigs joined into one, as a walk through a forest is. The skin's weights still say how much each counts."
       }
      ]
     },
@@ -24879,7 +24895,7 @@
     {
      "name": "cutPixelCreature",
      "kind": "function",
-     "doc": "Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs\nset down on their shapes' surfaces), and its blobs become surfels that bend with all four of their bones, stretch\nbetween them, and take its morphs. The cut's bones are the creature's, a `PixelPlayer` poses them as the creature's\nmoves do, and gives its morphs' weights with `morphs`. Picking gives the bone a surfel leans on most.\n\nA creature may have at most 255 bones (with a floor, 254): a skin names its bones in a byte each.",
+     "doc": "Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs\nset down on their shapes' surfaces), and its blobs become surfels that bend with all four of their bones, stretch\nbetween them, and take its morphs. The cut's bones are the creature's, a `PixelPlayer` poses them as the creature's\nmoves do, and gives its morphs' weights with `morphs`. Picking gives the bone a surfel leans on most.\n\nA creature's skin names its bones in a byte each, so 256 at most (with a floor, 255), unless it gives their numbers in\nfull (`joints`): then up to 2048. A cut of more than 256 bones is never drawn as cubes and has no stand-ins for the\nlamps' shadows, since a surfel's own record names two bones in a byte each.",
      "signatures": [
       {
        "code": "cutPixelCreature(make: () => PixelCreature, options?: PixelCreatureOptions): PixelScene"
