@@ -9,6 +9,7 @@ import type { ScreenLook } from './screens.ts'
 import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
+import { morphTargetWeights, skinnedSurfel } from './creature.ts'
 import type { PixelStyle } from './styles.ts'
 
 /**
@@ -33,6 +34,8 @@ export interface PixelPlayer {
   lights?(t: number): PixelLamp[]
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
+  /** A creature's morph weights at a time, one a morph in the order its cut lists them (`cutPixelCreature`); left out, none. */
+  morphs?(t: number): ArrayLike<number>
   /**
    * Where the view starts: what it looks at (the scene's units), from which way (azimuth and elevation in degrees),
    * how far off the eye stands and how much of the world the picture's height shows (both in the scene's units).
@@ -330,6 +333,7 @@ export class PixelStage {
   private hostLights: PixelLamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
   private checks = 0
+  private morphWeights: Float32Array = new Float32Array(0)
   /**
    * Called when the stage cannot draw: a shader this device will not take, a buffer it cannot draw into, the graphics
    * context lost. The message ends with the graphics card's name. The stage stops drawing by itself.
@@ -445,7 +449,14 @@ export class PixelStage {
 
   /** Hands the renderer a scene's surfels, or its cubes where the look is blocks. */
   private surfelsOf(scene: PixelScene, blocks: PixelStageLook['blocks']) {
-    if (!blocks) { this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid); this.cubes = 0; return }
+    if (!blocks) {
+      this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid)
+      // a creature's surfels bend with all four of their bones (creature.ts); cubes ride one bone whole
+      this.renderer.setSkin(scene.skin, scene.morphs && { data: scene.morphs.data, count: scene.morphs.targets.reduce((a, b) => a + b, 0) })
+      this.cubes = 0
+      return
+    }
+    this.renderer.setSkin(undefined)
     const cell = (scene.spacing ?? scene.reach / 120) * Math.max(1, blocks.size)
     const t = blockTable(scene.data, scene.count, scene.solid, cell)
     this.renderer.setSurfels(t.data, t.count, scene.reach + cell, t.solid)
@@ -687,15 +698,25 @@ export class PixelStage {
     if (!ray || !scene || !sk) return undefined
     const { origin: o, dir: f } = ray, d = scene.data, m = sk.matrix, reach = this.look.reach
     let best = Infinity, hit: { part: number; bone: number; at: Vec3 } | undefined
+    const skin = this.look.blocks ? undefined : scene.skin, ms = scene.morphs
+    const morph = skin && ms ? { data: ms.data, count: scene.count, tw: this.morphWeights } : undefined
     for (let k = 0; k < scene.solid; k++) {
       const s = k * SURFEL_FLOATS, bone = d[s + 3] % 256, b = bone * 16
-      const x = d[s], y = d[s + 1], z = d[s + 2]
-      const cx = m[b] * x + m[b + 4] * y + m[b + 8] * z + m[b + 12] - o[0], cy = m[b + 1] * x + m[b + 5] * y + m[b + 9] * z + m[b + 13] - o[1], cz = m[b + 2] * x + m[b + 6] * y + m[b + 10] * z + m[b + 14] - o[2]
+      let cx: number, cy: number, cz: number, r: number
+      if (skin) {
+        // a creature's surfel, where its four bones and its morphs put it
+        const at = skinnedSurfel(d, skin, k, m, morph)
+        cx = at.center[0] - o[0]; cy = at.center[1] - o[1]; cz = at.center[2] - o[2]
+        r = Math.max(Math.hypot(at.u[0], at.u[1], at.u[2]), Math.hypot(at.v[0], at.v[1], at.v[2])) * reach
+      } else {
+        const x = d[s], y = d[s + 1], z = d[s + 2]
+        cx = m[b] * x + m[b + 4] * y + m[b + 8] * z + m[b + 12] - o[0]; cy = m[b + 1] * x + m[b + 5] * y + m[b + 9] * z + m[b + 13] - o[1]; cz = m[b + 2] * x + m[b + 6] * y + m[b + 10] * z + m[b + 14] - o[2]
+        // as far as its longer axis reaches where its bone has sized it (a bone sized to nothing hides its surfels)
+        r = Math.hypot(d[s + 4], d[s + 5], d[s + 6]) * Math.hypot(m[b], m[b + 1], m[b + 2]) * reach
+      }
       const along = cx * f[0] + cy * f[1] + cz * f[2]
       if (along >= best) continue
       const px = cx - f[0] * along, py = cy - f[1] * along, pz = cz - f[2] * along
-      // as far as its longer axis reaches where its bone has sized it (a bone sized to nothing hides its surfels)
-      const size = Math.hypot(m[b], m[b + 1], m[b + 2]), r = Math.hypot(d[s + 4], d[s + 5], d[s + 6]) * size * reach
       if (px * px + py * py + pz * pz > r * r) continue
       best = along
       hit = { part: d[s + 11] % MAX_IDS, bone, at: [cx + o[0], cy + o[1], cz + o[2]] }
@@ -815,6 +836,8 @@ export class PixelStage {
       }
       sk.update()
       v.setBones(rustling(sk.matrix, sk), sk.bones.length, whole && rustling(whole, sk))
+      const ms = this.scene?.morphs
+      if (ms) v.setMorphWeights(this.morphWeights = morphTargetWeights(ms.targets, p.morphs?.(t) ?? []))
       // the moving things' stand-ins carried by their bones to where they stand now, for the lamps' shadows
       const si = this.scene?.standIns
       if (si?.length) {

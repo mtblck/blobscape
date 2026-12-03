@@ -1,8 +1,9 @@
 import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
-import { FLAG, KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
+import { FLAG, KIND, MAX_IDS, MAX_PIXEL_MORPH_TARGETS, MAX_STAND_INS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
 import { CAUSTIC_LEAST, CAUSTIC_MOST, CAUSTIC_REFLECT } from '../caustics.ts'
+import { MAX_STRETCH } from '../rig.ts'
 import { RUSTLE_BEAT, RUSTLE_BEATS, RUSTLE_UP, RUSTLE_WAY } from '../rustle.ts'
 
 /** How much more the ripples bend the lamps' light than their heights say: the swells are a hair high beside a cell, and by their true curve the light is hardly gathered at all. */
@@ -293,8 +294,9 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 layout(location = 0) in vec2 corner;
-uniform sampler2D uSurfels, uBones;
-uniform int uPerRow, uFirst;
+uniform sampler2D uSurfels, uBones, uSkin, uMorph;
+uniform int uPerRow, uFirst, uSkinned, uMorphs, uMorphRows;
+uniform float uMorphW[${MAX_PIXEL_MORPH_TARGETS}];
 uniform vec3 uRight, uUp, uFwd, uOrigin;
 uniform float uInvUnit, uDepth, uReach, uGlass;
 uniform vec2 uHalf;
@@ -327,16 +329,50 @@ void main() {
   vec4 a = texelFetch(uSurfels, at, 0), b = texelFetch(uSurfels, at + ivec2(1, 0), 0), c4 = texelFetch(uSurfels, at + ivec2(2, 0), 0), d = texelFetch(uSurfels, at + ivec2(3, 0), 0);
   // whole numbers, exact in a float: nothing is added before the cast, since half added to a number this size rounds to its even neighbor
   int bones = int(a.w), paint = int(b.w), ids = int(c4.w), kind = int(d.x);
-  float share = float(bones >> 16) / 255.;
-  mat4 B = bone(bones & 255);
-  if (share < 0.999) B = B * share + bone((bones >> 8) & 255) * (1. - share);
+  mat4 B;
+  vec3 c, u0, v0;
+  if (uSkinned == 1) {
+    // a creature's surfel (creature.ts \`skinnedSurfel\` is the twin): its morphs, then all four of its bones, then
+    // the stretch between them (rig.ts \`skinBlob\`), so skin pulled out between two bones is pulled out with them
+    vec3 rest = a.xyz, ru0 = b.xyz, rv0 = c4.xyz;
+    for (int k = 0; k < ${MAX_PIXEL_MORPH_TARGETS}; k++) {
+      if (k >= uMorphs) break;
+      float mw = uMorphW[k];
+      if (mw == 0.) continue;
+      ivec2 m = ivec2((id % uPerRow) * 3, id / uPerRow + k * uMorphRows);
+      rest += mw * texelFetch(uMorph, m, 0).xyz;
+      ru0 += mw * texelFetch(uMorph, m + ivec2(1, 0), 0).xyz;
+      rv0 += mw * texelFetch(uMorph, m + ivec2(2, 0), 0).xyz;
+    }
+    vec4 s0 = texelFetch(uSkin, at, 0), s1 = texelFetch(uSkin, at + ivec2(1, 0), 0), s2 = texelFetch(uSkin, at + ivec2(2, 0), 0), s3 = texelFetch(uSkin, at + ivec2(3, 0), 0);
+    ivec4 j = ivec4(s0);
+    vec4 w = vec4(1. - s1.x - s1.y - s1.z, s1.xyz);
+    mat4 M0 = bone(j.x), M1 = bone(j.y), M2 = bone(j.z), M3 = bone(j.w);
+    B = M0 * w.x + M1 * w.y + M2 * w.z + M3 * w.w;
+    c = (B * vec4(rest, 1.)).xyz;
+    u0 = mat3(B) * ru0; v0 = mat3(B) * rv0;
+    vec3 g1 = vec3(s1.w, s2.xy), g2 = vec3(s2.zw, s3.x), g3 = s3.yzw, g0 = -(g1 + g2 + g3);
+    if (dot(g1, g1) + dot(g2, g2) + dot(g3, g3) > 0.) {
+      vec3 p0 = (M0 * vec4(rest, 1.)).xyz - c, p1 = (M1 * vec4(rest, 1.)).xyz - c, p2 = (M2 * vec4(rest, 1.)).xyz - c, p3 = (M3 * vec4(rest, 1.)).xyz - c;
+      vec3 au = p0 * dot(g0, ru0) + p1 * dot(g1, ru0) + p2 * dot(g2, ru0) + p3 * dot(g3, ru0);
+      vec3 av = p0 * dot(g0, rv0) + p1 * dot(g1, rv0) + p2 * dot(g2, rv0) + p3 * dot(g3, rv0);
+      float lu = length(au), lv = length(av), ou = length(u0) * ${MAX_STRETCH.toFixed(1)}, ov = length(v0) * ${MAX_STRETCH.toFixed(1)};
+      u0 += au * (lu > ou ? ou / lu : 1.);
+      v0 += av * (lv > ov ? ov / lv : 1.);
+    }
+    c -= uOrigin;
+  } else {
+    float share = float(bones >> 16) / 255.;
+    B = bone(bones & 255);
+    if (share < 0.999) B = B * share + bone((bones >> 8) & 255) * (1. - share);
+    c = (B * vec4(a.xyz, 1.)).xyz - uOrigin;
+    u0 = mat3(B) * b.xyz; v0 = mat3(B) * c4.xyz;
+  }
   // a bone sized to nothing (a wall cut away, a spark not out) draws nothing
   if (dot(B[0].xyz, B[0].xyz) < 1e-8) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec3 c = (B * vec4(a.xyz, 1.)).xyz - uOrigin;
   // a rustling bone (rustle.ts) carries how far its blobs tremble, as minus that, and where in its beat it is in its
   // spare row: each surfel trembles on its own way and beat, from a hash of its number, so leaves never move in step
   if (B[0].w < 0.) c += rustleOf(uint(id), -B[0].w, B[1].w);
-  vec3 u0 = mat3(B) * b.xyz, v0 = mat3(B) * c4.xyz;
   // a cube's face is a square as big as its axes say, and only its outside is ever seen
   bool face = (kind & 15) == ${KIND.face};
   float reach = face ? 1. : uReach;
@@ -1713,6 +1749,13 @@ export class SurfelView {
   private waterOwed = 0
   private readonly vao: WebGLVertexArrayObject
   private readonly table: WebGLTexture
+  /** A creature's skin records and morph targets, beside the surfel table (creature.ts); none for a scene. */
+  private readonly skinTable: WebGLTexture
+  private readonly morphTable: WebGLTexture
+  private skinned = false
+  private morphCount = 0
+  private morphRows = 0
+  private morphW = new Float32Array(MAX_PIXEL_MORPH_TARGETS)
   private readonly paints: WebGLTexture
   private hasPaints = false
   private flat = false
@@ -1789,6 +1832,10 @@ export class SurfelView {
     this.bones = this.texture()
     this.bonesWhole = this.texture()
     this.table = this.texture()
+    this.skinTable = this.texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
+    this.morphTable = this.texture()
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
     this.paints = this.texture()
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
     // the distance field is read between cells, so it is the one texture here that is smoothed
@@ -1899,6 +1946,37 @@ export class SurfelView {
     // another scene's glass may lie deeper: every layer is drawn again until its queries say otherwise
     this.layerHeld.fill(true)
     this.reach = Math.max(1, reach)
+  }
+
+  /**
+   * Takes a creature's skin records (`SKIN_FLOATS` a surfel, in the surfel table's order) and its morph targets
+   * (`MORPH_FLOATS` a surfel a target, `targets` of them), or none: each surfel then rides its own two bones. Call after
+   * `setSurfels`, whose rows these follow.
+   */
+  setSkin(skin?: Float32Array, morphs?: { data: Float32Array; count: number }) {
+    const gl = this.gl
+    this.skinned = !!skin
+    this.morphCount = 0
+    if (!skin) return
+    const rows = Math.max(1, Math.ceil(this.count / this.perRow)), floats = rows * this.perRow * SKIN_FLOATS
+    const whole = skin.length === floats ? skin : (() => { const f = new Float32Array(floats); f.set(skin.subarray(0, Math.min(skin.length, floats))); return f })()
+    gl.bindTexture(gl.TEXTURE_2D, this.skinTable)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 4, rows, 0, gl.RGBA, gl.FLOAT, whole)
+    if (!morphs?.count) return
+    // a target's records are rows of their own, three texels a surfel
+    const each = this.count * MORPH_FLOATS, out = new Float32Array(rows * morphs.count * this.perRow * MORPH_FLOATS)
+    if (rows * morphs.count > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error('this creature has more morph targets than this device\'s textures hold')
+    for (let t = 0; t < morphs.count; t++) out.set(morphs.data.subarray(t * each, (t + 1) * each), t * rows * this.perRow * MORPH_FLOATS)
+    gl.bindTexture(gl.TEXTURE_2D, this.morphTable)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 3, rows * morphs.count, 0, gl.RGBA, gl.FLOAT, out)
+    this.morphCount = Math.min(MAX_PIXEL_MORPH_TARGETS, morphs.count)
+    this.morphRows = rows
+  }
+
+  /** Each morph target's weight (creature.ts `morphTargetWeights`). */
+  setMorphWeights(tw: ArrayLike<number>) {
+    this.morphW.fill(0)
+    for (let k = 0; k < Math.min(tw.length, MAX_PIXEL_MORPH_TARGETS); k++) this.morphW[k] = tw[k]
   }
 
   /** Takes the scene's paints as a table (paint.ts), or none: every surfel then keeps the color it was cut with. */
@@ -2148,6 +2226,16 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.table)
     gl.uniform1i(this.u(p, 'uSurfels'), 1)
     gl.uniform1i(this.u(p, 'uPerRow'), this.perRow)
+    gl.uniform1i(this.u(p, 'uSkinned'), this.skinned ? 1 : 0)
+    gl.activeTexture(gl.TEXTURE5)
+    gl.bindTexture(gl.TEXTURE_2D, this.skinTable)
+    gl.uniform1i(this.u(p, 'uSkin'), 5)
+    gl.activeTexture(gl.TEXTURE6)
+    gl.bindTexture(gl.TEXTURE_2D, this.morphTable)
+    gl.uniform1i(this.u(p, 'uMorph'), 6)
+    gl.uniform1i(this.u(p, 'uMorphs'), this.skinned ? this.morphCount : 0)
+    gl.uniform1i(this.u(p, 'uMorphRows'), this.morphRows)
+    gl.uniform1fv(this.u(p, 'uMorphW'), this.morphW)
     gl.activeTexture(gl.TEXTURE4)
     gl.bindTexture(gl.TEXTURE_2D, this.paints)
     gl.uniform1i(this.u(p, 'uPaints'), 4)

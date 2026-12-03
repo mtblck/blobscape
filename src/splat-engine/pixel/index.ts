@@ -2,7 +2,8 @@
  * The pixel renderer's public API: sharp pixel art from splats, drawn as hard surfels through a camera snapped to the
  * art's pixels and lit a pixel at a time.
  *
- * Public (this file): `cutPixelScene` makes a `PixelScene` from a scene's blobs (in a worker), `PixelStage` draws
+ * Public (this file): `cutPixelScene` makes a `PixelScene` from a scene's blobs (in a worker), and `cutPixelCreature`
+ * one from a rigged creature whose surfels bend with all four of their bones, stretch and take morphs; `PixelStage` draws
  * it, and a page sets the view, the light (`PixelLight`), the finish (`PixelStageLook`) and a themed palette on the stage.
  * The camera's arithmetic is here too for pages that lay things over the picture. A scene's water, fires, weather,
  * clouds, moon and stars and sky effects are worked out by the engine's `ScenePlayer`, also here: `playableScene` makes a
@@ -20,6 +21,7 @@ export { PixelStage, DEFAULT_PIXEL_LIGHT, DEFAULT_PIXEL_LOOK, type PixelAurora, 
 export { PIXEL_STYLES, pixelStyle, type PixelStyle } from './styles.ts'
 export { pixelSettingStart, pixelStyleSettings, settingFromText, settingText, soundSetting, styleWith, type PixelSetting, type PixelSettingValue, type PixelStyleValues } from './styleSettings.ts'
 export { cutPixelScene, pixelSceneBuffers, type PixelCutOptions, type PixelCutSource, type PixelScene } from './cut.ts'
+export { cutPixelCreature, morphTargetWeights, MAX_PIXEL_MORPH_TARGETS, type PixelCreature, type PixelCreatureOptions, type PixelFloor } from './creature.ts'
 export { joinPixelScenes, type JoinedScene } from './join.ts'
 export { placePixelScene } from './place.ts'
 export { basisOf, eyeOf, panned, pixelOf, snapped, turnStep, type Basis, type IsoView, type Vec3 } from './camera.ts'

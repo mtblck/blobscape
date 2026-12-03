@@ -30,6 +30,12 @@ export const SURFEL_FLOATS = 16
 export const SOLID_FROM = 0.5
 /** Blobs under this opacity are not surfaces at all. */
 export const FAINT_FROM = 0.2
+/** A creature's skin record, floats a surfel (creature.ts). */
+export const SKIN_FLOATS = 16
+/** Floats a surfel a morph target: its middle's move, then G·u, then G·v, each padded to four (creature.ts). */
+export const MORPH_FLOATS = 12
+/** The most morph targets (in-betweens counted) a creature's cut may carry: the renderer's weights are uniforms. */
+export const MAX_PIXEL_MORPH_TARGETS = 16
 /** The most parts and materials an id holds. */
 export const MAX_IDS = 4096
 
@@ -65,7 +71,7 @@ export interface GlassPart {
 export type Dressing = (part: number, center: [number, number, number], facing: [number, number, number], color: [number, number, number]) => { dress: number; near: boolean }
 
 /** `glass` says which parts are glass, `materialOf` each part's paint in the table (0 for none), `dressing` what rides on each painted surfel, `shadowless` which parts cast no shadow. */
-export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[], dressing?: Dressing, shadowless?: ReadonlySet<number>): Surfels {
+export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, materialOf?: readonly number[], dressing?: Dressing, shadowless?: ReadonlySet<number>, from?: Int32Array): Surfels {
   const n = b.blobs.count
   const { center, scale, quat, color, opacity } = b.blobs
   const { joints, weights } = b.skin
@@ -135,6 +141,8 @@ export function surfelsOf(b: Built, glass?: ReadonlyMap<number, GlassPart>, mate
       f[o + 15] = g ? g.mirror : 0
     }
     reach = Math.max(reach, Math.hypot(center[i * 3], center[i * 3 + 1], center[i * 3 + 2]))
+    // which blob each surfel came from, where asked (a creature's skin and morphs are kept by blob)
+    if (from) from[count] = i
     count++
     if (!through) solid++
   }

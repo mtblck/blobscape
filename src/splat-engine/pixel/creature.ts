@@ -1,0 +1,226 @@
+import type { Creature } from '../body.ts'
+import type { Morph } from '../morph.ts'
+import { MAX_STRETCH, type Bone } from '../rig.ts'
+import { weightGradients } from '../stretch.ts'
+import { surfaced, unlit } from '../voxel.ts'
+import type { PixelScene } from './cut.ts'
+import { KIND, MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, fitStandIns, packBones, packColor, packIds, packKind, surfelsOf } from './surfels.ts'
+
+/**
+ * Creatures as surfels: a rigged body (bones, a skin of up to four bones a blob, maybe morphs) cut into hard surfels
+ * that bend with it. Beside the surfel table a creature's cut carries a skin table, `SKIN_FLOATS` floats a surfel, laid
+ * out as the surfel table is (four texels a surfel), which the renderer reads in place of the surfel's own two bones:
+ *
+ *   0–3   its four bones (whole numbers)        4–6   the weights of the second, third and fourth (the first's is
+ *   7–9   ∇w of the second bone, in the rest pose      one less their sum)
+ *   10–12 ∇w of the third                       13–15 ∇w of the fourth
+ *
+ * The ∇w are stretch.ts `weightGradients`: how a blob's weights change across the skin, from which the skinning adds
+ * how the skin is pulled out between bones (rig.ts `skinBlob`), so a knee or a wing's membrane does not open gaps.
+ * The surfel's two axes go through the blended skin matrix and then take that stretch, capped at `MAX_STRETCH` times
+ * their own length. `skinnedSurfel` is the CPU twin of the renderer's vertex stage (change both).
+ *
+ * Morphs ride in a third table, `MORPH_FLOATS` a surfel a target: the target's move of the surfel's middle and what its
+ * shape map does to each of the surfel's two axes (G·u and G·v, G = J − I), so a morphed surfel is the rest one plus the
+ * weighted sum, before skinning. At most `MAX_PIXEL_MORPH_TARGETS` targets.
+ */
+export { MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS }
+
+/** A rigged body to cut: an engine `Creature`, with what some carry. */
+export interface PixelCreature extends Creature {
+  /** Which part each blob came from (lines between parts, and what a tap picks). */
+  partOf?: ArrayLike<number>
+  /** How much of its own light each blob gives, a byte a blob (the dragon's eyes and breath). */
+  glow?: ArrayLike<number>
+  /** Its blend shapes, on its rest blobs. */
+  morphs?: Morph[]
+  /** The grid it was cut on, where it was sculpted (blocks are whole cells of it). */
+  spacing?: number
+}
+
+/** A floor of flat surfels under a creature, in tiles of two colors. */
+export interface PixelFloor {
+  /** Half its side, in the creature's units. */
+  half: number
+  /** A tile's side; 0 for one color. */
+  tile?: number
+  /** Its two colors, sRGB 0 to 1. */
+  colors?: [[number, number, number], [number, number, number]]
+  /** Its height. */
+  y?: number
+}
+
+/** How a creature is cut for the pixel renderer. */
+export interface PixelCreatureOptions {
+  /** True (as a rule) cuts it with no light in its colors, for the stage to light; false keeps the light it was made with. */
+  live?: boolean
+  /** A floor to stand it on, on a bone of its own after the creature's. */
+  floor?: PixelFloor
+}
+
+/**
+ * A strand of fur is one long blob (fur.ts): drawn hard to the disc's full reach it is a leaf as wide as a third of its
+ * length, and a coat of them reads as feathers. A surfel this many times longer than wide is a strand, drawn `STRAND_THIN`
+ * as wide: a hair, which the renderer never draws thinner than a pixel.
+ */
+const STRAND_FROM = 3, STRAND_THIN = 0.4
+const FLOOR_COLORS: [[number, number, number], [number, number, number]] = [[0.8, 0.77, 0.71], [0.76, 0.73, 0.67]]
+/** Surfels along a floor's side. */
+const FLOOR_ACROSS = 180
+
+/**
+ * Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs
+ * set down on their shapes' surfaces), and its blobs become surfels that bend with all four of their bones, stretch
+ * between them, and take its morphs. The cut's bones are the creature's, a `PixelPlayer` poses them as the creature's
+ * moves do, and gives its morphs' weights with `morphs`. Picking gives the bone a surfel leans on most.
+ *
+ * A creature may have at most 255 bones (with a floor, 254): a skin names its bones in a byte each.
+ */
+export function cutPixelCreature(make: () => PixelCreature, { live = true, floor }: PixelCreatureOptions = {}): PixelScene {
+  const from = performance.now()
+  const c = surfaced(() => (live ? unlit(make) : make()))
+  const n = c.blobs.count
+  const partOf = c.partOf ? Uint16Array.from(c.partOf) : new Uint16Array(n)
+  const glow = c.glow ? Uint8Array.from(c.glow) : undefined
+  const blobOf = new Int32Array(n)
+  const s = surfelsOf({ blobs: c.blobs, skin: c.skin, skeleton: c.skeleton, partOf, glow }, undefined, undefined, undefined, undefined, blobOf)
+  const grads = weightGradients(c.blobs, c.skin, partOf)
+  const bones: Bone[] = c.skeleton.bones.map((b) => ({ ...b, head: [...b.head] as Bone['head'], tail: b.tail && ([...b.tail] as Bone['head']) }))
+  if (bones.length + (floor ? 1 : 0) > 256) throw new Error(`a creature cut for the pixel renderer may have at most ${floor ? 255 : 256} bones; this one has ${bones.length}`)
+  const floorBone = bones.length
+  const tiles = floor ? floorSurfels(floor, floorBone) : undefined
+  const count = s.count + (tiles?.count ?? 0)
+  // the floor's surfels go after the creature's solid ones and before its glass, which must come last
+  const data = new Float32Array(count * SURFEL_FLOATS), skin = new Float32Array(count * SKIN_FLOATS)
+  const solid = s.solid + (tiles?.count ?? 0)
+  const order: number[] = []
+  for (let k = 0; k < s.solid; k++) order.push(k)
+  for (let k = 0; k < (tiles?.count ?? 0); k++) order.push(-1 - k)
+  for (let k = s.solid; k < s.count; k++) order.push(k)
+  const { joints, weights } = c.skin
+  order.forEach((k, at) => {
+    const o = at * SKIN_FLOATS
+    if (k < 0) {
+      data.set(tiles!.data.subarray((-1 - k) * SURFEL_FLOATS, (-k) * SURFEL_FLOATS), at * SURFEL_FLOATS)
+      skin[o] = skin[o + 1] = skin[o + 2] = skin[o + 3] = floorBone
+      return
+    }
+    const d = at * SURFEL_FLOATS
+    data.set(s.data.subarray(k * SURFEL_FLOATS, (k + 1) * SURFEL_FLOATS), d)
+    if (Math.hypot(data[d + 4], data[d + 5], data[d + 6]) > STRAND_FROM * Math.hypot(data[d + 8], data[d + 9], data[d + 10])) for (let q = 8; q < 11; q++) data[d + q] *= STRAND_THIN
+    const i = blobOf[k]
+    let sum = 0
+    for (let q = 0; q < 4; q++) sum += weights[i * 4 + q]
+    for (let q = 0; q < 4; q++) skin[o + q] = joints[i * 4 + q]
+    for (let q = 1; q < 4; q++) skin[o + 3 + q] = sum > 0 ? weights[i * 4 + q] / sum : 0
+    if (grads) for (let q = 0; q < 9; q++) skin[o + 7 + q] = grads[i * 9 + q]
+  })
+  // morph targets, by surfel, in the order the morphs list them
+  let morphs: PixelScene['morphs']
+  const all = c.morphs?.filter((m) => m.targets.length) ?? []
+  const targets = all.reduce((t, m) => t + m.targets.length, 0)
+  if (targets > MAX_PIXEL_MORPH_TARGETS) throw new Error(`a creature cut for the pixel renderer may have at most ${MAX_PIXEL_MORPH_TARGETS} morph targets; this one has ${targets}`)
+  if (targets) {
+    const m = new Float32Array(targets * count * MORPH_FLOATS)
+    let t = 0
+    for (const morph of all) for (const target of morph.targets) {
+      order.forEach((k, at) => {
+        if (k < 0) return
+        const i = blobOf[k], o = (t * count + at) * MORPH_FLOATS, d = at * SURFEL_FLOATS, g = target.grad
+        for (let r = 0; r < 3; r++) {
+          m[o + r] = target.delta[i * 3 + r]
+          m[o + 4 + r] = g[i * 9 + r * 3] * data[d + 4] + g[i * 9 + r * 3 + 1] * data[d + 5] + g[i * 9 + r * 3 + 2] * data[d + 6]
+          m[o + 8 + r] = g[i * 9 + r * 3] * data[d + 8] + g[i * 9 + r * 3 + 1] * data[d + 9] + g[i * 9 + r * 3 + 2] * data[d + 10]
+        }
+      })
+      t++
+    }
+    morphs = { data: m, names: all.map((x) => x.name), targets: all.map((x) => x.targets.length) }
+  }
+  if (floor) bones.push({ name: 'floor', parent: -1, head: [0, 0, 0] })
+  const still = new Uint8Array(bones.length)
+  if (floor) still[floorBone] = 1
+  return {
+    count, solid, data, reach: Math.max(s.reach, floor ? floor.half * Math.SQRT2 : 0), spacing: c.spacing, bones, still,
+    standIns: live ? fitStandIns(data, solid, { still }) : undefined,
+    windows: [], skin, morphs,
+    seconds: (performance.now() - from) / 1000,
+  }
+}
+
+/** A floor's surfels: flat squares on a grid, facing up, in tiles of two colors. */
+function floorSurfels(f: PixelFloor, bone: number): { count: number; data: Float32Array } {
+  const side = (2 * f.half) / FLOOR_ACROSS, [a, b] = f.colors ?? FLOOR_COLORS, y = f.y ?? 0
+  const data = new Float32Array(FLOOR_ACROSS * FLOOR_ACROSS * SURFEL_FLOATS)
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+  let k = 0
+  for (let zi = 0; zi < FLOOR_ACROSS; zi++) for (let xi = 0; xi < FLOOR_ACROSS; xi++) {
+    const x = -f.half + (xi + 0.5) * side, z = -f.half + (zi + 0.5) * side
+    const tile = f.tile ? (Math.floor(x / f.tile) + Math.floor(z / f.tile)) & 1 : 0
+    const col = tile ? b : a, o = k * SURFEL_FLOATS
+    data[o] = x; data[o + 1] = y; data[o + 2] = z
+    // the two axes along z and then x, so their cross points up; half a square each way, which the disc's reach covers
+    data[o + 6] = side * 0.5
+    data[o + 8] = side * 0.5
+    data[o + 3] = packBones(bone, bone, 1)
+    data[o + 7] = packColor(byte(col[0]), byte(col[1]), byte(col[2]))
+    data[o + 11] = packIds(0, 0)
+    data[o + 12] = packKind(KIND.surface, 0)
+    k++
+  }
+  return { count: k, data }
+}
+
+/**
+ * Each morph target's weight for the morphs' weights (in-betweens shared as morph.ts `targetWeights` shares them),
+ * from how many targets each morph has.
+ */
+export function morphTargetWeights(targets: readonly number[], weights: ArrayLike<number>, out = new Float32Array(targets.reduce((a, b) => a + b, 0))): Float32Array {
+  out.fill(0)
+  let at = 0
+  targets.forEach((n, k) => {
+    const w = weights[k] ?? 0
+    if (w && n) {
+      const x = w * n, seg = Math.min(n - 1, Math.max(0, Math.floor(x))), u = x - seg
+      if (seg - 1 >= 0) out[at + seg - 1] = 1 - u
+      out[at + seg] = u
+    }
+    at += n
+  })
+  return out
+}
+
+/**
+ * Where surfel `i` of a creature's cut stands for skin matrices `m` (sixteen floats a bone): its middle and its two
+ * axes, after its morphs (`morph` and each target's weight `tw`, as `morphTargetWeights` gives) and its four bones with
+ * the stretch between them. The CPU twin of the renderer's vertex stage for a skinned surfel (change both).
+ */
+export function skinnedSurfel(data: ArrayLike<number>, skin: ArrayLike<number>, i: number, m: ArrayLike<number>, morph?: { data: ArrayLike<number>; count: number; tw: ArrayLike<number> }): { center: number[]; u: number[]; v: number[] } {
+  const d = i * SURFEL_FLOATS, o = i * SKIN_FLOATS
+  const rest = [data[d], data[d + 1], data[d + 2]], ru = [data[d + 4], data[d + 5], data[d + 6]], rv = [data[d + 8], data[d + 9], data[d + 10]]
+  if (morph) for (let t = 0; t < morph.tw.length; t++) {
+    const w = morph.tw[t]
+    if (!w) continue
+    const q = (t * morph.count + i) * MORPH_FLOATS
+    for (let r = 0; r < 3; r++) { rest[r] += w * morph.data[q + r]; ru[r] += w * morph.data[q + 4 + r]; rv[r] += w * morph.data[q + 8 + r] }
+  }
+  const j = [skin[o], skin[o + 1], skin[o + 2], skin[o + 3]]
+  const w = [1 - skin[o + 4] - skin[o + 5] - skin[o + 6], skin[o + 4], skin[o + 5], skin[o + 6]]
+  const B = new Array(16).fill(0)
+  for (let k = 0; k < 4; k++) if (w[k]) for (let e = 0; e < 16; e++) B[e] += w[k] * m[j[k] * 16 + e]
+  const at = (M: ArrayLike<number>, b: number, p: number[], one: number) => [0, 1, 2].map((r) => M[b + r] * p[0] + M[b + 4 + r] * p[1] + M[b + 8 + r] * p[2] + M[b + 12 + r] * one)
+  const center = at(B, 0, rest, 1), u = at(B, 0, ru, 0), v = at(B, 0, rv, 0)
+  const g = [[0, 0, 0], [skin[o + 7], skin[o + 8], skin[o + 9]], [skin[o + 10], skin[o + 11], skin[o + 12]], [skin[o + 13], skin[o + 14], skin[o + 15]]]
+  for (let c = 0; c < 3; c++) g[0][c] = -(g[1][c] + g[2][c] + g[3][c])
+  if (g.some((x) => x[0] || x[1] || x[2])) {
+    const places = j.map((b) => at(m, b * 16, rest, 1).map((x, r) => x - center[r]))
+    for (const [axis, own] of [[u, ru], [v, rv]] as const) {
+      const add = [0, 0, 0]
+      for (let k = 0; k < 4; k++) { const f = g[k][0] * own[0] + g[k][1] * own[1] + g[k][2] * own[2]; for (let r = 0; r < 3; r++) add[r] += places[k][r] * f }
+      const len = Math.hypot(add[0], add[1], add[2]), size = Math.hypot(axis[0], axis[1], axis[2])
+      const f = len > MAX_STRETCH * size ? (MAX_STRETCH * size) / len : 1
+      for (let r = 0; r < 3; r++) axis[r] += add[r] * f
+    }
+  }
+  return { center, u, v }
+}

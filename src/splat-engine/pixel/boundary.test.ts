@@ -26,7 +26,7 @@ test('pages use the pixel renderer through its public entry alone', () => {
 
 test('every public name has its words', () => {
   // a line that exports something from the public files is preceded by a doc comment (or is a re-export, a default or a type's field)
-  for (const f of ['stage.ts', 'cut.ts', 'play.ts']) {
+  for (const f of ['stage.ts', 'cut.ts', 'play.ts', 'creature.ts']) {
     const lines = readFileSync(join(here, f), 'utf8').split('\n')
     lines.forEach((l, i) => {
       if (!/^export (interface|class|function|const) /.test(l)) return
