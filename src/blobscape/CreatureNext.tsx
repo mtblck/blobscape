@@ -216,7 +216,7 @@ export function CreatureNext() {
             {waiting && !failed && <LoadingMark testid="creature-next-loading" />}
           </div>
         }
-        status={<span role="status" data-testid="creature-next-status">{failed ? `Could not draw: ${failed}` : waiting ? `Making the ${entry.name}…${seconds ? ` ${seconds} s` : ''}` : picked || note}</span>}
+        status={<span role="status" data-testid="creature-next-status">{failed ? `Could not draw: ${failed}` : waiting ? `Making the ${entry.name}…${seconds ? ` ${seconds} s` : ''}` : picked || note || (cut ? `${cut.scene.count.toLocaleString('en-US')} surfels` : '')}</span>}
         tabsLabel="Options"
         tabs={[
           {
