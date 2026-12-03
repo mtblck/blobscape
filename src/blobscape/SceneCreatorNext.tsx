@@ -291,8 +291,10 @@ export function SceneCreatorNext() {
     const played = whole && own && into ? { whole, own, into } : undefined
     const bare = (d: Diorama): Diorama => ({ ...d, cutAway: undefined })
     const dressed = played && weathered ? underSky(played.whole, () => ease.current.at(offscreen ? Infinity : performance.now() / 1000), calm && !offscreen) : played?.whole
-    const pond0 = played?.whole.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
-    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, effectDrawn: true, cloudsDrawn: true, fallsDrawn: true, skyEffect: (played.whole.exposure ?? OPEN).skyEffects ? air.current.skyEffect : undefined, surface: molten, beams: null }) : undefined
+    // the stage draws a pool's surface itself from the cut's water (the land's): a pool a prop brought (a cauldron's
+    // potion on a land with none) is not in the joined cut, so its surface stays blobs
+    const poolOnStage = !!joined.scene.water
+    const player = played && dressed ? new ScenePlayer(bare(played.whole), { skeleton: played.own }, { dressed: bare(dressed), weather: weathered, overhead, effectDrawn: true, cloudsDrawn: true, fallsDrawn: true, skyEffect: (played.whole.exposure ?? OPEN).skyEffects ? air.current.skyEffect : undefined, surface: !poolOnStage, beams: null }) : undefined
     const pixel: PixelPlayer = {
       loop: shown.loop,
       sky: [srgb((whole ?? shown).sky[0]), srgb((whole ?? shown).sky[1])],
@@ -316,7 +318,7 @@ export function SceneCreatorNext() {
           st.setClouds(player.clouds(calm && !offscreen))
           if (player.water) {
             player.wet(t, eye, st)
-            if (!molten) st.setWaterField({ heights: player.water.water.h, foam: player.water.foam })
+            if (poolOnStage) st.setWaterField({ heights: player.water.water.h, foam: player.water.foam, glow: player.water.glowNow ?? undefined, swell: player.water.swell ?? undefined })
           }
           const from = played.own, map = played.into
           sk.reset()

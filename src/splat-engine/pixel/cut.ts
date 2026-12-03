@@ -83,10 +83,13 @@ function stillShapes(src: PixelCutSource, c: CompiledScene, spacing: number, bon
   return parts.filter((p) => !p.glow && !p.noShadow && !p.glass && (p.opacity ?? 1) >= 0.9 && !moves[at.get(p.bone) ?? 0]).map((p) => p.shape)
 }
 
-/** The scene's water for the renderer: its plan with the wet cells asked once each. Lava and potions are not water. */
+/** The scene's water for the renderer: its plan with the wet cells asked once each. A pool of lava or potion is drawn on the same grid, opaque (`WaterInfo.molten`). */
 function waterOf(c: CompiledScene): WaterInfo | undefined {
   const w = c.water
-  if (!w || (w as { lava?: unknown }).lava || (w as { potion?: unknown }).potion) return undefined
+  if (!w) return undefined
+  const lava = w.lava, potion = w.potion
+  const molten: WaterInfo['molten'] = lava ? { kind: 'lava', ramp: lava.ramp.map((v) => [v[0], v[1], v[2]] as [number, number, number]), glow: 1, full: 1 }
+    : potion ? { kind: 'potion', ramp: potion.ramp.map((v) => [v[0], v[1], v[2]] as [number, number, number]), glow: potion.glow, full: (potion.dome * 3) / (potion.pop * potion.pop) } : undefined
   const wet = new Uint8Array(w.nx * w.nz)
   for (let z = 0; z < w.nz; z++) for (let x = 0; x < w.nx; x++) if (w.wet(w.x0 + (x + 0.5) * w.cell, w.z0 + (z + 0.5) * w.cell)) wet[z * w.nx + x] = 255
   // the lowest ground under the water, asked every few cells: where the water stops when it is seen from the side
@@ -100,7 +103,8 @@ function waterOf(c: CompiledScene): WaterInfo | undefined {
     level: w.level, floor, x0: w.x0, z0: w.z0, nx: w.nx, nz: w.nz, cell: w.cell, speed: w.speed, damping: w.damping, ripple: w.ripple, splash: { ...w.splash },
     body: [...w.body] as WaterInfo['body'], sky: [...w.sky] as WaterInfo['sky'], horizon: [...w.horizon] as WaterInfo['horizon'], wet,
     bodies: w.bodies.map((b) => ({ bone: b.bone, at: [...b.at] as [number, number, number], r: b.r })),
-    ...(w.caustics ? { glints: { strength: w.caustics.strength ?? 1, reach: w.caustics.reach ?? CAUSTIC_REACH } } : {}),
+    ...(w.caustics && !molten ? { glints: { strength: w.caustics.strength ?? 1, reach: w.caustics.reach ?? CAUSTIC_REACH } } : {}),
+    ...(molten ? { molten } : {}),
   }
 }
 

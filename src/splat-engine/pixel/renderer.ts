@@ -1154,11 +1154,33 @@ uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSky
 uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
 uniform vec2 uHalf, uWaterCells;
 uniform vec4 uWaterGrid;
+// a pool of lava (1) or potion (2) in place of water: its colors from cold to hot (or deep, own, second, froth), sRGB,
+// how much it glows, how curved its deepest hollow is, the light from all round and how bright what glows is drawn
+uniform int uMolten;
+uniform vec3 uRamp[4];
+uniform float uMoltenGlow, uFull, uGlow;
+uniform vec3 uAmbient;
 out vec4 color;
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 toDisplay(vec3 c) { return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
 // how far along its line of sight a pixel's own surface lies, from the picture's plane (far off where nothing is)
 float reachOf(ivec2 q) { float z = texelFetch(uDepthMap, q, 0).r; return z >= 1. ? 1e6 : (z * 2. - 1.) / uDepth; }
+// lava.ts \`lavaColor\`, the twin (change both): crust to 0.3, dull red to 0.62, orange to 1, white-hot at 1
+vec3 lavaColor(float g) {
+  float x = clamp(g, 0., 1.);
+  if (x <= 0.3) return mix(uRamp[0], uRamp[1], x / 0.3);
+  if (x <= 0.62) return mix(uRamp[1], uRamp[2], (x - 0.3) / 0.32);
+  return mix(uRamp[2], uRamp[3], (x - 0.62) / 0.38);
+}
+// potion.ts \`potionColor\`, the twin (change both)
+vec3 potionColor(float dye, float shade, float fizz) {
+  float m = smoothstep(0.25, 0.75, dye), deep = max(0., -shade), lit = max(0., shade) * 0.55, f = clamp(fizz, 0., 1.);
+  vec3 v = mix(uRamp[1], uRamp[2], m);
+  v += (uRamp[0] - v) * deep;
+  v += (uRamp[3] - v) * lit;
+  v += (uRamp[3] - v) * f * 0.85;
+  return clamp(v, 0., 1.);
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), most = ivec2(uHalf * 2.) - 1;
   vec4 lit = texelFetch(uLit, p, 0);
@@ -1169,7 +1191,45 @@ void main() {
   float top = down ? (uWaterLevel - from.y) / uFwd.y : 0., bed = reachOf(p);
   vec3 at = from + uFwd * top;
   vec2 g = (at.xz - uWaterGrid.xy) / uWaterGrid.z;
-  if (!down || bed <= top || any(lessThan(g, vec2(0.))) || any(greaterThanEqual(g, uWaterCells)) || texelFetch(uWet, ivec2(g), 0).r < 0.5) {
+  bool off = !down || bed <= top || any(lessThan(g, vec2(0.))) || any(greaterThanEqual(g, uWaterCells)) || texelFetch(uWet, ivec2(g), 0).r < 0.5;
+  if (uMolten > 0) {
+    // lava or a potion: an opaque surface, colored a pixel at a time from its fields, glowing by its own light
+    if (off) return;
+    vec2 uv = g / uWaterCells, e = 1. / uWaterCells;
+    vec4 f = texture(uBase, uv);
+    float h = waterH(uv);
+    float hx = waterH(uv + vec2(e.x, 0.)) - waterH(uv - vec2(e.x, 0.)), hz = waterH(uv + vec2(0., e.y)) - waterH(uv - vec2(0., e.y));
+    vec3 n = normalize(vec3(-hx, 2. * uWaterGrid.z / uRipple, -hz));
+    // grain fixed on the pool, finer than a cell, so the crust is not one smooth color
+    float grain = foamNoise(at.xz / uWaterGrid.z * 2.7) - 0.5, fine = foamHash(floor(at.xz / max(uUnit, 1e-5)) + 0.5) - 0.5;
+    vec3 own;
+    float shine;
+    if (uMolten == 1) {
+      // the glow a cell, read smoothly, then pulled apart a little so the cracks between plates run as lines and the
+      // crust stays dark: the same ramp the blob pages color it with
+      float g0 = f.b + grain * 0.09 + fine * 0.03;
+      float gl = g0 < 0.3 ? g0 * mix(0.75, 1., smoothstep(0.12, 0.3, g0)) : g0;
+      own = toLinear(lavaColor(gl));
+      shine = smoothstep(0.26, 0.55, gl);
+    } else {
+      float curve = (waterH(uv + vec2(e.x, 0.)) + waterH(uv - vec2(e.x, 0.)) + waterH(uv + vec2(0., e.y)) + waterH(uv - vec2(0., e.y)) - 4. * h) / (uWaterGrid.z * uWaterGrid.z);
+      float shade = clamp(curve / -max(uFull, 1e-6), -1., 1.) + grain * 0.05 + f.g * 0.6;
+      own = toLinear(potionColor(f.b, shade, f.a + f.g * 0.35));
+      shine = uMoltenGlow;
+    }
+    // what does not glow takes the light of the scene like any surface
+    vec3 light = uAmbient * (0.75 + 0.25 * n.y) + uSunColor * max(dot(n, uSunWay), 0.);
+    // what glows gives its own light: lava by its heat, at the stage's glow, a potion softly (its marbling washes out
+    // to white at full strength)
+    float gain = uMolten == 1 ? max(uGlow, 1.) : mix(1., max(uGlow, 1.), 0.35);
+    vec3 c = mix(own * light, own * gain, shine);
+    // a glint off the molten skin where it tips the sun into the eye
+    c += uSunColor * pow(max(dot(reflect(uFwd, n), uSunWay), 0.), 120.) * 0.4 * (1. - shine);
+    // how much of it feeds the halo: a pool is wide, and all of it glowing at full blurred into a cloud of light
+    color = vec4(toDisplay(c), shine * (uMolten == 1 ? 0.6 : 0.3));
+    return;
+  }
+  if (off) {
     // Not through the surface: the water may still be in the line's way from the side, as through the wall of a tank.
     // The stretch of the line that is under the level and over the water's grid is walked, and what lies behind takes
     // the water's color by how much of that stretch is water.
@@ -1672,7 +1732,7 @@ export class SurfelView {
     this.cut = program(gl, FULL_VERT, CUT_FRAG)
     this.wet = this.texture()
     this.base = this.texture()
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array(2))
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4))
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]))
     this.vao = gl.createVertexArray()!
     gl.bindVertexArray(this.vao)
@@ -1825,21 +1885,29 @@ export class SurfelView {
    * rings, what swims in it), a height a cell and how much foam lies there: the surface drawn is this plus whatever the
    * stage stepped itself (a tap's ring). `undefined` for none. The grid must be the water's own.
    */
-  setWaterBase(heights?: Float32Array, foam?: Float32Array) {
+  setWaterBase(heights?: Float32Array, foam?: Float32Array, glow?: Float32Array, swell?: Float32Array) {
     const gl = this.gl, w = this.water
     this.hasBase = !!(heights && w && heights.length === w.nx * w.nz)
     if (!this.hasBase || !w || !heights) return
     const n = w.nx * w.nz
-    if (this.baseData.length !== n * 2) this.baseData = new Float32Array(n * 2)
+    if (this.baseData.length !== n * 4) this.baseData = new Float32Array(n * 4)
     const d = this.baseData
-    for (let i = 0; i < n; i++) { d[i * 2] = heights[i]; d[i * 2 + 1] = foam ? foam[i] : 0 }
+    // a cell: its height, its foam (a potion's swell under a bubble about to pop), and where the pool is molten its
+    // glow (lava), or its dye and froth (a potion: `glow` holds the dye of every cell, then the froth of every cell)
+    const two = !!glow && glow.length >= n * 2
+    for (let i = 0; i < n; i++) {
+      d[i * 4] = heights[i]
+      d[i * 4 + 1] = swell ? swell[i] : foam ? foam[i] : 0
+      d[i * 4 + 2] = glow ? glow[i] : 0
+      d[i * 4 + 3] = two ? glow![n + i] : 0
+    }
     gl.bindTexture(gl.TEXTURE_2D, this.base)
     // half floats can be read smoothly between cells everywhere, which whole floats cannot
     if (this.baseSize[0] !== w.nx || this.baseSize[1] !== w.nz) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, w.nx, w.nz, 0, gl.RG, gl.FLOAT, d)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w.nx, w.nz, 0, gl.RGBA, gl.FLOAT, d)
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
       this.baseSize = [w.nx, w.nz]
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w.nx, w.nz, gl.RG, gl.FLOAT, d)
+    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w.nx, w.nz, gl.RGBA, gl.FLOAT, d)
   }
 
   setWater(w?: WaterInfo) {
@@ -2095,7 +2163,7 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.base)
     gl.uniform1i(this.u(p, 'uBase'), 14)
     gl.uniform1f(this.u(p, 'uHasBase'), this.hasBase ? 1 : 0)
-    gl.uniform1f(this.u(p, 'uCaustics'), w && look && this.simAt.length ? look.caustics : 0)
+    gl.uniform1f(this.u(p, 'uCaustics'), w && !w.molten && look && this.simAt.length ? look.caustics : 0)
     gl.uniform2f(this.u(p, 'uGlints'), w?.glints && this.simAt.length ? w.glints.strength : 0, w?.glints?.reach ?? 1)
     if (w) {
       gl.uniform4f(this.u(p, 'uWaterGrid'), w.x0, w.z0, w.cell, 0)
@@ -2391,6 +2459,17 @@ export class SurfelView {
       gl.uniform3fv(this.u(wp, 'uSkyLow'), w.horizon)
       gl.uniform3fv(this.u(wp, 'uSunWay'), norm(lighting?.sun ?? [0, 1, 0]))
       gl.uniform3fv(this.u(wp, 'uSunColor'), lighting ? lighting.sunColor : [0, 0, 0])
+      const mo = w.molten
+      gl.uniform1i(this.u(wp, 'uMolten'), mo ? (mo.kind === 'lava' ? 1 : 2) : 0)
+      if (mo) {
+        gl.uniform3fv(this.u(wp, 'uRamp'), mo.ramp.flat())
+        gl.uniform1f(this.u(wp, 'uMoltenGlow'), mo.glow)
+        gl.uniform1f(this.u(wp, 'uFull'), mo.full)
+        gl.uniform1f(this.u(wp, 'uGlow'), lighting ? lighting.glow : 1)
+        gl.uniform3fv(this.u(wp, 'uAmbient'), lighting ? lighting.ambient : [1, 1, 1])
+        // with no light of the view's own the pool stands in an even light, as glass does
+        if (!lighting) gl.uniform3fv(this.u(wp, 'uSunColor'), [0, 0, 0])
+      }
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       lit = to
     }

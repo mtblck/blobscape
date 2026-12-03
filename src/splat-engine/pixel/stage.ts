@@ -315,7 +315,7 @@ export class PixelStage {
   private changed = new Set<LooseActor>()
   private looseTick = 0
   private last = 0
-  private field: { heights: Float32Array; foam?: Float32Array } | undefined
+  private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
   private clouds: PixelClouds | undefined
@@ -601,8 +601,12 @@ export class PixelStage {
    * grid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and
    * no longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones
    * may be handed in every frame as they change. `undefined` goes back to the stage's own water.
+   *
+   * Where the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1
+   * (`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles
+   * about to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.
    */
-  setWaterField(field: { heights: Float32Array; foam?: Float32Array } | undefined) {
+  setWaterField(field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined) {
     this.field = field
     this.dirty = true
   }
@@ -863,7 +867,7 @@ export class PixelStage {
     }
     const fell = this.fell(at, now)
     this.lastDrawn = now
-    v.setWaterBase(this.field?.heights, this.field?.foam)
+    v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
       paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,

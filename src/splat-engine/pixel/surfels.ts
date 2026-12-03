@@ -219,6 +219,13 @@ export interface WaterInfo {
   bodies: { bone: number; at: [number, number, number]; r: number }[]
   /** The lamps' light thrown back off the ripples onto what stands round the water (`WaterDoc.caustics`): how strong, and how far from the water it reaches. Left out, none. */
   glints?: { strength: number; reach: number }
+  /**
+   * Where the pool is not water but lava or a potion (`WaterPlan.lava`, `WaterPlan.potion`): its surface is drawn opaque,
+   * a pixel at a time, from the field handed in each frame (a lava's glow a cell, or a potion's dye, froth and swell),
+   * colored along its `ramp` (four sRGB colors, lava.ts `lavaColor`, potion.ts `potionColor`), glowing by `glow` (0 to 1;
+   * lava by its own heat), never mirrored or seen through. `full` is how curved a potion's hollow is at its deepest.
+   */
+  molten?: { kind: 'lava' | 'potion'; ramp: [number, number, number][]; glow: number; full: number }
 }
 
 /** What a loose thing is made of, as the stage takes it: blobs in their rest pose, the bones that carry them, and how much each glows (a byte a blob). An engine `Actor` is one. */
