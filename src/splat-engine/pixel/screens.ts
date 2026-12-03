@@ -865,6 +865,9 @@ void main() {
     a = mix(a, round_ / 8., 0.7 * uA.y);
   }
   float dark = sceneAt(d) ? clamp(1. - lum(a) * 1.7, 0., 1.) : 0.;
+  // a colored pencil lays pigment wherever a thing has a color of its own, however light it is: by its least channel,
+  // which is how far it stands from the paper's white (by lightness alone a sunlit yellow thing was left bare paper)
+  if (sceneAt(d)) dark = mix(dark, max(dark, clamp(1. - min(a.r, min(a.g, a.b)) * 1.5, 0., 0.75)), uA.w);
   // three sets of hatching, each at its own slant, each coming in as the picture darkens; the hand wavers
   float mark = 0.;
   for (int k = 0; k < 3; k++) {
@@ -881,7 +884,8 @@ void main() {
   float line = lineAt(artCell(d + wander)) * (0.55 + 0.45 * tooth) * uA.z;
   float lay = clamp(max(mix(sharp, max(smudge, sharp * 0.6), uA.y), line), 0., 1.);
   vec3 own = a / max(max(a.r, max(a.g, a.b)), 0.2);
-  vec3 c = mix(uC0, mix(uC1, own * 0.55, uA.w), lay);
+  // (a light thing's pigment is its own color at nearly full strength, a dark thing's a deeper shade of it)
+  vec3 c = mix(uC0, mix(uC1, own * mix(0.55, 0.9, smoothstep(0.25, 0.7, lum(a))), uA.w), lay);
   color = vec4(c * (1. - (1. - tooth) * 0.05), 1.);
 }`
 
