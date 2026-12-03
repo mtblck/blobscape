@@ -22885,6 +22885,12 @@
        "doc": "How many texels the sun's shadow map is across, 256 to 2048 (2048 left out): fewer costs a slow graphics card less and gives coarser shadows."
       },
       {
+       "name": "shadowEvery",
+       "optional": true,
+       "type": "number",
+       "doc": "The sun's shadow map is drawn afresh once in this many frames (1 left out): 2 halves its cost, and a moving thing's shadow is then a frame behind it."
+      },
+      {
        "name": "lamps",
        "type": "number",
        "doc": "How strong the scene's own lamps are: 0 for none."

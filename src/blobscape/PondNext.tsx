@@ -245,7 +245,7 @@ export function PondNext() {
     }
     // `?bench=1`: times a frame with one thing switched off at a time, for a device that draws slowly (pixelBench.ts)
     if (params.get('bench') === '1' && !offscreen) {
-      const light = { ...MOON, ...pixelStyle('pixel').light, lampShadow: 1, shadowSize: 2048 }, extras = [{ ...(p.flames as LooseActor), grow: FLAME_GROW }, p.falling.actor as LooseActor]
+      const light = { ...MOON, ...pixelStyle('pixel').light, lampShadow: 1, shadowSize: 2048, shadowEvery: 1 }, extras = [{ ...(p.flames as LooseActor), grow: FLAME_GROW }, p.falling.actor as LooseActor]
       const lit = (name: string, l: Parameters<PixelStage['setLight']>[0]): BenchCase => ({ name, on: () => st.setLight(l), off: () => { st.setLight(null); st.setLight(light) } })
       const looked = (name: string, l: Partial<typeof DEFAULT_PIXEL_LOOK>): BenchCase => ({ name, on: () => st.setLook(l), off: () => st.setLook({ size: 2, paint: true, settle: DEFAULT_PIXEL_LOOK.settle, halo: DEFAULT_PIXEL_LOOK.halo, water: DEFAULT_PIXEL_LOOK.water }) })
       const cases: BenchCase[] = [
@@ -255,6 +255,8 @@ export function PondNext() {
         lit('no dark corners', { corners: 0 }),
         lit('moon shadow map 1024', { shadowSize: 1024 }),
         lit('moon shadow map 512', { shadowSize: 512 }),
+        lit('moon shadow map 1024, every other frame', { shadowSize: 1024, shadowEvery: 2 }),
+        lit('moon shadow map 1024, every fourth frame', { shadowSize: 1024, shadowEvery: 4 }),
         lit('no light at all (no shadow map)', null),
         looked('water: no mirror, no caustics', { water: { ...DEFAULT_PIXEL_LOOK.water, mirror: 0, caustics: 0 } }),
         looked('no water pass', { water: undefined as never }),
@@ -297,7 +299,7 @@ export function PondNext() {
     const st = stage.current
     if (!st) return
     st.setStyle(style)
-    if (style.light !== null) st.setLight({ ...MOON, ...style.light, lampShadow: shadows ? 1 : 0, shadowSize: coarse ? PHONE_SHADOW : 2048 })
+    if (style.light !== null) st.setLight({ ...MOON, ...style.light, lampShadow: shadows ? 1 : 0, shadowSize: coarse ? PHONE_SHADOW : 2048, shadowEvery: coarse && !offscreen ? 2 : 1 })
     st.setLook(motion ? { size, hold: motion } : { size })
     if (calm) st.setLook({ hold: 0, screen: calmScreen(style) })
     if (offscreen && ready) st.frame(st.time)

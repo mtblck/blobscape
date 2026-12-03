@@ -143,6 +143,8 @@ export interface Lighting {
   sunAt?: Vec3
   /** How many texels the sun's shadow map is across (2048 left out): fewer costs a slow graphics card less and gives coarser shadows. */
   sunSize?: number
+  /** The sun's shadow map is drawn afresh once in this many frames (1 left out); between, the last one is read where it was laid. */
+  sunEvery?: number
 }
 
 /** A window the sun comes in through (a description's `air.windows`): its middle, half its width and height, the way its wall faces, the floor its beams land on, their color (linear) and how much they are seen. */
@@ -2311,6 +2313,9 @@ export class SurfelView {
   private standCount = 0
   /** How many texels across the sun's shadow map is just now. */
   private sunSize = SHADOW_SIZE
+  /** The sun's map as last drawn: what it was drawn for and the point it was laid about, and how many frames have read it. */
+  private sunKept: { key: string; at: readonly number[] } | undefined
+  private sunAge = 0
 
   /**
    * The moving things' stand-ins where they stand now (surfels.ts `fitStandIns`, posed): `count` capsules, each its two
@@ -2462,8 +2467,14 @@ export class SurfelView {
     const depth = 1 / (far + Math.hypot(origin[0], origin[1], origin[2]) + (persp > 0 ? unit / persp : 0))
     const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunSize = Math.max(256, Math.min(SHADOW_SIZE, Math.round(lighting?.sunSize ?? SHADOW_SIZE))), sunUnit = ((this.sunReach || this.reach) * 2.1) / sunSize, sunDepth = 1 / far
     // the sun's map about a point moved onto whole texels of its own, so its shadows stay put as that point moves
-    const sunAt = lighting?.sunAt ? onTexels(lighting.sunAt, sun, sunUnit) : [0, 0, 0]
-    if (lighting) {
+    let sunAt: readonly number[] = lighting?.sunAt ? onTexels(lighting.sunAt, sun, sunUnit) : [0, 0, 0]
+    // a map kept from an earlier frame is read where it was laid; another sun, size or reach draws it afresh at once
+    const sunKey = lighting ? `${lighting.sun.join()}|${sunSize}|${sunUnit}|${this.count}` : ''
+    const kept = lighting && this.sunKept && this.sunKept.key === sunKey && this.sunAge++ % Math.max(1, Math.round(lighting.sunEvery ?? 1)) !== 0 ? this.sunKept : undefined
+    if (kept) sunAt = kept.at
+    else if (lighting) {
+      this.sunKept = { key: sunKey, at: sunAt }
+      this.sunAge = 1
       if (sunSize !== this.sunSize) {
         this.sunSize = sunSize
         gl.bindTexture(gl.TEXTURE_2D, this.shadow.depth)
