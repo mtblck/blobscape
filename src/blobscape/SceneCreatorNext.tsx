@@ -36,6 +36,7 @@ import { forgetKept, isModel, keepModel, keptModels, modelClip, modelId, modelJo
 import { readModel, scanModel } from './creator/openModel.ts'
 import { SCAN_CELL, scanGround, scanProject, scanTall } from './creator/scanLand.ts'
 import { takeScan } from './handoff.ts'
+import { isDescription, readDescribed } from './creator/described.ts'
 import { ImportError } from '../splat-core/importer.ts'
 import { MeshFileError } from '../splat-engine/meshFile.ts'
 import { sceneRig } from './creator/engineFile.ts'
@@ -609,7 +610,9 @@ export function SceneCreatorNext() {
   const openFile = async (f: File | undefined) => {
     if (!f) return
     if (SCAN_FILE.test(f.name)) { await openScanLand(f); return }
-    const read = readFile(await f.text())
+    const text = await f.text()
+    // a scene description (what Diorama opens; Biome Islands saves one) comes in as a project of its own land and props (#379)
+    const read = isDescription(text) ? { ...readDescribed(text), models: [] as ModelFile[] } : readFile(text)
     if (!read.project) { setExportNote(`Not opened: ${read.problems.slice(0, 3).join('; ') || 'not a Scene Creator file'}`); return }
     const id = newId()
     // the models it carries are kept as if opened here
@@ -1209,7 +1212,7 @@ export function SceneCreatorNext() {
                       <input type="file" accept=".json,application/json,.ply,.spz,.splat,.ksplat" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
                     </label>
                   </div>
-                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather. Open a file also takes a splat scan (.ply, .spz, .splat, .ksplat) as the land of a new scene, leveled and cleaned, with the light it was scanned in taken out so this scene's light falls on it.</p>
+                  <p className="text-xs text-ink-faint">A file holds the land, the props and where they stand, the light and the weather. Open a file also takes a scene description (.json, as Diorama opens), its marked things as props, and a splat scan (.ply, .spz, .splat, .ksplat) as the land of a new scene, leveled and cleaned, with the light it was scanned in taken out so this scene's light falls on it.</p>
                 </div>
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">A link to the scene</h2>

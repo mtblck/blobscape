@@ -598,8 +598,11 @@ export function Islands() {
                   <Button primary onClick={another}>Another island</Button>
                   <Button onClick={save} data-testid="islands-save">{count === 1 ? 'Save its description' : 'Save the first island’s description'}</Button>
                 </div>
-                {/* TODO: the Scene Creator drawn with the pixel renderer can't open a scene description yet, so this
-                    goes to the old page (`?engine=old`) until it can. */}
+                {/* TODO: this goes to the old Scene Creator (`?engine=old`). The new one opens a scene description now, but it
+                    joins every piece into one pixel scene of at most 255 bones, and an island's land and 40 props come to
+                    about 287 (meadow seed 1), so it stops with "the pieces have 287 bones between them"; it also took
+                    about fifteen minutes to cut in software at Standard. Point it at the new page once pieces can be
+                    drawn past 255 bones between them (or a land's still things share one bone) and the cut is quicker. */}
                 <p className="text-xs text-ink-faint">
                   The saved file opens in <a href={`${href({ page: 'creator' })}?engine=old`} className="underline decoration-rule underline-offset-2 hover:text-accent">Scene Creator</a> (Scene, Open a file), where its first 40 trees and stones are props you can move, and
                   in <a href={href({ page: 'diorama' })} className="underline decoration-rule underline-offset-2 hover:text-accent">Diorama</a>.

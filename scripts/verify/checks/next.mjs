@@ -259,6 +259,16 @@ export default [
         const opened = carried ? await f.page.evaluate(grabIn, { t: 1, hook: '__creatorNext', view: 'creator-next-view' }) : undefined
         if (!(carried && opened.scene > 0.02)) fails.push(`scene-creator-next: the scan scene's file in a fresh browser ${JSON.stringify({ fresh, carried, opened, note: await f.page.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
         else ok(`scene-creator-next: the scan scene saved as a file opens in a fresh browser with its scan and its boulder (${pct(opened.scene)} scene)`)
+
+        // a scene description (what Diorama opens) comes in as a project of its own land and its marked props
+        if (fresh) {
+          const posts = '{"name":"Two posts","loop":4,"palette":["#1f2d55","#4a6fae","#1b3a2a","#c79a63","#f4f1e4","#0a0f1e"],"camera":{"target":[0,0.3,0],"distance":3,"azimuth":18,"elevation":13},"bones":[{"name":"post","at":[-0.4,0,0],"prop":"Post"},{"name":"lamp","at":[0.4,0,0],"prop":"Lamp"}],"parts":[{"paint":"#1f2d55","shape":{"kind":"box","at":[0,-0.05,0],"half":[1,0.05,1]}},{"bone":"post","paint":"#4a6fae","shape":{"kind":"box","at":[-0.4,0.3,0],"half":[0.06,0.3,0.06]}},{"bone":"lamp","paint":"#1b3a2a","shape":{"kind":"sphere","at":[0.4,0.2,0],"r":0.2}}]}'
+          await f.page.getByTestId('creator-next-open').setInputFiles({ name: 'two-posts.json', mimeType: 'application/json', buffer: Buffer.from(posts) })
+          const described = await f.page.waitForFunction(() => { const h = window.__creatorNext, pr = h.project(); return !!h.ready && pr?.name === 'Two posts' && typeof pr.land === 'object' && pr.props.length === 2 && h.pieces === 3 }, null, { timeout: 200000 }).then(() => true, () => false)
+          const drawn = described ? await f.page.evaluate(grabIn, { t: 1, hook: '__creatorNext', view: 'creator-next-view' }) : undefined
+          if (!(described && drawn.scene > 0.02)) fails.push(`scene-creator-next: a scene description from Open a file ${JSON.stringify({ described, drawn, note: await f.page.getByTestId('creator-next-export-note').innerText().catch(() => '') })}`)
+          else ok(`scene-creator-next: a scene description from Open a file opens as its land and its two marked props (${pct(drawn.scene)} scene)`)
+        }
         await f.ctx.close()
       }
     },
