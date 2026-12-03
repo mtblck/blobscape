@@ -430,12 +430,13 @@ const SURFEL_SKIN = 3.5
 /**
  * Stand-ins for the moving things' lamp shadows: on each bone not `still` (every bone, when left out), a capsule along
  * the long way of the solid surfels it carries (their mean and their spread's main axis), a little thinner than they
- * are, so the thing does not shade itself. At most `most`, the biggest kept.
+ * are, so the thing does not shade itself. At most `most`, the biggest kept. `boneOf` names each surfel's bone where
+ * the record's own byte cannot (a cut of more than 256 bones).
  */
-export function fitStandIns(data: Float32Array, solid: number, { still, most = MAX_STAND_INS }: { still?: ArrayLike<number>; most?: number } = {}): StandIn[] {
+export function fitStandIns(data: Float32Array, solid: number, { still, most = MAX_STAND_INS, boneOf }: { still?: ArrayLike<number>; most?: number; boneOf?: (surfel: number) => number } = {}): StandIn[] {
   const by = new Map<number, number[]>()
   for (let i = 0; i < solid; i++) {
-    const o = i * SURFEL_FLOATS, bone = Math.round(data[o + 3]) & 255
+    const o = i * SURFEL_FLOATS, bone = boneOf ? boneOf(i) : Math.round(data[o + 3]) & 255
     if (still?.[bone] || !blocks(data, o)) continue
     let list = by.get(bone)
     if (!list) by.set(bone, list = [])

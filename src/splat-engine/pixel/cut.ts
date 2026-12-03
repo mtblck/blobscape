@@ -49,7 +49,7 @@ export interface PixelScene {
   morphs?: { data: Float32Array; names: string[]; targets: number[] }
   /**
    * A creature's cut only (`cutPixelCreature`): which of the creature's blobs each surfel came from, by its index among
-   * them (−1 for a floor's tile), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their
+   * them (below 0 for a floor's tile: −1 less the tile's number, counted along x and then z), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their
    * surfels by it and hands them to `PixelStage.recolorSurfels`. Placing or joining the cut leaves it out.
    */
   from?: Int32Array

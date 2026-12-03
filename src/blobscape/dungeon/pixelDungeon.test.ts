@@ -4,7 +4,7 @@ import { Skeleton } from '../../splat-engine/rig.ts'
 import { MAX_LIGHTS as ENGINE_LIGHTS } from '../../splat-engine/engine.ts'
 import { Dungeon, MAX_LIGHTS } from './dungeon.ts'
 import { HALF } from './game.ts'
-import { DungeonClock, FLOOR_SLOT, HERO_BONES, PILLARS_SLOT, SIDES, WALLS_SLOT, copyDungeonPose, cutAway, cutDungeon, dungeonBody, firstBones, looseOf, paintColors, paintMaps, sideOf, stillBones, wallsAway } from './pixelDungeon.ts'
+import { DungeonClock, FLOOR_SLOT, HERO_BONES, PILLARS_SLOT, SIDES, WALLS_SLOT, copyDungeonPose, cutAway, cutDungeon, dungeonBody, firstBones, looseOf, FloorTiles, WallTiles, paintColors, pillarMap, sideOf, stillBones, wallsAway } from './pixelDungeon.ts'
 
 // one light dungeon for the file: the body and the pose are looked at, and one cut at the lightest detail is shared
 const d = new Dungeon({ detail: 0.3, look: 'forest', difficulty: 'normal', light: 'live' })
@@ -31,12 +31,37 @@ test('the cut keeps every bone, says which blob each surfel came from, and has a
   const s = cut.scene
   assert.ok(s.bones.length > 256 && s.from && s.from.length === s.count)
   assert.ok(s.field, 'no distance field')
-  const maps = paintMaps(s, cut.blobFirst, [d.floor.blobs.count, d.walls.blobs.count, d.pillars.blobs.count])
-  // nearly every floor blob is a surfel, and each map's blobs lie within its actor
-  assert.ok(maps[0].surfels.length > d.floor.blobs.count * 0.9, `${maps[0].surfels.length} floor surfels of ${d.floor.blobs.count}`)
-  maps.forEach((m, k) => { const n = [d.floor, d.walls, d.pillars][k].blobs.count; for (const b of m.blobs) if (b < 0 || b >= n) assert.fail(`map ${k} has blob ${b}`) })
-  const c = paintColors(maps[0], d.floor.blobs.color)
-  assert.deepEqual([...c.subarray(0, 3)], [...d.floor.blobs.color.subarray(maps[0].blobs[0] * 3, maps[0].blobs[0] * 3 + 3)])
+  // the pillars' blobs are found among the surfels, each within the pillars
+  const map = pillarMap(s, cut.blobFirst, d.pillars.blobs.count)
+  assert.ok(map.surfels.length > d.pillars.blobs.count * 0.9, `${map.surfels.length} pillar surfels of ${d.pillars.blobs.count}`)
+  for (const b of map.blobs) if (b < 0 || b >= d.pillars.blobs.count) assert.fail(`the map has blob ${b}`)
+  const c = paintColors(map, d.pillars.blobs.color)
+  assert.deepEqual([...c.subarray(0, 3)], [...d.pillars.blobs.color.subarray(map.blobs[0] * 3, map.blobs[0] * 3 + 3)])
+})
+
+test('the floor and the walls are tiles: flagstones with no near-black on them, and burning stone is repainted and glows', () => {
+  const floor = new FloorTiles(cut), walls = new WallTiles(cut, d.game.ground)
+  assert.ok(cut.tiles.floor > 10000 && cut.tiles.walls > 5000, JSON.stringify(cut.tiles))
+  // every tile is a surfel of the cut, at floor height or on a wall
+  for (const sf of floor.surfels) if (sf < 0) assert.fail('a floor tile has no surfel')
+  for (let k = 0; k < floor.blobs.count; k++) if (Math.abs(floor.blobs.center[k * 3 + 1]) > 1e-6) assert.fail('a floor tile is off the floor')
+  for (let k = 0; k < walls.blobs.count; k++) {
+    const x = walls.blobs.center[k * 3], z = walls.blobs.center[k * 3 + 2]
+    if (Math.abs(Math.max(Math.abs(x), Math.abs(z)) - 7) > 1e-4) assert.fail(`a wall tile stands at ${x}, ${z}`)
+  }
+  // the specks were near-black grout: no tile is that dark
+  let darkest = 1
+  for (let k = 0; k < floor.blobs.count; k++) darkest = Math.min(darkest, Math.max(floor.blobs.color[k * 3], floor.blobs.color[k * 3 + 1], floor.blobs.color[k * 3 + 2]))
+  assert.ok(darkest > 0.17, `the darkest flagstone tile is ${darkest}`)
+  // nothing burns yet: nothing to send; after a fire the floor is repainted and some of it glows
+  const g = d.game.ground
+  assert.equal(floor.paint(g, true), true)
+  assert.equal(floor.paint(g), false)
+  assert.ok(floor.glow.every((v) => v === 0))
+  g.light(0, 0, 'fire')
+  assert.equal(floor.paint(g), true)
+  assert.ok(floor.glow.some((v) => v > 0.2), 'no tile glows where the floor burns')
+  walls.paint(g, true)
 })
 
 test('a frame’s pose copied onto the cut puts every bone where the dungeon’s own skeletons do', () => {

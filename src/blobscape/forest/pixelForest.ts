@@ -136,10 +136,21 @@ export const LOOK_UP = 0.8
 /** Where the view looks for an elf: a little ahead of it, at its middle. */
 export const lookAt = (w: Walker): Vec3 => [w.x + Math.sin(w.heading) * LEAD, LOOK_UP, w.z + Math.cos(w.heading) * LEAD]
 
-/** The view's target moved `dt` seconds on toward where it wants to be: eased, so a turn swings it round rather than jumping. */
-export function followed(from: Vec3, to: Vec3, dt: number): Vec3 {
-  const k = 1 - Math.exp(-dt * FOLLOW)
-  return [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k, from[2] + (to[2] - from[2]) * k]
+/** The least speed the view closes on where it wants to be, meters a second: what brings an ease to an end. */
+export const FOLLOW_LEAST = 1.2
+/**
+ * The view's target moved `dt` seconds on toward where it wants to be: eased, so a turn swings it round rather than
+ * jumping, but never slower than `FOLLOW_LEAST`, and there exactly once that reaches it. A plain ease never arrives,
+ * and its tail, moved onto whole art pixels, came as a few late jumps of a pixel each after the walker had stopped
+ * (Matt, 2026-12-03, on Dungeon Run: the world shifted slightly several times before settling). `rate` is how fast it
+ * catches up, a second, where a page wants its own.
+ */
+export function followed(from: Vec3, to: Vec3, dt: number, rate = FOLLOW): Vec3 {
+  const d: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]], far = Math.hypot(d[0], d[1], d[2])
+  const step = Math.max(far * (1 - Math.exp(-dt * rate)), FOLLOW_LEAST * dt)
+  if (step >= far) return [to[0], to[1], to[2]]
+  const k = step / far
+  return [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k]
 }
 
 /**

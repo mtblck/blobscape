@@ -86,6 +86,82 @@ export function makeFloor(detail: number, live = false): Creature {
   return still(blobs)
 }
 
+/** How many tiles a flagstone is across where the floor is laid as square tiles, by detail: even, so every other row shifts by half a slab. */
+export const slabTiles = (detail: number) => (detail < 0.6 ? 10 : detail < 1.4 ? 14 : 20)
+/** A flagstone's side, meters. */
+export const SLAB = 0.95
+/** The line between flagstones, where the floor is tiles: dark, not black, since a line there is a whole tile wide. */
+const JOINT: Vec3 = [0.2, 0.19, 0.18]
+/**
+ * The flagstones as square tiles (the pixel renderer's floor: scattered blobs, drawn as hard discs, left the dark grout
+ * as specks and ragged lines all over the stone): tile (`xi`, `zi`) of a floor `n` tiles a slab, its middle at (`x`,
+ * `z`). The same slabs as `makeFloor`: rows with every other one shifted half a slab, each slab its own stone, a line
+ * one tile wide between them, slow blotches over the stone and moss here and there along the lines.
+ */
+export function flagstone(x: number, z: number, xi: number, zi: number, n: number, live = true): Vec3 {
+  const row = Math.floor(zi / n), sx = xi + (row % 2) * (n / 2), col = Math.floor(sx / n)
+  const u = sx - col * n, v = zi - row * n
+  const slab = rng(row * 131 + col * 17 + 3)
+  const base = STONE[Math.floor(slab() * STONE.length)], k = 0.92 + slab() * 0.14
+  const p: Vec3 = [x, 0, z]
+  const joint = u === 0 || v === 0, beside = u === 1 || v === 1 || u === n - 1 || v === n - 1
+  let c: Vec3 = joint ? JOINT : mix(base, mix(base, [0.3, 0.29, 0.28], 0.6), spots(p, 4.5, row) * 0.5)
+  if ((joint || beside) && spots(p, 2.2, 5) > 0.7) c = mix(c, MOSS, joint ? 0.5 : 0.6)
+  return lighter(live)(joint ? c : [c[0] * k, c[1] * k, c[2] * k], p)
+}
+
+/** A door's opening on its wall, as distance along the wall and height: a rectangle with a round top, `pad` wider all round. */
+function inDoorway(p: Vec3, pad: number): boolean {
+  return DOORS.some((d) => {
+    const side = Math.abs(d.x) > HALF - 1
+    const along = side ? p[2] - d.z : p[0] - d.x
+    const onWall = side ? Math.abs(p[0] - Math.sign(d.x) * HALF) < 0.01 : Math.abs(p[2] - Math.sign(d.z) * HALF) < 0.01
+    if (!onWall) return false
+    const w = DOOR_W + pad, top = DOOR_H - DOOR_W + pad
+    if (Math.abs(along) > w) return false
+    return p[1] < top || Math.hypot(along, p[1] - top) < w
+  })
+}
+
+/** A square of a wall laid as tiles: its middle, the way into the hall, its color and half its side. */
+export interface WallTile { at: Vec3; n: Vec3; color: Vec3; half: number }
+/** How many tiles a brick is high where the walls are laid as square tiles, by detail (a brick is twice as long). */
+export const brickTiles = (detail: number) => (detail < 0.6 ? 3 : detail < 1.4 ? 4 : 6)
+/**
+ * The four walls as square tiles (the pixel renderer's walls: scattered blobs drawn as hard discs left holes the dark
+ * showed through and their mortar as specks): the same staggered brick as `makeWalls`, a brick `n` tiles high and twice
+ * as long with a line of mortar one tile wide, each brick its own shade, the arch round each doorway in paler stone,
+ * the doorways left open, damp and moss along the foot.
+ */
+export function wallTiles(detail: number, live = true): WallTile[] {
+  const lit = lighter(live), n = brickTiles(detail), side = 0.3 / n, out: WallTile[] = []
+  const sides = [
+    { n: [0, 0, -1] as Vec3, at: (s: number, y: number): Vec3 => [s, y, HALF] },
+    { n: [0, 0, 1] as Vec3, at: (s: number, y: number): Vec3 => [s, y, -HALF] },
+    { n: [-1, 0, 0] as Vec3, at: (s: number, y: number): Vec3 => [HALF, y, s] },
+    { n: [1, 0, 0] as Vec3, at: (s: number, y: number): Vec3 => [-HALF, y, s] },
+  ]
+  const along = Math.ceil((2 * HALF) / side), up = Math.ceil(WALL_H / side)
+  sides.forEach((w, wi) => {
+    for (let yi = 0; yi < up; yi++) for (let si = 0; si < along; si++) {
+      const s = -HALF + (si + 0.5) * side, y = (yi + 0.5) * side
+      const p = w.at(s, y)
+      if (inDoorway(p, 0)) continue
+      const row = Math.floor(yi / n), bs = si + (row % 2) * n, col = Math.floor(bs / (2 * n))
+      const u = bs - col * 2 * n, v = yi - row * n
+      const brick = rng(row * 977 + col * 31 + wi * 7 + 1)
+      const arch = inDoorway(p, 0.22), joint = !arch && (u === 0 || v === 0)
+      const k = 0.9 + brick() * 0.18
+      let c: Vec3 = arch ? mix(BRICK[2], [0.6, 0.58, 0.55], 0.5) : joint ? [0.22, 0.2, 0.19] : mix(BRICK[Math.floor(brick() * BRICK.length)], [0.3, 0.27, 0.25], spots(p, 5, row) * 0.4)
+      if (!joint && !arch) c = [c[0] * k, c[1] * k, c[2] * k]
+      // damp, dark and mossy along the foot of the wall
+      if (y < 0.5) c = mix(c, spots(p, 3, 2) > 0.6 ? MOSS : [0.2, 0.19, 0.18], (1 - y / 0.5) * 0.6)
+      out.push({ at: p, n: w.n, color: lit(c, p, w.n), half: side / 2 })
+    }
+  })
+  return out
+}
+
 /** The four walls, in staggered brick, with an arched doorway where each door is. */
 export function makeWalls(detail: number, live = false): Creature {
   const lit = lighter(live)

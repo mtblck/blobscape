@@ -460,9 +460,10 @@ export class PixelStage {
    * Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob
    * each came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only
    * the rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).
-   * The cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again.
+   * The cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again. `glow`, one
+   * number a surfel from 0 to 1, also sets how much each gives its own light (stone that burns); left out, that is kept.
    */
-  recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>) {
+  recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>, glow?: ArrayLike<number>) {
     const s = this.scene
     if (!s || !surfels.length) return
     const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
@@ -471,6 +472,7 @@ export class PixelStage {
       const i = surfels[j]
       if (!(i >= 0 && i < s.count)) continue
       s.data[i * SURFEL_FLOATS + 7] = packColor(byte(colors[j * 3]), byte(colors[j * 3 + 1]), byte(colors[j * 3 + 2]))
+      if (glow) s.data[i * SURFEL_FLOATS + 13] = Math.max(0, Math.min(1, glow[j]))
       lo = Math.min(lo, i)
       hi = Math.max(hi, i)
     }

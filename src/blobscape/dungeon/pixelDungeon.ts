@@ -1,10 +1,12 @@
 import { Blobs, quatFacing } from '../../splat-core/blobs.ts'
 import type { Creature } from '../../splat-engine/body.ts'
 import { Skeleton, emptySkin, setWeights, type Bone } from '../../splat-engine/rig.ts'
-import { cutPixelCreature, type LooseActor, type PixelCreature, type PixelLamp, type PixelScene, type Vec3 } from '../../splat-engine/pixel/index.ts'
+import { cutPixelCreature, type LooseActor, type PixelFace, type PixelCreature, type PixelLamp, type PixelScene, type Vec3 } from '../../splat-engine/pixel/index.ts'
 import { Dungeon } from './dungeon.ts'
 import { HALF, KINDS, PILLARS, type Difficulty, type GameEvent, type Input } from './game.ts'
-import { TORCHES, WALL_H } from './hall.ts'
+import { SLAB, TORCHES, WALL_H, flagstone, slabTiles, wallTiles } from './hall.ts'
+import { climbCells, paintClimb, paintFloor } from './elements.ts'
+import type { Ground } from './ground.ts'
 import { ELF_BONES } from '../../splat-engine/zoo/elf.ts'
 import { Impact } from './impact.ts'
 
@@ -59,14 +61,13 @@ function subset(c: Creature, keep: (i: number) => boolean): { blobs: Blobs; skin
 }
 
 /**
- * The walls and the torches' iron as one actor of four still bones, one a side: the walls' blobs first and in their own
- * order (so the climbing frost and fire recolor them by index), then each torch's bracket and cup on its wall's bone.
+ * The walls' slot: four still bones, one a side, with each torch's bracket and cup on its wall's bone. The walls
+ * themselves are not blobs here: the cut lays them as square tiles on these bones (`cutDungeon`).
  */
 export function hallWalls(d: Dungeon): Creature {
   const iron = subset(d.torches, (i) => heaviest(d.torches, i) === 0)
-  const w = d.walls.blobs, n = w.count + iron.blobs.count
+  const n = iron.blobs.count
   const blobs = new Blobs(n), skin = emptySkin(n)
-  for (let i = 0; i < w.count; i++) blobs.push(w.get(i))
   for (let i = 0; i < iron.blobs.count; i++) blobs.push(iron.blobs.get(i))
   for (let i = 0; i < n; i++) setWeights(skin, i, [[sideOf(blobs.center[i * 3], blobs.center[i * 3 + 2]), 1]])
   const skeleton = new Skeleton(SIDES.map((s): Bone => ({ name: `wall-${s.name}`, parent: -1, head: [0, 0, 0] })))
@@ -94,6 +95,24 @@ export function lidded(pillars: Creature): Creature {
   return { blobs, skin, skeleton: pillars.skeleton }
 }
 
+/**
+ * The mortar between the walls' bricks and the pillars' drums is scattered near-black blobs, which soft blobs blended
+ * into thin dark lines and hard discs draw as black specks all over the stone (as they did the floor's): a blob darker
+ * than `MORTAR_UNDER` in every channel is mortar, and is drawn `MORTAR_LIFT` times as light, a shade of the stone.
+ */
+export const MORTAR_UNDER = 0.2, MORTAR_LIFT = 2.5
+const mortars = new WeakMap<Blobs, Uint8Array>()
+/** Which of an actor's blobs are mortar (a byte each), told from their colors the first time it is asked, before anything burns. */
+export function mortarOf(b: Blobs): Uint8Array {
+  let m = mortars.get(b)
+  if (!m) {
+    m = new Uint8Array(b.count)
+    for (let i = 0; i < b.count; i++) m[i] = Math.max(b.color[i * 3], b.color[i * 3 + 1], b.color[i * 3 + 2]) < MORTAR_UNDER ? 1 : 0
+    mortars.set(b, m)
+  }
+  return m
+}
+
 /** What is cut, in order: an actor of the dungeon, or the walls (`hallWalls`, posed by `cutAway` alone). */
 export type Slot = Creature | 'walls'
 /** The cut's actors, in the body's order: hero, floor, walls, pillars, every slime of the pools, the props. */
@@ -119,7 +138,8 @@ export interface DungeonBody extends PixelCreature {
 }
 
 export function dungeonBody(d: Dungeon): DungeonBody {
-  const slots = slotsOf(d), actors = slots.map((s) => (s === 'walls' ? hallWalls(d) : s === d.pillars ? lidded(s) : s))
+  // the floor's own blobs are left out: the cut lays the flagstones as square tiles (`cutDungeon`), its bone kept so the slots stay as they are
+  const slots = slotsOf(d), actors = slots.map((s) => (s === 'walls' ? hallWalls(d) : s === d.pillars ? lidded(s) : s === d.floor ? { ...s, blobs: new Blobs(0) } : s))
   const n = actors.reduce((s, a) => s + a.blobs.count, 0)
   const blobs = new Blobs(n)
   const joints = new Uint16Array(n * 4), weights = new Float32Array(n * 4), partOf = new Uint16Array(n), glow = new Uint8Array(n)
@@ -134,6 +154,10 @@ export function dungeonBody(d: Dungeon): DungeonBody {
     blobs.scale.set(b.scale.subarray(0, c * 3), at * 3)
     blobs.quat.set(b.quat.subarray(0, c * 4), at * 4)
     blobs.color.set(b.color.subarray(0, c * 3), at * 3)
+    if (slots[k] === d.pillars) {
+      const own = d.pillars.blobs, m = mortarOf(own)
+      for (let i = 0; i < own.count; i++) if (m[i]) for (let j = 0; j < 3; j++) blobs.color[(at + i) * 3 + j] = Math.min(1, blobs.color[(at + i) * 3 + j] * MORTAR_LIFT)
+    }
     blobs.opacity.set(b.opacity.subarray(0, c), at)
     for (let i = 0; i < c * 4; i++) { joints[at * 4 + i] = a.skin.joints[i] + base; weights[at * 4 + i] = a.skin.weights[i] }
     // each actor a part of its own: lines between things, and the skin's stretch looks for neighbors within one rig
@@ -146,28 +170,47 @@ export function dungeonBody(d: Dungeon): DungeonBody {
   return { blobs, skin, skeleton: new Skeleton(bones), partOf, glow, joints, first, blobFirst }
 }
 
-/**
- * The floor under the flagstones (sRGB), which shows where their discs leave a gap: a stone gray, since hard discs leave
- * gaps that the old page's soft blobs blended over, and a dark floor there read as black cracks everywhere.
- */
-export const UNDERFLOOR: Vec3 = [0.34, 0.32, 0.3]
-
 /** The dungeon cut for the pixel renderer, and where the floor's, the walls' and the pillars' blobs start in its body. */
-export interface DungeonCut { scene: PixelScene; blobFirst: number[]; detail: number }
+export interface DungeonCut {
+  scene: PixelScene; blobFirst: number[]; detail: number
+  /** How many tiles the floor is, and the walls after them (in `PixelScene.from`, tile `k` is −1 − `k`); the ceiling's follow. */
+  tiles: { floor: number; walls: number }
+}
+/** The ceiling's stone (sRGB), and its slabs' side, meters. */
+const CEILING: Vec3 = [0.3, 0.28, 0.27], CEILING_SLAB = 0.7
 
 /** What the cut worker is asked: a detail and the hero's look, and at most how many surfels (a phone's budget), with a number for the answer. */
 export interface DungeonCutJob { id: number; detail: number; look: string; most?: number }
 
 /**
  * Cuts the dungeon: built with live light (the stone's own colors, for the stage's lamps), its solid things joined and
- * cut over a dark underfloor, the floor's, walls' and pillars' bones marked still so their surfels cast the lamps' shadows.
+ * cut over a floor of flagstones laid as square tiles (hall.ts `flagstone`; Matt, 2026-12-03: "the floor specks need to
+ * be cleaned up": the floor's own scattered blobs, drawn as hard discs, left its dark grout as specks), the walls' and
+ * pillars' bones marked still so their surfels cast the lamps' shadows. The walls are tiles too (hall.ts `wallTiles`,
+ * each on its wall's bone, so a wall is still taken away whole), and so is a ceiling: plain slabs that face down, so the
+ * view from above never sees them and the chase view has stone over the walls where it had the dark.
  */
 export function cutDungeon(detail: number, look: string): DungeonCut {
   let body: DungeonBody | undefined
   // built inside the cut, so the hero is made with no light in its colors as every creature on the renderer is
   const make = () => (body = dungeonBody(new Dungeon({ detail, look, difficulty: 'normal', light: 'live' })))
-  const scene = cutPixelCreature(make, { floor: { half: HALF, colors: [UNDERFLOOR, UNDERFLOOR], y: -0.02 }, still: stillBones() })
-  return { scene, blobFirst: body!.blobFirst, detail }
+  const n = slabTiles(detail)
+  // the walls' bones are the walls' slot's, one a side: known before the body is made, since the hero's bones never change
+  const wallBone = HERO_BONES + 1
+  const walls = wallTiles(detail).map((t): PixelFace => {
+    // up the wall and along it, so their cross is the way into the hall
+    const v: Vec3 = [0, t.half, 0], u: Vec3 = [t.n[2] * t.half, 0, -t.n[0] * t.half]
+    return { at: t.at, u, v, color: t.color, bone: wallBone + sideOf(t.at[0], t.at[2]) }
+  })
+  const lid: PixelFace[] = [], across = Math.ceil((2 * HALF) / CEILING_SLAB), h = CEILING_SLAB / 2
+  for (let zi = 0; zi < across; zi++) for (let xi = 0; xi < across; xi++) {
+    const k = 0.85 + (((xi * 7 + zi * 13) % 5) / 4) * 0.3
+    lid.push({ at: [-HALF + (xi + 0.5) * CEILING_SLAB, WALL_H, -HALF + (zi + 0.5) * CEILING_SLAB], u: [h, 0, 0], v: [0, 0, h], color: [CEILING[0] * k, CEILING[1] * k, CEILING[2] * k] })
+  }
+  const scene = cutPixelCreature(make, { floor: { half: HALF, tile: SLAB / n, colorAt: (x, z, xi, zi) => flagstone(x, z, xi, zi, n) }, faces: [...walls, ...lid], still: stillBones(), casts: new Uint8Array(HERO_BONES).fill(1) })
+  let floor = 0
+  for (const f of scene.from!) if (f < 0) floor++
+  return { scene, blobFirst: body!.blobFirst, detail, tiles: { floor: floor - walls.length - lid.length, walls: walls.length } }
 }
 
 /** The hero's bones: the elf's and two more, the sword's and the orb's (hero.ts). */
@@ -282,23 +325,82 @@ export function dungeonLamps(d: Dungeon): PixelLamp[] {
 }
 
 /**
- * Which of the cut's surfels stand for which of the floor's, the walls' and the pillars' blobs, so the stage can take
- * their colors again as the ground burns and freezes: for each, the surfels and the blob of that actor each came from.
+ * Which of the cut's surfels stand for which of the pillars' blobs, so the stage can take their colors again as fire and
+ * frost climb them: the surfels and the pillar blob each came from.
  */
 export interface PaintMap { surfels: Int32Array; blobs: Int32Array }
-export function paintMaps(scene: PixelScene, blobFirst: readonly number[], counts: readonly number[]): PaintMap[] {
-  const slots = [FLOOR_SLOT, WALLS_SLOT, PILLARS_SLOT]
-  const from = scene.from!
-  return slots.map((slot, k) => {
-    const lo = blobFirst[slot], hi = lo + counts[k]
-    const s: number[] = [], b: number[] = []
-    for (let i = 0; i < from.length; i++) if (from[i] >= lo && from[i] < hi) { s.push(i); b.push(from[i] - lo) }
-    return { surfels: Int32Array.from(s), blobs: Int32Array.from(b) }
-  })
+export function pillarMap(scene: PixelScene, blobFirst: readonly number[], count: number): PaintMap {
+  const from = scene.from!, lo = blobFirst[PILLARS_SLOT], hi = lo + count
+  const s: number[] = [], b: number[] = []
+  for (let i = 0; i < from.length; i++) if (from[i] >= lo && from[i] < hi) { s.push(i); b.push(from[i] - lo) }
+  return { surfels: Int32Array.from(s), blobs: Int32Array.from(b) }
 }
+/**
+ * Some of the cut's tiles as the fight repaints them: each tile's surfel, its middle and its own color as cut, as blobs
+ * the old page's painters (`paintFloor`, `paintClimb`) color, with how much each glows (stone that burns gives its own
+ * light, which the old page's blobs had from their brightness alone). The tiles are numbers `first` to `first + count`.
+ */
+class Tiles {
+  readonly surfels: Int32Array
+  readonly blobs: Blobs
+  readonly glow: Float32Array
+  protected readonly base: Float32Array
+  protected painted = -1
+  constructor(scene: PixelScene, first: number, count: number) {
+    const from = scene.from!, at = new Int32Array(count).fill(-1)
+    for (let i = 0; i < from.length; i++) { const k = -1 - from[i] - first; if (from[i] < 0 && k >= 0 && k < count) at[k] = i }
+    this.surfels = at
+    const b = (this.blobs = new Blobs(count))
+    const floats = scene.data.length / scene.count
+    at.forEach((s, k) => {
+      const o = s * floats, c = scene.data[o + 7]
+      b.center[k * 3] = scene.data[o]; b.center[k * 3 + 1] = scene.data[o + 1]; b.center[k * 3 + 2] = scene.data[o + 2]
+      // the packed color is one whole number: red, green and blue a byte each
+      b.color[k * 3] = (c & 255) / 255; b.color[k * 3 + 1] = ((c >> 8) & 255) / 255; b.color[k * 3 + 2] = ((c >> 16) & 255) / 255
+    })
+    b.count = count
+    this.base = b.color.slice(0, count * 3)
+    this.glow = new Float32Array(count)
+  }
+}
+/** The flagstones, colored from the ground as it burns and freezes. */
+export class FloorTiles extends Tiles {
+  constructor(cut: DungeonCut) { super(cut.scene, 0, cut.tiles.floor) }
+  /** Colors the tiles from the ground if it has changed since the last time (or `all`): true when there is something to send up. */
+  paint(g: Ground, all = false): boolean {
+    if (!all && g.version === this.painted) return false
+    this.painted = g.version
+    paintFloor(this.blobs, this.base, g, true)
+    const c = this.blobs.center
+    for (let k = 0; k < this.glow.length; k++) this.glow[k] = Math.min(1, g.sample(g.fire, c[k * 3], c[k * 3 + 2])) * FLOOR_GLOW
+    return true
+  }
+}
+/** The walls' bricks, colored from the ground's columns as fire and frost climb them. */
+export class WallTiles extends Tiles {
+  private readonly at: Int32Array
+  constructor(cut: DungeonCut, g: Ground) {
+    super(cut.scene, cut.tiles.floor, cut.tiles.walls)
+    this.at = climbCells(this.blobs, g)
+  }
+  /** As `FloorTiles.paint`. */
+  paint(g: Ground, all = false): boolean {
+    if (!all && g.version === this.painted) return false
+    this.painted = g.version
+    paintClimb(this.blobs, this.base, this.at, g, true)
+    for (let k = 0; k < this.glow.length; k++) this.glow[k] = this.at[k] < 0 ? 0 : Math.min(1, g.upFire[this.at[k]]) * FLOOR_GLOW
+    return true
+  }
+}
+/** How much a tile of stone burning at full glows, 0 to 1. */
+export const FLOOR_GLOW = 0.7
+
 /** The colors of a map's surfels from their actor's blobs (sRGB, three a surfel). */
-export function paintColors(m: PaintMap, color: ArrayLike<number>, out = new Float32Array(m.surfels.length * 3)): Float32Array {
-  for (let j = 0; j < m.blobs.length; j++) { const i = m.blobs[j] * 3; out[j * 3] = color[i]; out[j * 3 + 1] = color[i + 1]; out[j * 3 + 2] = color[i + 2] }
+export function paintColors(m: PaintMap, color: ArrayLike<number>, mortar?: Uint8Array, out = new Float32Array(m.surfels.length * 3)): Float32Array {
+  for (let j = 0; j < m.blobs.length; j++) {
+    const i = m.blobs[j] * 3, k = mortar?.[m.blobs[j]] ? MORTAR_LIFT : 1
+    out[j * 3] = Math.min(1, color[i] * k); out[j * 3 + 1] = Math.min(1, color[i + 1] * k); out[j * 3 + 2] = Math.min(1, color[i + 2] * k)
+  }
   return out
 }
 
@@ -334,8 +436,14 @@ export class DungeonClock {
   shake(): Vec3 { return this.impact.offset() }
 }
 
-/** How fast the view catches up with the hero, a second, how far ahead of it it looks and at what height, meters. */
-export const FOLLOW = 4, LEAD = 0.7, LOOK_UP = 0.7
+/**
+ * How fast the view catches up with the hero, a second, how far ahead of it it looks and at what height, meters. Quick,
+ * so the view is never far behind a hero who runs at four meters a second: at the Forest's pace it trailed by over a
+ * meter and went on sliding for most of a second after the hero stood still.
+ */
+export const FOLLOW = 8, LEAD = 0.7, LOOK_UP = 0.7
+/** A move of where the view should look smaller than this is not followed, meters: the hero's last creep to a stop is under a pixel. */
+export const FOLLOW_STILL = 0.02
 /** Where the flat view looks for the hero: a little ahead of it, about its middle, kept within the hall. */
 export function heroLookAt(h: { x: number; z: number; heading: number }): Vec3 {
   const lim = HALF - 1.5

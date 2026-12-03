@@ -8,12 +8,12 @@ import { Stick } from './Stick.tsx'
 import { detailAsked, labelNames, writeDetail } from '../shared/detail.ts'
 import { ZOOMS } from './diorama/viewGestures.tsx'
 import { PHONE_DISCS } from './diorama/phoneBudget.ts'
-import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 import { CHASE_FOV, CHASE_FOV_NARROW, chaseView, chased, followed, steerChase, steerForest, type Chase, type Push } from './forest/pixelForest.ts'
 import { Dungeon } from './dungeon/dungeon.ts'
 import { GOLD_HEAL, MAX_HP, MAX_MP, SPELL_COST, type Difficulty, type GameEvent, type Input } from './dungeon/game.ts'
-import { DUNGEON_DETAIL, DungeonClock, copyDungeonPose, cutAway, dungeonLamps, firstBones, heroLookAt, keptInside, looseOf, paintColors, paintMaps, type Act, type DungeonCutJob, type DungeonDetailId } from './dungeon/pixelDungeon.ts'
+import { DUNGEON_DETAIL, DungeonClock, copyDungeonPose, cutAway, dungeonLamps, firstBones, FOLLOW, FOLLOW_STILL, FloorTiles, heroLookAt, keptInside, looseOf, mortarOf, WallTiles, paintColors, pillarMap, type Act, type DungeonCut, type DungeonCutJob, type DungeonDetailId } from './dungeon/pixelDungeon.ts'
 import { ActionButton, Bars, Overlay, say } from './DungeonRun.tsx'
 
 /**
@@ -103,7 +103,7 @@ export function DungeonNext() {
   const [paused, setPaused] = useState(false)
   const pausedRef = useRef(paused)
   pausedRef.current = paused
-  const [ready, setReady] = useState<{ scene: PixelScene; blobFirst: number[]; clock: DungeonClock }>()
+  const [ready, setReady] = useState<DungeonCut & { clock: DungeonClock }>()
   const [cutting, setCutting] = useState(true)
   const [seconds, setSeconds] = useState(0)
   const [failed, setFailed] = useState<string>()
@@ -166,9 +166,9 @@ export function DungeonNext() {
     const worker = new Worker(new URL('./dungeon/pixelDungeon.worker.ts', import.meta.url), { type: 'module' })
     let gone = false
     const asked = DUNGEON_DETAIL.find((x) => x.id === detail)!.detail
-    const cut = new Promise<{ scene: PixelScene; blobFirst: number[]; detail: number }>((resolve, reject) => {
+    const cut = new Promise<DungeonCut>((resolve, reject) => {
       worker.onerror = (e) => reject(new Error(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`))
-      worker.onmessage = (ev: MessageEvent<{ id: number; scene: PixelScene; blobFirst: number[]; detail: number } | { id: number; error: string }>) => ('error' in ev.data ? reject(new Error(ev.data.error)) : resolve(ev.data))
+      worker.onmessage = (ev: MessageEvent<({ id: number } & DungeonCut) | { id: number; error: string }>) => ('error' in ev.data ? reject(new Error(ev.data.error)) : resolve(ev.data))
     })
     // a phone is never handed more surfels than it holds (diorama/phoneBudget.ts)
     const job: DungeonCutJob = { id: 0, detail: asked, look, most: coarse ? PHONE_DISCS : undefined }
@@ -187,7 +187,7 @@ export function DungeonNext() {
       d.flicker = !calm
       const k = new DungeonClock(d, calm)
       clock.current = k
-      setReady({ scene: c.scene, blobFirst: c.blobFirst, clock: k })
+      setReady({ scene: c.scene, blobFirst: c.blobFirst, detail: c.detail, tiles: c.tiles, clock: k })
       setCutting(false)
       setFailed(undefined)
     }, (e: Error) => { if (!gone) { clearInterval(timer); setCutting(false); setFailed(e.message) } })
@@ -203,11 +203,14 @@ export function DungeonNext() {
     const st = stage.current
     if (!st || !ready) return
     const k = ready.clock, d = k.d, first = firstBones(d)
-    const maps = paintMaps(ready.scene, ready.blobFirst, [d.floor.blobs.count, d.walls.blobs.count, d.pillars.blobs.count])
-    const sources = [d.floor, d.walls, d.pillars]
+    const pillars = pillarMap(ready.scene, ready.blobFirst, d.pillars.blobs.count)
+    const floor = new FloorTiles(ready), walls = new WallTiles(ready, d.game.ground)
     const paint = (all: boolean) => {
-      const changed = all ? sources : d.takeRepaint()
-      for (const a of changed) { const i = sources.indexOf(a); if (i >= 0) st.recolorSurfels(maps[i].surfels, paintColors(maps[i], a.blobs.color)) }
+      // the flagstones and the walls' bricks are the cut's own tiles, colored from the ground as it burns and freezes; burning ones glow
+      const g = d.game.ground
+      if (floor.paint(g, all)) st.recolorSurfels(floor.surfels, floor.blobs.color, floor.glow)
+      if (walls.paint(g, all)) st.recolorSurfels(walls.surfels, walls.blobs.color, walls.glow)
+      if (all || d.takeRepaint().includes(d.pillars)) st.recolorSurfels(pillars.surfels, paintColors(pillars, d.pillars.blobs.color, mortarOf(d.pillars.blobs)))
     }
     let last = NaN, cam = heroLookAt(d.game.hero), chase: Chase = keptInside(chased(undefined, d.game.hero, 0)), hudAt = 0
     const heard = (events: GameEvent[]) => {
@@ -238,7 +241,8 @@ export function DungeonNext() {
     const advance = (dt: number, input: Input) => {
       heard(k.step(dt, input))
       paint(false)
-      cam = followed(cam, heroLookAt(d.game.hero), dt)
+      const want = heroLookAt(d.game.hero)
+      if (Math.hypot(want[0] - cam[0], want[2] - cam[2]) > FOLLOW_STILL) cam = followed(cam, want, dt, FOLLOW)
       chase = keptInside(chased(chase, d.game.hero, dt))
       hudAt += dt
       if (hudAt > 0.1) { hudAt = 0; hudNow() }

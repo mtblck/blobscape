@@ -23408,10 +23408,10 @@
       },
       {
        "name": "recolorSurfels",
-       "doc": "Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob\neach came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only\nthe rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).\nThe cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again.",
+       "doc": "Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob\neach came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only\nthe rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).\nThe cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again. `glow`, one\nnumber a surfel from 0 to 1, also sets how much each gives its own light (stone that burns); left out, that is kept.",
        "signatures": [
         {
-         "code": "recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>): void"
+         "code": "recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>, glow?: ArrayLike<number>): void"
         }
        ]
       },
@@ -24806,7 +24806,7 @@
        "name": "from",
        "optional": true,
        "type": "Int32Array<ArrayBufferLike>",
-       "doc": "A creature's cut only (`cutPixelCreature`): which of the creature's blobs each surfel came from, by its index among\nthem (−1 for a floor's tile), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their\nsurfels by it and hands them to `PixelStage.recolorSurfels`. Placing or joining the cut leaves it out."
+       "doc": "A creature's cut only (`cutPixelCreature`): which of the creature's blobs each surfel came from, by its index among\nthem (below 0 for a floor's tile: −1 less the tile's number, counted along x and then z), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their\nsurfels by it and hands them to `PixelStage.recolorSurfels`. Placing or joining the cut leaves it out."
       }
      ]
     },
@@ -25044,7 +25044,7 @@
     {
      "name": "PixelFloor",
      "kind": "interface",
-     "doc": "A floor of flat surfels under a creature, in tiles of two colors.",
+     "doc": "A floor of flat surfels under a creature, in tiles of two colors or each of a color of its own.",
      "props": [
       {
        "name": "half",
@@ -25064,10 +25064,49 @@
        "doc": "Its two colors, sRGB 0 to 1."
       },
       {
+       "name": "colorAt",
+       "optional": true,
+       "type": "(x: number, z: number, xi: number, zi: number) => [number, number, number]",
+       "doc": "A tile's own color in place of the two (sRGB 0 to 1), asked once a tile: its middle, and which tile it is along x\nand along z, counted from the floor's low corner. Needs `tile`."
+      },
+      {
        "name": "y",
        "optional": true,
        "type": "number",
        "doc": "Its height."
+      }
+     ]
+    },
+    {
+     "name": "PixelFace",
+     "kind": "interface",
+     "doc": "A flat square laid by hand beside a creature's own surfels (a wall's brick, a ceiling's slab): drawn square to the\nedge as a floor's tile is, and seen only from the side its `u` × `v` points to.",
+     "props": [
+      {
+       "name": "at",
+       "type": "[number, number, number]",
+       "doc": "Its middle."
+      },
+      {
+       "name": "u",
+       "type": "[number, number, number]",
+       "doc": "Its two half sides: it reaches each one's length each way from the middle, and its outside is the way `u` × `v` points."
+      },
+      {
+       "name": "v",
+       "type": "[number, number, number]",
+       "doc": "The other half side."
+      },
+      {
+       "name": "color",
+       "type": "[number, number, number]",
+       "doc": "Its color, sRGB 0 to 1."
+      },
+      {
+       "name": "bone",
+       "optional": true,
+       "type": "number",
+       "doc": "The bone of the creature's that carries it; left out, the floor's own (which never moves)."
       }
      ]
     },
@@ -25087,6 +25126,18 @@
        "optional": true,
        "type": "PixelFloor",
        "doc": "A floor to stand it on, on a bone of its own after the creature's."
+      },
+      {
+       "name": "faces",
+       "optional": true,
+       "type": "readonly PixelFace[]",
+       "doc": "Squares laid by hand, after the floor's tiles in the surfel table: in `PixelScene.from` face `k` is −1 less the\nfloor's tiles less `k`. One with no `bone` needs a `floor`."
+      },
+      {
+       "name": "casts",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "A byte a bone of the creature, 1 where what the bone carries casts the lamps' shadows through a stand-in. A cut of\nmore than 256 bones has stand-ins only for the bones named here (a hall's hero among hundreds of pooled bones);\na smaller one has them for every moving bone unless this names some."
       },
       {
        "name": "still",

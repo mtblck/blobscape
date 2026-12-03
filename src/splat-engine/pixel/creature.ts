@@ -52,7 +52,7 @@ export interface PixelCreature extends Creature {
   painted?: Painted
 }
 
-/** A floor of flat surfels under a creature, in tiles of two colors. */
+/** A floor of flat surfels under a creature, in tiles of two colors or each of a color of its own. */
 export interface PixelFloor {
   /** Half its side, in the creature's units. */
   half: number
@@ -60,8 +60,30 @@ export interface PixelFloor {
   tile?: number
   /** Its two colors, sRGB 0 to 1. */
   colors?: [[number, number, number], [number, number, number]]
+  /**
+   * A tile's own color in place of the two (sRGB 0 to 1), asked once a tile: its middle, and which tile it is along x
+   * and along z, counted from the floor's low corner. Needs `tile`.
+   */
+  colorAt?: (x: number, z: number, xi: number, zi: number) => [number, number, number]
   /** Its height. */
   y?: number
+}
+
+/**
+ * A flat square laid by hand beside a creature's own surfels (a wall's brick, a ceiling's slab): drawn square to the
+ * edge as a floor's tile is, and seen only from the side its `u` × `v` points to.
+ */
+export interface PixelFace {
+  /** Its middle. */
+  at: [number, number, number]
+  /** Its two half sides: it reaches each one's length each way from the middle, and its outside is the way `u` × `v` points. */
+  u: [number, number, number]
+  /** The other half side. */
+  v: [number, number, number]
+  /** Its color, sRGB 0 to 1. */
+  color: [number, number, number]
+  /** The bone of the creature's that carries it; left out, the floor's own (which never moves). */
+  bone?: number
 }
 
 /** How a creature is cut for the pixel renderer. */
@@ -70,6 +92,17 @@ export interface PixelCreatureOptions {
   live?: boolean
   /** A floor to stand it on, on a bone of its own after the creature's. */
   floor?: PixelFloor
+  /**
+   * Squares laid by hand, after the floor's tiles in the surfel table: in `PixelScene.from` face `k` is −1 less the
+   * floor's tiles less `k`. One with no `bone` needs a `floor`.
+   */
+  faces?: readonly PixelFace[]
+  /**
+   * A byte a bone of the creature, 1 where what the bone carries casts the lamps' shadows through a stand-in. A cut of
+   * more than 256 bones has stand-ins only for the bones named here (a hall's hero among hundreds of pooled bones);
+   * a smaller one has them for every moving bone unless this names some.
+   */
+  casts?: ArrayLike<number>
   /**
    * A byte a bone of the creature, 1 where the bone never moves (a hall's walls, its floor): the surfels that ride only
    * such bones are made into a distance field, through which the stage's lamps cast shadows. Left out, there is none.
@@ -101,7 +134,7 @@ const MOST_BONES = 2048
  * full (`joints`): then up to 2048. A cut of more than 256 bones is never drawn as cubes and has no stand-ins for the
  * lamps' shadows, since a surfel's own record names two bones in a byte each.
  */
-export function cutPixelCreature(make: () => PixelCreature, { live = true, floor, still: stillBones }: PixelCreatureOptions = {}): PixelScene {
+export function cutPixelCreature(make: () => PixelCreature, { live = true, floor, faces, still: stillBones, casts }: PixelCreatureOptions = {}): PixelScene {
   const from = performance.now()
   const c = surfaced(() => (live ? painted(() => unlit(make)) : make()))
   const n = c.blobs.count
@@ -118,7 +151,7 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   const most = c.joints ? MOST_BONES : 256
   if (bones.length + (floor ? 1 : 0) > most) throw new Error(`a creature cut for the pixel renderer may have at most ${most - (floor ? 1 : 0)} bones; this one has ${bones.length}`)
   const floorBone = bones.length
-  const tiles = floor ? floorSurfels(floor, floorBone) : undefined
+  const tiles = floor || faces?.length ? tilesOf(floor ? floorSurfels(floor, floorBone) : undefined, faces ?? [], floorBone) : undefined
   const count = s.count + (tiles?.count ?? 0)
   // the floor's surfels go after the creature's solid ones and before its glass, which must come last
   const data = new Float32Array(count * SURFEL_FLOATS), skin = new Float32Array(count * SKIN_FLOATS)
@@ -128,14 +161,14 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   for (let k = 0; k < (tiles?.count ?? 0); k++) order.push(-1 - k)
   for (let k = s.solid; k < s.count; k++) order.push(k)
   const { weights } = c.skin
-  // which of the creature's blobs each surfel came from (-1 for the floor's)
+  // which of the creature's blobs each surfel came from (below 0 for the floor's: -1 less its tile's number)
   const source = new Int32Array(count)
   order.forEach((k, at) => {
     const o = at * SKIN_FLOATS
     if (k < 0) {
       data.set(tiles!.data.subarray((-1 - k) * SURFEL_FLOATS, (-k) * SURFEL_FLOATS), at * SURFEL_FLOATS)
-      skin[o] = skin[o + 1] = skin[o + 2] = skin[o + 3] = floorBone
-      source[at] = -1
+      skin[o] = skin[o + 1] = skin[o + 2] = skin[o + 3] = tiles!.bones[-1 - k]
+      source[at] = k
       return
     }
     const d = at * SURFEL_FLOATS
@@ -213,7 +246,11 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
     spacing: c.spacing ?? s.reach / 60, bones, still,
     // a floor wider than the creature would spread the sun's map over all of it: the map is kept to the creature
     sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
-    standIns: live && bones.length <= 256 ? fitStandIns(data, solid, { still }) : undefined,
+    standIns: live && (bones.length <= 256 || casts) ? fitStandIns(data, solid, {
+      still: casts ? still.map((s, b) => (s || !casts[b] ? 1 : 0)) : still,
+      // a surfel's heaviest bone, in full, from its skin
+      boneOf: (i) => { const o = i * SKIN_FLOATS; let best = skin[o], w = 1 - skin[o + 4] - skin[o + 5] - skin[o + 6]; for (let q = 1; q < 4; q++) if (skin[o + 3 + q] > w) { w = skin[o + 3 + q]; best = skin[o + q] } return best },
+    }) : undefined,
     windows: [], skin, morphs, paints, field, from: source,
     seconds: (performance.now() - from) / 1000,
   }
@@ -223,6 +260,25 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
  * A floor's surfels: a square face a tile (`KIND.face`, as Blocks' cubes are: drawn as they project, square to the
  * edge, where round discs left the tiles' edges scalloped), facing up, in two colors.
  */
+function tilesOf(floor: { count: number; data: Float32Array } | undefined, faces: readonly PixelFace[], floorBone: number): { count: number; data: Float32Array; bones: Int32Array } {
+  const first = floor?.count ?? 0, count = first + faces.length
+  const data = new Float32Array(count * SURFEL_FLOATS), bones = new Int32Array(count).fill(floorBone)
+  if (floor) data.set(floor.data)
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+  faces.forEach((f, j) => {
+    const o = (first + j) * SURFEL_FLOATS, bone = f.bone ?? floorBone
+    bones[first + j] = bone
+    data[o] = f.at[0]; data[o + 1] = f.at[1]; data[o + 2] = f.at[2]
+    data[o + 4] = f.u[0]; data[o + 5] = f.u[1]; data[o + 6] = f.u[2]
+    data[o + 8] = f.v[0]; data[o + 9] = f.v[1]; data[o + 10] = f.v[2]
+    data[o + 3] = packBones(bone & 255, bone & 255, 1)
+    data[o + 7] = packColor(byte(f.color[0]), byte(f.color[1]), byte(f.color[2]))
+    data[o + 11] = packIds(0, 0)
+    data[o + 12] = packKind(KIND.face, 0)
+  })
+  return { count, data, bones }
+}
+
 function floorSurfels(f: PixelFloor, bone: number): { count: number; data: Float32Array } {
   const across = f.tile ? Math.max(1, Math.ceil((2 * f.half) / f.tile)) : FLOOR_ACROSS
   const side = f.tile ? f.tile : (2 * f.half) / across, from = f.tile ? -across * 0.5 * side : -f.half
@@ -232,7 +288,7 @@ function floorSurfels(f: PixelFloor, bone: number): { count: number; data: Float
   let k = 0
   for (let zi = 0; zi < across; zi++) for (let xi = 0; xi < across; xi++) {
     const x = from + (xi + 0.5) * side, z = from + (zi + 0.5) * side
-    const col = f.tile && (xi + zi) & 1 ? b : a, o = k * SURFEL_FLOATS
+    const col = f.tile && f.colorAt ? f.colorAt(x, z, xi, zi) : f.tile && (xi + zi) & 1 ? b : a, o = k * SURFEL_FLOATS
     data[o] = x; data[o + 1] = y; data[o + 2] = z
     // the two axes along z and then x, so their cross points up; a face reaches its axes' length each way
     data[o + 6] = side * 0.5

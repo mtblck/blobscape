@@ -63,7 +63,14 @@ test('a push up the picture walks the elf into it, a push to the side turns it t
 test('the view eases toward the elf and never passes it', () => {
   let at: [number, number, number] = [0, 0, 0]
   for (let k = 0; k < 120; k++) at = followed(at, [0, 0, 10], 1 / 30)
-  assert.ok(at[2] > 9.9 && at[2] <= 10, String(at[2]))
+  assert.equal(at[2], 10)
+  // partway there it has not passed it, and it arrives: a plain ease never does, and its tail came as late jumps
+  let part: [number, number, number] = [0, 0, 0]
+  for (let k = 0; k < 20; k++) { part = followed(part, [0, 0, 10], 1 / 30); assert.ok(part[2] <= 10) }
+  assert.ok(part[2] > 5 && part[2] < 10, String(part[2]))
+  let near: [number, number, number] = [0, 0, 9.9]
+  for (let k = 0; k < 4; k++) near = followed(near, [0, 0, 10], 1 / 30)
+  assert.equal(near[2], 10)
 })
 
 test('the chase view stands behind the elf, looks ahead of it and swings round after a turn', () => {
