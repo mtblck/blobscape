@@ -257,6 +257,7 @@ export function PondNext() {
         lit('moon shadow map 512', { shadowSize: 512 }),
         lit('no light at all (no shadow map)', null),
         looked('water: no mirror, no caustics', { water: { ...DEFAULT_PIXEL_LOOK.water, mirror: 0, caustics: 0 } }),
+        looked('no water pass', { water: undefined as never }),
         looked('no glow halo', { halo: 0 }),
         looked('discs not settled', { settle: 0 }),
         looked('no paint a pixel at a time', { paint: false }),
@@ -264,7 +265,7 @@ export function PondNext() {
         looked('pixel size 1', { size: 1 }),
         { name: 'no flames or rain', on: () => st.setExtras([]), off: () => st.setExtras(extras) },
       ]
-      let bt = 0
+      let bt = 0, held = false
       const timer = setTimeout(() => {
         st.pause()
         st.setLight(light)
@@ -273,7 +274,8 @@ export function PondNext() {
         for (let i = 0; i < 60; i++) advance(1 / 30, { forward: 1, turn: 0 })
         said.push(`${((performance.now() - t0) / 60).toFixed(1).padStart(6)} ms          the page's own step (wading), no drawing`)
         setBench([...said])
-        void benchStage(st, () => st.frame((bt += 1 / 30)), cases, (line) => { said.push(line); setBench([...said]) }).then(() => { said.push('done'); setBench([...said]) })
+        const still = { name: 'the scene held still (no step, same bones)', on: () => { held = true }, off: () => { held = false } }
+        void benchStage(st, () => st.frame(held ? bt : (bt += 1 / 30)), [...cases, still], (line) => { said.push(line); setBench([...said]) }, Number(params.get('frames')) || 20).then(() => { said.push('done'); setBench([...said]) })
       }, 1500)
       return () => clearTimeout(timer)
     }
