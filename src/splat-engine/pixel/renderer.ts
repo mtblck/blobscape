@@ -1656,6 +1656,16 @@ export class SurfelView {
   private readonly cut: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
   private readonly pane2: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
+  /** Two more layers of glass, each the nearest behind the one before (a bottle in a tank is four walls in a row). */
+  private readonly pane3: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
+  private readonly pane4: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
+  /**
+   * Whether the second and third layers held any glass when last asked (an occlusion query each, read a frame or more
+   * later, so nothing waits on the card): the layer behind one is drawn only while that one holds some, which keeps
+   * scenes whose glass is one or two walls deep from paying for layers they never fill.
+   */
+  private readonly layerQuery: (WebGLQuery | null)[] = [null, null, null]
+  private readonly layerHeld = [true, true, true]
   private solid = 0
   private readonly sim: WebGLProgram
   private readonly fall: WebGLProgram
@@ -1762,6 +1772,8 @@ export class SurfelView {
     this.art = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture(), width: 0, height: 0 }
     this.pane = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture() }
     this.pane2 = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture() }
+    this.pane3 = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture() }
+    this.pane4 = { fbo: gl.createFramebuffer()!, paint: this.texture(), facing: this.texture(), ids: this.texture(), depth: this.texture() }
     this.shadow = { fbo: gl.createFramebuffer()!, depth: this.texture() }
     gl.bindTexture(gl.TEXTURE_2D, this.shadow.depth)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
@@ -1821,7 +1833,7 @@ export class SurfelView {
     this.halo = [this.target(half[0], half[1]), this.target(half[0], half[1]), this.target(quarter[0], quarter[1]), this.target(quarter[0], quarter[1])]
     a.width = width; a.height = height
     // the picture's own buffers, and the same again for the glass layer
-    for (const g of [a, this.pane, this.pane2]) {
+    for (const g of [a, this.pane, this.pane2, this.pane3, this.pane4]) {
       for (const t of [g.paint, g.facing, g.ids]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null) }
       gl.bindTexture(gl.TEXTURE_2D, g.depth)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, width, height, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null)
@@ -1850,6 +1862,8 @@ export class SurfelView {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 4, rows, 0, gl.RGBA, gl.FLOAT, whole)
     this.count = count
     this.solid = Math.min(solid, count)
+    // another scene's glass may lie deeper: every layer is drawn again until its queries say otherwise
+    this.layerHeld.fill(true)
     this.reach = Math.max(1, reach)
   }
 
@@ -1975,6 +1989,22 @@ export class SurfelView {
       first = false
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  }
+
+  /**
+   * Reads what the last query on glass layer `k` (0: the second layer) found, if it has come back, and starts a new one
+   * when none is waiting: true when a query was begun (end it after the draw).
+   */
+  private askLayer(k: number): boolean {
+    const gl = this.gl, q = this.layerQuery[k]
+    if (q) {
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) return false
+      this.layerHeld[k] = !!gl.getQueryParameter(q, gl.QUERY_RESULT)
+    } else this.layerQuery[k] = gl.createQuery()
+    const nq = this.layerQuery[k]
+    if (!nq) return false
+    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, nq)
+    return true
   }
 
   /** Takes a palette's grade as a cube 32 a side (grade.ts `gradeLut`); `Finish.grade` says how much of it is laid on. */
@@ -2126,11 +2156,21 @@ export class SurfelView {
     this.mark = { kind: f.engraving ? ENGRAVINGS.indexOf(f.engraving.kind) + 1 : 0, size: f.engraving?.spacing ?? 4 }
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell })
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
+    // the layers of glass drawn this frame, nearest first: each the nearest glass behind the one before
+    const layers = [this.pane]
     if (glass) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.pane.fbo)
       this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, paintCell })
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.pane2.fbo)
-      this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, peel: this.pane.depth, paintCell })
+      const more = [this.pane2, this.pane3, this.pane4]
+      for (let k = 0; k < more.length; k++) {
+        // a layer past the second only while the one before it held glass when last asked
+        if (k > 0 && !this.layerHeld[k - 1]) break
+        gl.bindFramebuffer(gl.FRAMEBUFFER, more[k].fbo)
+        const q = this.askLayer(k)
+        this.surfels(width, height, origin, b, unit, depth, f.reach, { behind: this.art.depth, peel: layers[layers.length - 1].depth, paintCell })
+        if (q) gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE)
+        layers.push(more[k])
+      }
     }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lit!.fbo)
@@ -2251,7 +2291,7 @@ export class SurfelView {
     // the glass on one side of the water's surface (0: there is no water), the far layer first and the near one over it
     const layGlass = (side: number) => {
       if (!glass) return
-      for (const layer of [this.pane2, this.pane]) {
+      for (const layer of [...layers].reverse()) {
         const gp = this.glassPass
         const to = other()
         gl.bindFramebuffer(gl.FRAMEBUFFER, to.fbo)
