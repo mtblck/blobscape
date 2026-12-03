@@ -35,8 +35,6 @@ const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
 /** The point of the body's skin in a direction from its middle. */
 const onBody = (d: Vec3): Vec3 => { const k = 1 / Math.hypot(d[0] / BODY[0], d[1] / BODY[1], d[2] / BODY[2]); return [C[0] + d[0] * k, C[1] + d[1] * k, C[2] + d[2] * k] }
-/** A cheap 3D hash in 0..1, for the spots. */
-const hash = (x: number, y: number, z: number) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s) }
 
 interface Spike { base: Vec3; axis: Vec3 }
 
@@ -72,14 +70,18 @@ export function makePuffer(spacing = 0.028): Puffer {
   const ride = (at: Vec3, shape: VoxelPart['shape'], color: VoxelPart['color']) => riders.push({ part: { shape, color, bone: 'on' }, at })
   for (const side of [-1, 1]) {
     const eye = onBody([0.62, 0.42, side * 0.5]), out = unit(sub(eye, C))
-    ride(eye, sphere(eye, 0.095), (_p, n) => { const f = n[0] * out[0] + n[1] * out[1] + n[2] * out[2]; return f > 0.84 ? [0.06, 0.06, 0.1] : f > 0.3 ? [0.98, 0.98, 0.95] : [0.85, 0.6, 0.2] })
+    // a plain white ball with the pupil a ball of its own standing out of it (Matt, 2026-12-03: bands of color by the
+    // facing, a blob at a time, drew as a muddy mix once blobs were hard discs)
+    ride(eye, sphere(eye, 0.095), [0.98, 0.98, 0.95])
+    const pupil: Vec3 = [eye[0] + out[0] * 0.058, eye[1] + out[1] * 0.058, eye[2] + out[2] * 0.058]
+    ride(eye, sphere(pupil, 0.052), [0.05, 0.05, 0.08])
     const fin = onBody([0.15, -0.1, side])
     ride(fin, ellipsoid([fin[0] - 0.05, fin[1], fin[2] + side * 0.08], [0.15, 0.1, 0.1]), [0.95, 0.6, 0.22])
   }
   const lips = onBody([1, -0.06, 0])
   ride(lips, ellipsoid(lips, [0.06, 0.07, 0.11]), [0.88, 0.45, 0.4])
   const top = onBody([-0.25, 1, 0])
-  ride(top, ellipsoid([top[0], top[1] + 0.05, 0], [0.16, 0.12, 0.05]), [0.95, 0.6, 0.22])
+  ride(top, ellipsoid([top[0], top[1] + 0.05, 0], [0.16, 0.12, 0.08]), [0.95, 0.6, 0.22])
   const firstSpike = 1 + riders.length
   for (const s of all) {
     const tip: Vec3 = [s.base[0] + s.axis[0] * SPIKE, s.base[1] + s.axis[1] * SPIKE, s.base[2] + s.axis[2] * SPIKE]
@@ -94,18 +96,16 @@ export function makePuffer(spacing = 0.028): Puffer {
     parts: [
       {
         shape: ellipsoid(C, BODY), bone: 'body',
-        // sandy on top with brown spots, pale underneath
-        color: (p, n) => {
-          const cell = 0.11, gx = Math.round(p[0] / cell), gy = Math.round(p[1] / cell), gz = Math.round(p[2] / cell)
-          const spot = n[1] > -0.1 && hash(gx, gy, gz) > 0.62 && Math.hypot(p[0] - gx * cell, p[1] - gy * cell, p[2] - gz * cell) < 0.042
-          const back: Vec3 = spot ? [0.5, 0.32, 0.12] : [0.96, 0.74, 0.28]
+        // sandy on top, pale underneath (its brown spots are gone: Matt, 2026-12-03, they read as a fault, not texture)
+        color: (_p, n) => {
+          const back: Vec3 = [0.96, 0.74, 0.28]
           const t = Math.min(1, Math.max(0, (n[1] + 0.45) / 0.5))
           return [0.99 + (back[0] - 0.99) * t, 0.95 + (back[1] - 0.95) * t, 0.86 + (back[2] - 0.86) * t]
         },
       },
       ...riders.map((r) => r.part),
       { shape: cone([-0.5, 1, 0], [-0.84, 1, 0], 0.15, 0.07), bone: 'tail', color: [0.96, 0.74, 0.28] },
-      { shape: ellipsoid([-1.0, 1, 0], [0.2, 0.27, 0.05]), bone: 'tail', color: [0.95, 0.6, 0.22] },
+      { shape: ellipsoid([-1.0, 1, 0], [0.2, 0.27, 0.085]), bone: 'tail', color: [0.95, 0.6, 0.22] },
     ],
   })
   const partOf = built.partOf
