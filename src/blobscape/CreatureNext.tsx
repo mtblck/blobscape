@@ -5,14 +5,10 @@ import { ResetViewButton, useViewGestures, ViewButtons, type DragKind } from './
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
-import { CREATURES } from './creature/fromScenes.ts'
-import { MAX_SEED, monsterSpecies, newSeed } from '../splat-engine/zoo/monster.ts'
-import type { Species } from '../splat-engine/zoo/index.ts'
-import { Swing, type SwingSpec } from '../splat-engine/swing.ts'
+import { Swing } from '../splat-engine/swing.ts'
 import type { Skeleton } from '../splat-engine/rig.ts'
-import type { Orbit } from '../splat-core/orbit.ts'
-import { PUFFER_MOVES, makePuffer, pufferMorphs, tailWeights } from '../splat-engine/puffer.ts'
-import { PIXEL_STYLES, PixelStage, cutPixelCreature, pixelStyle, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelCreature, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { DEFAULT, ENTRIES, MAX_SEED, STILL, fromSpecies, monsterSpecies, newSeed, type CreatureCutJob, type Entry } from './creature/nextEntries.ts'
 import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
 
 /**
@@ -21,42 +17,6 @@ import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColor
  * `PixelStage` in any of its styles. The page on the blob engine (Creature.tsx) is still the default; this one has no
  * sprite sheets, files, lit-up bones or dragon's breath show yet.
  */
-
-/** One of a creature's moves as this page plays it: a pose from the time, and its morphs' weights where it has any. */
-interface Play { name: string; label: string; seconds: number; pose(sk: Skeleton, t: number): void; morphs?(t: number): number[] }
-/** A creature the page lists: a zoo species, a monster or the pufferfish (whose moves are morphs). */
-interface Entry { id: string; name: string; blurb: string; looks: { id: string; label: string }[]; details: { value: number; label: string }[]; start: number; make(detail: number, look: string): PixelCreature; moves(look: string): Play[]; view: Orbit; swing?: SwingSpec; seed?: number }
-
-const kilo = (n: number) => (n >= 1000 ? `${n / 1000}k` : String(n))
-
-function fromSpecies(sp: Species): Entry {
-  return {
-    id: sp.seed ? 'monster' : sp.id, name: sp.name, blurb: sp.blurb, looks: sp.looks, seed: sp.seed, swing: sp.swing, view: sp.view,
-    details: sp.detail.map((n) => ({ value: n, label: `${kilo(n)} blobs` })), start: sp.start,
-    make: (n, look) => sp.make(n, look) as PixelCreature,
-    moves: (look) => sp.moves.map((m) => ({ name: m.name, label: m.byLook?.[look]?.label ?? m.label, seconds: m.seconds, pose: m.pose })),
-  }
-}
-
-/** The lesson's pufferfish: its bones only bob, and the rest is morphs (puff, spikes, the tail's two bends). */
-const PUFFER: Entry = {
-  id: 'puffer', name: 'pufferfish', blurb: 'A pufferfish that swells and puts its spikes out: blend shapes (morphs), not bones, as in the Morphs lesson.',
-  looks: [{ id: 'sand', label: 'Sandy' }], view: { target: [0, 1, 0], distance: 3.6, azimuth: 30, elevation: 14 },
-  details: [{ value: 0.05, label: 'Light' }, { value: 0.035, label: 'Full' }, { value: 0.028, label: 'Fine' }], start: 0.035,
-  make: (spacing) => { const fish = makePuffer(spacing); return { ...fish.body, morphs: pufferMorphs(fish), spacing } },
-  moves: () => [
-    ...PUFFER_MOVES.map((m) => ({
-      name: m.name, label: m.name === 'swim' ? 'Swim' : 'Puff up', seconds: m.seconds,
-      pose: (sk: Skeleton, t: number) => { sk.reset(); sk.offset[1] = m.bob * Math.sin((2 * Math.PI * t) / m.seconds) },
-      morphs: m.weights,
-    })),
-    { name: 'wag', label: 'Wag the tail', seconds: 2, pose: (sk: Skeleton) => sk.reset(), morphs: (t: number) => [0, 0, ...tailWeights(Math.sin(Math.PI * t))] },
-  ],
-}
-
-const ENTRIES: Entry[] = [...CREATURES.map(fromSpecies), PUFFER]
-const DEFAULT = 'fox'
-const STILL = 'still'
 
 declare global {
   interface Window { __creatureNext?: { ready: boolean; stage: PixelStage; surfels: number; bones: string[]; draw(t?: number): void; read(): Uint8Array; creatures: string[]; show(id: string, look?: string): void; move(name: string): void; moves(): string[]; detail(i: number): void; weights?: (w: number[]) => void } }
@@ -134,24 +94,27 @@ export function CreatureNext() {
     return () => { seen.disconnect(); st.dispose(); stage.current = undefined; delete window.__creatureNext }
   }, [])
 
-  // The cut holds the page a second or more: it is made once the waiting mark has been painted (two frames, then a beat)
+  // The cut takes a few seconds at Fine detail: it is made in a worker (creature/pixelCreature.worker.ts), the waiting
+  // mark moving and the status line counting meanwhile; the newest job's answer is the one kept
+  const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     setCutting(true)
-    let t: ReturnType<typeof setTimeout> | undefined
-    let raf = requestAnimationFrame(() => {
-      raf = requestAnimationFrame(() => {
-        t = setTimeout(() => {
-          try {
-            const half = Math.max(12, entry.view.distance * 6)
-            const scene = cutPixelCreature(() => entry.make(detail, look), { floor: { half, tile: entry.view.distance / 6 } })
-            setCut({ scene, entry })
-            setFailed(undefined)
-          } catch (e) { setFailed((e as Error).message) }
-          setCutting(false)
-        }, 60)
-      })
-    })
-    return () => { cancelAnimationFrame(raf); clearTimeout(t) }
+    setSeconds(0)
+    const worker = new Worker(new URL('./creature/pixelCreature.worker.ts', import.meta.url), { type: 'module' })
+    const job: CreatureCutJob = { id: 0, creature: entry.seed ? 'monster' : entry.id, seed: entry.seed, detail, look }
+    const began = performance.now()
+    const clock = setInterval(() => setSeconds(Math.round((performance.now() - began) / 1000)), 1000)
+    const stop = () => { clearInterval(clock); setCutting(false) }
+    worker.onerror = (e) => { stop(); setFailed(`the cut stopped (${e.message || 'no reason given'}). This device may not have the memory for this detail: try a lower one`) }
+    worker.onmessage = (ev: MessageEvent<{ id: number; scene: PixelScene } | { id: number; error: string }>) => {
+      const m = ev.data
+      stop()
+      if ('error' in m) { setFailed(m.error); return }
+      setCut({ scene: m.scene, entry })
+      setFailed(undefined)
+    }
+    worker.postMessage(job)
+    return () => { clearInterval(clock); worker.terminate() }
   }, [entry, detail, look])
 
   // what plays the cut: the move picked, the loose parts swinging after it, the morphs it keys
@@ -253,7 +216,7 @@ export function CreatureNext() {
             {waiting && !failed && <LoadingMark testid="creature-next-loading" />}
           </div>
         }
-        status={<span role="status" data-testid="creature-next-status">{failed ? `Could not draw: ${failed}` : waiting ? `Making the ${entry.name}…` : picked || note}</span>}
+        status={<span role="status" data-testid="creature-next-status">{failed ? `Could not draw: ${failed}` : waiting ? `Making the ${entry.name}…${seconds ? ` ${seconds} s` : ''}` : picked || note}</span>}
         tabsLabel="Options"
         tabs={[
           {
