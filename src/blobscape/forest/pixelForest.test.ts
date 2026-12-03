@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Skeleton } from '../../splat-engine/rig.ts'
-import { SKIN_FLOATS } from '../../splat-engine/pixel/creature.ts'
 import { Forest } from './forest.ts'
 import { copyPose, cutForest, followed, forestBody, steerForest } from './pixelForest.ts'
+
+// a skin record's floats (pixel/creature.ts `SKIN_FLOATS`; pages reach the renderer through its public entry alone)
+const SKIN_FLOATS = 16
 
 // one small forest for the whole file: a light detail, since only the bones and the skin are looked at
 const opts = { detail: 0.05, season: 'summer' as const, look: 'forest', seed: 3 }
