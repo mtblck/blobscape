@@ -54,6 +54,7 @@ import { PixelDiorama } from './PixelDiorama.tsx'
 import { DioramaNext } from './DioramaNext.tsx'
 import { CreatureNext } from './CreatureNext.tsx'
 import { ForestNext } from './ForestNext.tsx'
+import { PondNext } from './PondNext.tsx'
 import { SceneCreator } from './SceneCreator.tsx'
 import { SceneCreatorNext } from './SceneCreatorNext.tsx'
 import { ScanStudio } from './ScanStudio.tsx'
@@ -78,7 +79,7 @@ function oldEngine(): boolean {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('engine') === 'old'
 }
 
-// Splat Creatures and Forest Walk stay on the blob engine unless `?engine=new` asks for the pixel renderer's page (still being built).
+// Splat Creatures, Forest Walk and Wading Pond stay on the blob engine unless `?engine=new` asks for the pixel renderer's page (still being built).
 function newEngine(): boolean {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('engine') === 'new'
 }
@@ -98,7 +99,7 @@ export function App({ route: at }: { route?: Route } = {}) {
       <SiteHeader here={route.page === 'notfound' ? undefined : href(route)} wide={route.page === 'sandbox' || route.page === 'creator'} />
       {/* Keyed by page, so each one mounts fresh: its own view, its own state */}
       <main id="main" key={key} className={route.page === 'sandbox' || route.page === 'creator' ? 'w-full flex-1' : 'mx-auto w-full max-w-7xl flex-1 px-4 pb-16'}>
-        {route.page === 'sandbox' ? <Sandbox /> : route.page === 'creator' ? (oldEngine() ? <SceneCreator /> : <SceneCreatorNext />) : route.page === 'creature' ? (newEngine() ? <CreatureNext /> : <Creature />) : route.page === 'forest' ? (newEngine() ? <ForestNext /> : <ForestWalk />) : route.page === 'pond' ? <WadingPond /> : route.page === 'clockwork' ? <Clockwork /> : route.page === 'shift' ? <ShapeShifter /> : route.page === 'flow' ? <SandSnowGoo /> : route.page === 'brush' ? <BrushInk /> : route.page === 'text' ? <TextMode /> : route.page === 'fourways' ? <FourWays /> : route.page === 'daynight' ? <DayNight /> : route.page === 'bouquet' ? <Bouquets /> : route.page === 'islands' ? <Islands /> : route.page === 'jelly' ? <GlassJellyfish /> : route.page === 'lava' ? <LavaLamp /> : route.page === 'globe' ? <SnowGlobe /> : route.page === 'veggies' ? <VeggieSlayer /> : route.page === 'timelapse' ? <TimeLapse /> : route.page === 'crumble' ? <DestructibleDiorama /> : route.page === 'morph' ? <StyleMorph /> : route.page === 'sweater' ? <UglySweater /> : route.page === 'diorama' ? (oldEngine() ? <PixelDiorama /> : <DioramaNext />) : route.page === 'scan' ? <ScanStudio /> : route.page === 'dungeon' ? <DungeonRun /> : Lesson ? <Lesson /> : route.page === 'lessons' ? <LessonList /> : route.page === 'experiments' ? <Experiments /> : route.page === 'engine' ? <Engine /> : route.page === 'spec' ? <Spec /> : route.page === 'api' ? <EngineApi /> : route.page === 'contact' ? <Contact /> : route.page === 'news' ? <WhatsNew /> : route.page === 'post' ? <PostPage id={route.id} /> : route.page === 'notfound' ? <NotFound /> : <Landing />}
+        {route.page === 'sandbox' ? <Sandbox /> : route.page === 'creator' ? (oldEngine() ? <SceneCreator /> : <SceneCreatorNext />) : route.page === 'creature' ? (newEngine() ? <CreatureNext /> : <Creature />) : route.page === 'forest' ? (newEngine() ? <ForestNext /> : <ForestWalk />) : route.page === 'pond' ? (newEngine() ? <PondNext /> : <WadingPond />) : route.page === 'clockwork' ? <Clockwork /> : route.page === 'shift' ? <ShapeShifter /> : route.page === 'flow' ? <SandSnowGoo /> : route.page === 'brush' ? <BrushInk /> : route.page === 'text' ? <TextMode /> : route.page === 'fourways' ? <FourWays /> : route.page === 'daynight' ? <DayNight /> : route.page === 'bouquet' ? <Bouquets /> : route.page === 'islands' ? <Islands /> : route.page === 'jelly' ? <GlassJellyfish /> : route.page === 'lava' ? <LavaLamp /> : route.page === 'globe' ? <SnowGlobe /> : route.page === 'veggies' ? <VeggieSlayer /> : route.page === 'timelapse' ? <TimeLapse /> : route.page === 'crumble' ? <DestructibleDiorama /> : route.page === 'morph' ? <StyleMorph /> : route.page === 'sweater' ? <UglySweater /> : route.page === 'diorama' ? (oldEngine() ? <PixelDiorama /> : <DioramaNext />) : route.page === 'scan' ? <ScanStudio /> : route.page === 'dungeon' ? <DungeonRun /> : Lesson ? <Lesson /> : route.page === 'lessons' ? <LessonList /> : route.page === 'experiments' ? <Experiments /> : route.page === 'engine' ? <Engine /> : route.page === 'spec' ? <Spec /> : route.page === 'api' ? <EngineApi /> : route.page === 'contact' ? <Contact /> : route.page === 'news' ? <WhatsNew /> : route.page === 'post' ? <PostPage id={route.id} /> : route.page === 'notfound' ? <NotFound /> : <Landing />}
       </main>
       <Footer />
       <Toaster />

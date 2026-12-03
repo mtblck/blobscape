@@ -20,7 +20,7 @@
 export { PixelStage, DEFAULT_PIXEL_LIGHT, DEFAULT_PIXEL_LOOK, type PixelAurora, type PixelClouds, type PixelFalling, type PixelInfo, type PixelLight, type PixelStageLook, type PixelPlayer, type PixelView, type PixelWeather } from './stage.ts'
 export { PIXEL_STYLES, pixelStyle, type PixelStyle } from './styles.ts'
 export { pixelSettingStart, pixelStyleSettings, settingFromText, settingText, soundSetting, styleWith, type PixelSetting, type PixelSettingValue, type PixelStyleValues } from './styleSettings.ts'
-export { cutPixelScene, pixelSceneBuffers, type PixelCutOptions, type PixelCutSource, type PixelScene } from './cut.ts'
+export { cutPixelScene, pixelSceneBuffers, withPixelWater, type PixelCutOptions, type PixelCutSource, type PixelPond, type PixelScene } from './cut.ts'
 export { cutPixelCreature, morphTargetWeights, MAX_PIXEL_MORPH_TARGETS, type PixelCreature, type PixelCreatureOptions, type PixelFloor } from './creature.ts'
 export { joinPixelScenes, type JoinedScene } from './join.ts'
 export { placePixelScene } from './place.ts'

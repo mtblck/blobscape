@@ -467,6 +467,70 @@ export default [
       await c.ctx.close()
     },
   },
+  {
+    name: 'pond-next',
+    about: 'Wading Pond on the new pixel renderer (?engine=new): the ruin and the elf drawn, one moment twice is one picture, the pond flat before the elf wades and stirred by her legs after, wading moves the picture while the view keeps her near the middle, the chase view drawn alike twice, axe',
+    entries: ['src/blobscape/PondNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe, tabClick }) {
+      const c = await open('/experiments/wading-pond/?engine=new&offscreen=1&detail=light', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__pondNext?.ready && !document.querySelector('[data-testid=pond-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`pond-next: never ready (status "${await p.getByTestId('pond-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      // wade on (seconds, input), draw, keep the picture as `window.__last` and say how varied and how bright it is, where the elf is and how stirred the water
+      const look = (s, input) => p.evaluate(([s, input]) => {
+        const h = window.__pondNext
+        h.frame(s, input)
+        const px = h.read(), colors = new Set()
+        let light = 0
+        for (let i = 0; i < px.length; i += 4) {
+          light += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]
+          if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        }
+        const n = px.length / 4
+        window.__last = { w: n, h: 1, px }
+        return { light: light / n / 255, colors: colors.size, x: h.pond.walker.x, z: h.pond.walker.z, elf: h.elfOnScreen(), surfels: h.surfels, bones: h.bones, water: h.water() }
+      }, [s, input])
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(0.5, { forward: 0, turn: 0 })
+      if (!(first.colors > 24 && first.light > 0.02)) fails.push(`pond-next: the pond looks blank ${JSON.stringify(first)}`)
+      else ok(`pond-next: the pond drawn from ${first.surfels} surfels on ${first.bones} bones (${first.colors} colors)`)
+      if (!(first.water.stir < 5e-4)) fails.push(`pond-next: the water is not flat before the elf wades (${first.water.stir.toExponential(2)} m)`)
+      else ok(`pond-next: the water stands flat before the elf wades (${(first.water.stir * 1000).toFixed(2)} mm at most)`)
+      await keep('__once')
+      await look(0, { forward: 0, turn: 0 })
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`pond-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('pond-next: one moment drawn twice is the same picture')
+      const waded = await look(2, { forward: 1, turn: 0 })
+      const moved = await differ('__once')
+      const near = waded.elf && Math.abs(waded.elf[0] - 0.5) < 0.15 && Math.abs(waded.elf[1] - 0.5) < 0.25
+      const went = Math.hypot(waded.x - first.x, waded.z - first.z)
+      if (!(went > 1 && moved > 0.05 && near)) fails.push(`pond-next: wading ${JSON.stringify({ went, moved, elf: waded.elf })}`)
+      else ok(`pond-next: the elf wades ${went.toFixed(1)} m, the picture moves (${pct(moved)} of pixels) and the view keeps her near the middle (${waded.elf.map((x) => x.toFixed(2)).join(', ')})`)
+      if (!(waded.water.stir > 2e-3)) fails.push(`pond-next: the water hardly moved as the elf waded (${waded.water.stir.toExponential(2)} m)`)
+      else ok(`pond-next: her legs stir the water (${(waded.water.stir * 1000).toFixed(1)} mm at most)`)
+      await p.screenshot({ path: join(shots, 'blobscape-pond-next.png') })
+      // the chase view: drawn with perspective from behind the elf, one moment twice is one picture
+      await tabClick(p.getByTestId('pond-next-camera'))
+      await p.getByTestId('pond-next-camera').selectOption('chase')
+      const chased = await look(1, { forward: 0, turn: 0 })
+      if (!(chased.colors > 24 && chased.light > 0.02)) fails.push(`pond-next: the chase view looks blank ${JSON.stringify({ ...chased, surfels: undefined })}`)
+      else ok(`pond-next: the chase view drawn (${chased.colors} colors)`)
+      await keep('__chase')
+      await look(0, { forward: 0, turn: 0 })
+      const chaseTwice = await differ('__chase')
+      if (chaseTwice !== 0) fails.push(`pond-next: in the chase view one moment drawn twice differs in ${pct(chaseTwice)} of pixels`)
+      else ok('pond-next: in the chase view one moment drawn twice is the same picture')
+      await p.screenshot({ path: join(shots, 'blobscape-pond-next-chase.png') })
+      if (await p.getByTestId('pond-next-failed').count()) fails.push(`pond-next: the failure line shows "${await p.getByTestId('pond-next-failed').innerText()}"`)
+      await axe(p, 'pond-next')
+      await c.ctx.close()
+    },
+  },
   // every scene on the new page, a lane of them in one page each: opened through the page's own scene list (no
   // reload, no transition), drawn, and not blank, with nothing said in the console or the failure line
   ...Array.from({ length: LANES }, (_, lane) => ({

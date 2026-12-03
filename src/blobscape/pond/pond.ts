@@ -27,6 +27,11 @@ export interface PondOptions {
   look: string
   /** The elf's blob count. */
   elfBlobs?: number
+  /**
+   * False builds no blobs for the ruin (its bones only, still posed by its moves): for a page that draws a ruin cut
+   * elsewhere (the pixel renderer's, cut in a worker) and wants only the water, the elf and the candles from here.
+   */
+  ruin?: boolean
 }
 
 /** A cell of the water's grid, meters. */
@@ -43,7 +48,7 @@ const DROP_R = 0.08, DROP_VOLUME = 1.3e-4
 const SPLASH_R = 0.11, SPLASH_DEPTH = 0.02
 
 /** How the pond's surface looks: dark clear water under a night sky, catching the moon. */
-const LOOK: Omit<WaterLook, 'sun'> = { body: [0.012, 0.085, 0.075], sky: [0.012, 0.02, 0.035], horizon: [0.07, 0.11, 0.15], clear: 0.34, gloss: 70, deep: 0.35 }
+export const LOOK: Omit<WaterLook, 'sun'> = { body: [0.012, 0.085, 0.075], sky: [0.012, 0.02, 0.035], horizon: [0.07, 0.11, 0.15], clear: 0.34, gloss: 70, deep: 0.35 }
 /** How many times steeper than it is the water is drawn, to start with. */
 export const RIPPLE = 2.5
 const MOON: Vec3 = [0.75, 0.85, 0.8]
@@ -103,7 +108,7 @@ export class Pond {
     this.opts = opts
     this.compiled = compileScene(POND_SCENE, { puffs: false })
     const spec = this.compiled.spec(opts.spacing)
-    this.scene = buildVoxels(spec)
+    this.scene = opts.ruin === false ? buildVoxels({ ...spec, parts: [] }) : buildVoxels(spec)
     // what holds the water: everything solid that stays put
     const solid = spec.parts.filter((p) => !p.glow && !p.bone.startsWith('~')).map((p) => p.shape)
     this.solid = solid

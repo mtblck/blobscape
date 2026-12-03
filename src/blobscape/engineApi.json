@@ -24852,6 +24852,105 @@
      ]
     },
     {
+     "name": "PixelPond",
+     "kind": "interface",
+     "doc": "A pond a page works out for itself (water.ts `Water`, stepped on the page, moved by whatever wades through it), to lay\non a cut that has no water of its own. Lengths are in the scene's units; colors are linear.",
+     "props": [
+      {
+       "name": "x0",
+       "type": "number",
+       "doc": "The grid's corner along x."
+      },
+      {
+       "name": "z0",
+       "type": "number",
+       "doc": "The grid's corner along z."
+      },
+      {
+       "name": "nx",
+       "type": "number",
+       "doc": "Cells along x."
+      },
+      {
+       "name": "nz",
+       "type": "number",
+       "doc": "Cells along z."
+      },
+      {
+       "name": "cell",
+       "type": "number",
+       "doc": "A cell's side."
+      },
+      {
+       "name": "level",
+       "type": "number",
+       "doc": "The height its still surface stands at."
+      },
+      {
+       "name": "floor",
+       "type": "number",
+       "doc": "The height of its lowest bed: seen from the side, the water lies between this and its level."
+      },
+      {
+       "name": "wet",
+       "type": "ArrayLike<number>",
+       "doc": "Not 0 where a cell holds water, a number a cell, x fastest."
+      },
+      {
+       "name": "speed",
+       "optional": true,
+       "type": "number",
+       "doc": "How fast a ring travels, units a second (a tap's rings, which the stage steps itself)."
+      },
+      {
+       "name": "damping",
+       "optional": true,
+       "type": "number",
+       "doc": "The share of its motion the water loses a second (a tap's rings)."
+      },
+      {
+       "name": "ripple",
+       "optional": true,
+       "type": "number",
+       "doc": "How many times steeper than it is the surface is drawn: ripples a few millimeters high hardly show at their true slope."
+      },
+      {
+       "name": "splash",
+       "optional": true,
+       "type": "{ r: number; depth: number }",
+       "doc": "A tap's mark: its half width and depth."
+      },
+      {
+       "name": "body",
+       "optional": true,
+       "type": "[number, number, number]",
+       "doc": "The water's own color."
+      },
+      {
+       "name": "sky",
+       "optional": true,
+       "type": "[number, number, number]",
+       "doc": "The sky it mirrors overhead."
+      },
+      {
+       "name": "horizon",
+       "optional": true,
+       "type": "[number, number, number]",
+       "doc": "The sky it mirrors low down."
+      }
+     ]
+    },
+    {
+     "name": "withPixelWater",
+     "kind": "function",
+     "doc": "A cut with a pond laid on it that the page steps itself: hand its heights to the stage each frame with\n`PixelStage.setWaterField` (a height a cell over `level`, on this grid), and the stage draws its surface, what lies\nunder it and what it mirrors. Any water the cut had is replaced. The cut handed in is left as it was.",
+     "signatures": [
+      {
+       "code": "withPixelWater(scene: PixelScene, pond: PixelPond): PixelScene"
+      }
+     ]
+    },
+    {
      "name": "pixelSceneBuffers",
      "kind": "function",
      "doc": "The buffers of a cut scene to move, not copy, when it is posted from a worker.",
@@ -25030,10 +25129,10 @@
     {
      "name": "placePixelScene",
      "kind": "function",
-     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy; a creature's skin and morphs (creature.ts) go with it. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.",
+     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy; a creature's skin and morphs (creature.ts) go with it. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.\n\nWith `whole` the cut is a whole place (a scene written at one size and stood larger, say) that is only moved and sized,\nnot turned: its distance field, water and windows are moved and sized with it and kept. A placement that turns it\nkeeps none of them, whole or not, since the field's grid and the water's lie along the world's axes.",
      "signatures": [
       {
-       "code": "placePixelScene(scene: PixelScene, t: Placer): PixelScene"
+       "code": "placePixelScene(scene: PixelScene, t: Placer, options?: { whole?: boolean }): PixelScene"
       }
      ]
     }

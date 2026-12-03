@@ -1458,6 +1458,8 @@ void main() {
       float a = (uWaterLevel - from.y) / way.y, b = (uWaterFloor - from.y) / way.y;
       enter = max(enter, min(a, b)); leave = min(leave, max(a, b));
     } else if (from.y > uWaterLevel || from.y < uWaterFloor) return;
+    // with perspective nothing behind the eye is in the line's way (a line looking up met water behind it)
+    if (uPersp > 0.) enter = max(enter, -uUnit / uPersp);
     vec2 lo = uWaterGrid.xy, hi = lo + uWaterCells * uWaterGrid.z;
     for (int k = 0; k < 2; k++) {
       float o = k == 0 ? from.x : from.z, d = k == 0 ? way.x : way.z;

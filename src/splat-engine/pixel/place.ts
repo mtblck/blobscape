@@ -2,7 +2,7 @@ import type { Bone } from '../rig.ts'
 import type { Placer } from '../place.ts'
 import type { PixelScene } from './cut.ts'
 import { PAINT_WIDTH } from './paint.ts'
-import { MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS } from './surfels.ts'
+import { MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 
 /**
  * A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),
@@ -11,8 +11,12 @@ import { MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS } from './surfels.ts'
  * cost of a copy; a creature's skin and morphs (creature.ts) go with it. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,
  * water, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks
  * stay whole cells of the cut.
+ *
+ * With `whole` the cut is a whole place (a scene written at one size and stood larger, say) that is only moved and sized,
+ * not turned: its distance field, water and windows are moved and sized with it and kept. A placement that turns it
+ * keeps none of them, whole or not, since the field's grid and the water's lie along the world's axes.
  */
-export function placePixelScene(scene: PixelScene, t: Placer): PixelScene {
+export function placePixelScene(scene: PixelScene, t: Placer, { whole = false }: { whole?: boolean } = {}): PixelScene {
   if (t.same) return scene
   const data = new Float32Array(scene.data)
   let reach = 0
@@ -62,5 +66,29 @@ export function placePixelScene(scene: PixelScene, t: Placer): PixelScene {
     }
     morphs = { ...morphs, data: m }
   }
-  return { count: scene.count, solid: scene.solid, data, reach, bones, paints, windows: [], seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size, still: scene.still, standIns, skin, morphs }
+  const kept = whole && Math.abs(t.q[0]) + Math.abs(t.q[1]) + Math.abs(t.q[2]) < 1e-9
+  return {
+    count: scene.count, solid: scene.solid, data, reach, bones, paints, seconds: scene.seconds, spacing: scene.spacing === undefined ? undefined : scene.spacing * t.size, still: scene.still, standIns, skin, morphs,
+    windows: kept ? scene.windows.map((w) => ({ ...w, at: t.point(w.at), half: [w.half[0] * t.size, w.half[1] * t.size] as [number, number], floor: t.point([0, w.floor, 0])[1] })) : [],
+    ...(kept && scene.field ? { field: placedField(scene.field, t) } : {}),
+    ...(kept && scene.water ? { water: placedWater(scene.water, t) } : {}),
+    sunReach: kept && scene.sunReach !== undefined ? scene.sunReach * t.size : undefined,
+  }
+}
+
+/** A distance field moved and sized with its place (no turn): its corner moved, its cells and the distance a byte stands for sized. */
+function placedField(f: DistanceField, t: Placer): DistanceField {
+  const min = t.point(f.min)
+  return { ...f, min: [min[0], min[1], min[2]], cell: f.cell * t.size, reach: f.reach * t.size }
+}
+
+/** A scene's water moved and sized with its place (no turn): its grid, levels, speed and what rides on it. */
+function placedWater(w: WaterInfo, t: Placer): WaterInfo {
+  const o = t.point([w.x0, w.level, w.z0]), s = t.size
+  return {
+    ...w, x0: o[0], z0: o[2], level: o[1], floor: t.point([0, w.floor, 0])[1], cell: w.cell * s, speed: w.speed * s,
+    splash: { r: w.splash.r * s, depth: w.splash.depth * s },
+    bodies: w.bodies.map((b) => ({ ...b, at: t.point(b.at) as [number, number, number], r: b.r * s })),
+    ...(w.glints ? { glints: { ...w.glints, reach: w.glints.reach * s } } : {}),
+  }
 }

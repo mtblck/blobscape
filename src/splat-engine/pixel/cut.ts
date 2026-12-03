@@ -181,6 +181,60 @@ export function cutPixelScene(src: PixelCutSource, { spacing, live = true }: Pix
   }
 }
 
+/**
+ * A pond a page works out for itself (water.ts `Water`, stepped on the page, moved by whatever wades through it), to lay
+ * on a cut that has no water of its own. Lengths are in the scene's units; colors are linear.
+ */
+export interface PixelPond {
+  /** The grid's corner along x. */
+  x0: number
+  /** The grid's corner along z. */
+  z0: number
+  /** Cells along x. */
+  nx: number
+  /** Cells along z. */
+  nz: number
+  /** A cell's side. */
+  cell: number
+  /** The height its still surface stands at. */
+  level: number
+  /** The height of its lowest bed: seen from the side, the water lies between this and its level. */
+  floor: number
+  /** Not 0 where a cell holds water, a number a cell, x fastest. */
+  wet: ArrayLike<number>
+  /** How fast a ring travels, units a second (a tap's rings, which the stage steps itself). */
+  speed?: number
+  /** The share of its motion the water loses a second (a tap's rings). */
+  damping?: number
+  /** How many times steeper than it is the surface is drawn: ripples a few millimeters high hardly show at their true slope. */
+  ripple?: number
+  /** A tap's mark: its half width and depth. */
+  splash?: { r: number; depth: number }
+  /** The water's own color. */
+  body?: [number, number, number]
+  /** The sky it mirrors overhead. */
+  sky?: [number, number, number]
+  /** The sky it mirrors low down. */
+  horizon?: [number, number, number]
+}
+
+/**
+ * A cut with a pond laid on it that the page steps itself: hand its heights to the stage each frame with
+ * `PixelStage.setWaterField` (a height a cell over `level`, on this grid), and the stage draws its surface, what lies
+ * under it and what it mirrors. Any water the cut had is replaced. The cut handed in is left as it was.
+ */
+export function withPixelWater(scene: PixelScene, pond: PixelPond): PixelScene {
+  const wet = new Uint8Array(pond.nx * pond.nz)
+  for (let i = 0; i < wet.length; i++) wet[i] = pond.wet[i] ? 255 : 0
+  const water: WaterInfo = {
+    level: pond.level, floor: Math.min(pond.floor, pond.level), x0: pond.x0, z0: pond.z0, nx: pond.nx, nz: pond.nz, cell: pond.cell,
+    speed: pond.speed ?? 0.8, damping: pond.damping ?? 0.55, ripple: pond.ripple ?? 1, splash: pond.splash ?? { r: pond.cell * 1.5, depth: pond.cell * 0.25 },
+    body: pond.body ?? [0.012, 0.085, 0.075], sky: pond.sky ?? [0.012, 0.02, 0.035], horizon: pond.horizon ?? [0.07, 0.11, 0.15],
+    wet, bodies: [],
+  }
+  return { ...scene, water }
+}
+
 /** The buffers of a cut scene to move, not copy, when it is posted from a worker. */
 export function pixelSceneBuffers(s: PixelScene): ArrayBuffer[] {
   return [s.data.buffer as ArrayBuffer, ...(s.skin ? [s.skin.buffer as ArrayBuffer] : []), ...(s.morphs ? [s.morphs.data.buffer as ArrayBuffer] : []), ...(s.paints ? [s.paints.data.buffer as ArrayBuffer] : []), ...(s.field ? [s.field.data.buffer as ArrayBuffer] : []), ...(s.water ? [s.water.wet.buffer as ArrayBuffer] : [])]
