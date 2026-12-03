@@ -1,3 +1,4 @@
+import { RETURN_REST, clocksAfter } from './pace.ts'
 import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
 import { FALL_ROOM, Fall } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
@@ -294,6 +295,9 @@ export class PixelStage {
   private dirty = true
   private playing = false
   private raf = 0
+  /** While the tab is out of sight: when it went, and whether the stage was drawing by itself then. */
+  private away: { since: number; drawing: boolean } | undefined
+  private back = 0
   private began = performance.now()
   private lastDrawn = performance.now()
   private frames = 0
@@ -332,6 +336,37 @@ export class PixelStage {
     canvas.style.position = 'absolute'
     canvas.style.imageRendering = 'pixelated'
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.fail('the graphics context was lost (the device may be short of graphics memory)') })
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.seen)
+  }
+
+  /**
+   * Out of sight the stage draws nothing, and back in sight it rests a moment and then goes on from the moment it was
+   * left at. A phone can put a hidden tab's graphics away; frames handed over the instant it came back, each with what
+   * it sends up, froze a phone under heavy snow.
+   */
+  private seen = () => {
+    clearTimeout(this.back)
+    if (document.hidden) {
+      if (this.away) return
+      this.away = { since: performance.now(), drawing: !!this.raf }
+      cancelAnimationFrame(this.raf)
+      this.raf = 0
+      return
+    }
+    const a = this.away
+    if (!a) return
+    this.back = setTimeout(() => {
+      this.away = undefined
+      const now = performance.now(), c = clocksAfter(this.began, now - a.since, now)
+      this.began = c.began
+      this.lastDrawn = c.lastDrawn
+      this.since = now
+      this.frames = 0
+      // the first frames back are asked whether the device drew them, as a scene's first frames are
+      if (this.scene) this.checks = 3
+      this.dirty = true
+      if (a.drawing && !this.raf) this.tick()
+    }, RETURN_REST) as unknown as number
   }
 
   /** Puts a cut scene on show with what plays it. With `keepView` the view stays where it is (the same scene cut again). */
@@ -673,19 +708,22 @@ export class PixelStage {
     this.playing = true
     this.began = performance.now() - this.last * 1000
     this.dirty = true
-    if (!this.raf) this.tick()
+    if (this.away) this.away.drawing = true
+    else if (!this.raf) this.tick()
   }
 
   /** Holds the scene still at the moment last drawn (`time`); the stage still draws after a change. */
   pause() {
     this.playing = false
     this.dirty = true
-    if (!this.raf) this.tick()
+    if (this.away) this.away.drawing = true
+    else if (!this.raf) this.tick()
   }
 
   /** Stops the stage drawing by itself altogether: frames come only from `frame`. */
   stop() {
     this.playing = false
+    if (this.away) this.away.drawing = false
     cancelAnimationFrame(this.raf)
     this.raf = 0
   }
@@ -855,6 +893,8 @@ export class PixelStage {
   /** Lets go of the canvas's graphics context. */
   dispose() {
     this.stop()
+    clearTimeout(this.back)
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.seen)
     this.renderer.dispose()
   }
 }

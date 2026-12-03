@@ -1,3 +1,4 @@
+import { keepWaiting } from './pace.ts'
 import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
 import { FLAG, KIND, MAX_IDS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
@@ -259,7 +260,6 @@ export interface WaterBody { x: number; z: number; r: number; over: number }
 export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
 /** The most frames a new frame waits for the card to finish the last. */
-const WAIT_MOST = 30
 /** Surfels a row of the loose things' table. */
 export const LOOSE_ROW = 256
 export const MAX_LAMPS = 16
@@ -1552,6 +1552,9 @@ export class SurfelView {
   private baseData = new Float32Array(0)
   private baseSize = [0, 0]
   private waited = 0
+  private waitedFrom = 0
+  /** Whether the card has ever said it finished a frame: one that has is waited for by the clock (pace.ts). */
+  private answered = false
   private looseRows = 0
   private readonly cut: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
@@ -2657,6 +2660,7 @@ export class SurfelView {
     if (this.mark_) gl.deleteSync(this.mark_)
     this.mark_ = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     this.waited = 0
+    this.waitedFrom = performance.now()
     gl.flush()
   }
 
@@ -2692,13 +2696,15 @@ export class SurfelView {
   /**
    * Whether the graphics card has finished the last frame drawn. A page can hand frames over faster than a phone's card
    * draws them, and each brings what it sent up with it; the backlog grows until the browser drops the context. So a
-   * mark is left after each frame and the next waits for it (never more than `WAIT_MOST` frames, in case a card never says).
+   * mark is left after each frame and the next waits for it (for how long is pace.ts's `keepWaiting`: by the clock for a
+   * card that has answered before, a few frames for one that never says).
    */
   caughtUp(): boolean {
     const gl = this.gl
     if (!this.mark_) return true
     const st = gl.clientWaitSync(this.mark_, 0, 0)
-    if (st === gl.TIMEOUT_EXPIRED && ++this.waited < WAIT_MOST) return false
+    if (st === gl.TIMEOUT_EXPIRED && keepWaiting(this.answered, ++this.waited, performance.now() - this.waitedFrom)) return false
+    if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) this.answered = true
     gl.deleteSync(this.mark_)
     this.mark_ = null
     this.waited = 0
