@@ -451,6 +451,7 @@ export class PixelStage {
   private surfelsOf(scene: PixelScene, blocks: PixelStageLook['blocks']) {
     if (!blocks) {
       this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid)
+      this.renderer.setSunReach(scene.sunReach)
       // a creature's surfels bend with all four of their bones (creature.ts); cubes ride one bone whole
       this.renderer.setSkin(scene.skin, scene.morphs && { data: scene.morphs.data, count: scene.morphs.targets.reduce((a, b) => a + b, 0) })
       this.cubes = 0
@@ -460,6 +461,7 @@ export class PixelStage {
     const cell = (scene.spacing ?? scene.reach / 120) * Math.max(1, blocks.size)
     const t = blockTable(scene.data, scene.count, scene.solid, cell)
     this.renderer.setSurfels(t.data, t.count, scene.reach + cell, t.solid)
+    this.renderer.setSunReach(scene.sunReach && scene.sunReach + cell)
     this.cubes = t.cubes
   }
   /** How many cubes the scene is drawn as, where the look is blocks (0 otherwise). */

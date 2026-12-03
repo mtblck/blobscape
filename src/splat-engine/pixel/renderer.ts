@@ -923,6 +923,8 @@ float sunReaches(vec3 w, vec3 n) {
   vec2 s = vec2(dot(q, uSunRight), dot(q, uSunUp)) / uSunUnit + uSunHalf;
   float z = dot(q, uSunFwd) * uSunDepth * 0.5 + 0.5 - 0.0006;
   ivec2 at = ivec2(floor(s));
+  // past the map's edge (a map fitted to a creature on a wide floor) nothing stands in the sun's way
+  if (any(lessThan(s, vec2(0.))) || any(greaterThanEqual(s, vec2(uSunHalf * 2.)))) return 1.;
   float sum = 0.;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 p = clamp(at + ivec2(x, y), ivec2(0), ivec2(int(uSunHalf) * 2 - 1));
@@ -1783,6 +1785,8 @@ export class SurfelView {
   private count = 0
   private boneCount = 0
   private reach = 1
+  /** How far about the origin the sun's map reaches, where the scene keeps it nearer than its reach (0: the reach). */
+  private sunReach = 0
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
@@ -1955,6 +1959,9 @@ export class SurfelView {
     this.layerHeld.fill(true)
     this.reach = Math.max(1, reach)
   }
+
+  /** Fits the sun's shadow map to `reach` about the origin, or (left out) to the surfels' own reach. */
+  setSunReach(reach?: number) { this.sunReach = reach && reach > 0 ? reach : 0 }
 
   /**
    * Takes a creature's skin records (`SKIN_FLOATS` a surfel, in the surfel table's order) and its morph targets
@@ -2284,7 +2291,7 @@ export class SurfelView {
     // everything lies within the cut's reach of the world's origin
     const far = this.reach * 1.5 + 1
     const depth = 1 / (far + Math.hypot(origin[0], origin[1], origin[2]))
-    const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunUnit = (this.reach * 2.1) / SHADOW_SIZE, sunDepth = 1 / far
+    const sun = sunBasis(lighting?.sun ?? [0, 1, 0]), sunUnit = ((this.sunReach || this.reach) * 2.1) / SHADOW_SIZE, sunDepth = 1 / far
     if (lighting) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadow.fbo)
       this.surfels(SHADOW_SIZE, SHADOW_SIZE, [0, 0, 0], sun, sunUnit, sunDepth, f.reach, { whole: true })

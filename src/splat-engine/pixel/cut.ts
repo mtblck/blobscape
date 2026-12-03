@@ -20,6 +20,11 @@ export interface PixelScene {
   data: Float32Array
   /** How far the furthest surfel is from the origin, in the scene's units. */
   reach: number
+  /**
+   * How far about the origin the sun's shadow map reaches, where that is less than `reach`: a creature on a wide floor
+   * keeps the map fitted to itself, so its shadow is crisp (what lies outside the map is in the sun). Left out, `reach`.
+   */
+  sunReach?: number
   /** The grid's spacing it was cut on, in the scene's units (blocks are whole cells of it). */
   spacing?: number
   /** The scene's bones in their rest pose. */

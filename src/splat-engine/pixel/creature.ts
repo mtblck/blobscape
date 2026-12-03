@@ -67,8 +67,10 @@ export interface PixelCreatureOptions {
  */
 const STRAND_FROM = 3, STRAND_THIN = 0.4
 const FLOOR_COLORS: [[number, number, number], [number, number, number]] = [[0.8, 0.77, 0.71], [0.76, 0.73, 0.67]]
-/** Surfels along a floor's side. */
-const FLOOR_ACROSS = 180
+/** Squares along a floor's side, where it has no tiles. */
+const FLOOR_ACROSS = 64
+/** How much further than the creature's own reach the sun's map reaches (a jump, a swung tail), about the origin. */
+const SUN_ROOM = 1.6
 
 /**
  * Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs
@@ -150,30 +152,36 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
   if (floor) still[floorBone] = 1
   return {
     count, solid, data, reach: Math.max(s.reach, floor ? floor.half * Math.SQRT2 : 0), spacing: c.spacing, bones, still,
+    // a floor wider than the creature would spread the sun's map over all of it: the map is kept to the creature
+    sunReach: floor ? Math.min(s.reach * SUN_ROOM, floor.half * Math.SQRT2) : undefined,
     standIns: live ? fitStandIns(data, solid, { still }) : undefined,
     windows: [], skin, morphs,
     seconds: (performance.now() - from) / 1000,
   }
 }
 
-/** A floor's surfels: flat squares on a grid, facing up, in tiles of two colors. */
+/**
+ * A floor's surfels: a square face a tile (`KIND.face`, as Blocks' cubes are: drawn as they project, square to the
+ * edge, where round discs left the tiles' edges scalloped), facing up, in two colors.
+ */
 function floorSurfels(f: PixelFloor, bone: number): { count: number; data: Float32Array } {
-  const side = (2 * f.half) / FLOOR_ACROSS, [a, b] = f.colors ?? FLOOR_COLORS, y = f.y ?? 0
-  const data = new Float32Array(FLOOR_ACROSS * FLOOR_ACROSS * SURFEL_FLOATS)
+  const across = f.tile ? Math.max(1, Math.ceil((2 * f.half) / f.tile)) : FLOOR_ACROSS
+  const side = f.tile ? f.tile : (2 * f.half) / across, from = f.tile ? -across * 0.5 * side : -f.half
+  const [a, b] = f.colors ?? FLOOR_COLORS, y = f.y ?? 0
+  const data = new Float32Array(across * across * SURFEL_FLOATS)
   const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
   let k = 0
-  for (let zi = 0; zi < FLOOR_ACROSS; zi++) for (let xi = 0; xi < FLOOR_ACROSS; xi++) {
-    const x = -f.half + (xi + 0.5) * side, z = -f.half + (zi + 0.5) * side
-    const tile = f.tile ? (Math.floor(x / f.tile) + Math.floor(z / f.tile)) & 1 : 0
-    const col = tile ? b : a, o = k * SURFEL_FLOATS
+  for (let zi = 0; zi < across; zi++) for (let xi = 0; xi < across; xi++) {
+    const x = from + (xi + 0.5) * side, z = from + (zi + 0.5) * side
+    const col = f.tile && (xi + zi) & 1 ? b : a, o = k * SURFEL_FLOATS
     data[o] = x; data[o + 1] = y; data[o + 2] = z
-    // the two axes along z and then x, so their cross points up; half a square each way, which the disc's reach covers
+    // the two axes along z and then x, so their cross points up; a face reaches its axes' length each way
     data[o + 6] = side * 0.5
     data[o + 8] = side * 0.5
     data[o + 3] = packBones(bone, bone, 1)
     data[o + 7] = packColor(byte(col[0]), byte(col[1]), byte(col[2]))
     data[o + 11] = packIds(0, 0)
-    data[o + 12] = packKind(KIND.surface, 0)
+    data[o + 12] = packKind(KIND.face, 0)
     k++
   }
   return { count: k, data }

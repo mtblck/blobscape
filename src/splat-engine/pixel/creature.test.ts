@@ -5,7 +5,7 @@ import { Skeleton, emptySkin, setWeights, skinBlob } from '../rig.ts'
 import { applyMorphs, targetFrom, targetWeights, type Morph } from '../morph.ts'
 import { weightGradients } from '../stretch.ts'
 import { cutPixelCreature, morphTargetWeights, skinnedSurfel, SKIN_FLOATS } from './creature.ts'
-import { SURFEL_FLOATS } from './surfels.ts'
+import { KIND, SURFEL_FLOATS } from './surfels.ts'
 
 /** A strip of flat blobs from one bone's head to the next's, weighted between them: a knee. */
 function knee() {
@@ -104,16 +104,20 @@ test('morph targets are weighted as the blob engine weighs them, in-betweens sha
 
 test('a floor stands under a creature on a bone of its own that never moves', () => {
   const body = knee()
-  const scene = cutPixelCreature(() => body, { live: false, floor: { half: 2, tile: 0.5 } })
+  const scene = cutPixelCreature(() => body, { live: false, floor: { half: 4, tile: 0.5 } })
   assert.equal(scene.bones.length, 3)
   assert.equal(scene.bones[2].name, 'floor')
   assert.equal(scene.still?.[2], 1)
-  assert.ok(scene.count > 240 * 50)
+  // a square face a tile, sixteen tiles a side
+  assert.equal(scene.count, 240 + 256)
   assert.equal(scene.solid, scene.count)
-  // every floor surfel faces up and rides the floor bone
+  // the sun's map is kept to the creature, not the floor
+  assert.ok(scene.sunReach! < scene.reach * 0.7 && scene.sunReach! > 2)
+  // every floor surfel is a square face looking up, riding the floor bone
   for (let k = 0; k < scene.count; k++) {
     const s = scene.skin!
     if (s[k * SKIN_FLOATS] !== 2) continue
+    if ((scene.data[k * SURFEL_FLOATS + 12] & 15) !== KIND.face) assert.fail(`floor surfel ${k} is not a face`)
     const d = k * SURFEL_FLOATS, u = [scene.data[d + 4], scene.data[d + 5], scene.data[d + 6]], v = [scene.data[d + 8], scene.data[d + 9], scene.data[d + 10]]
     const up = u[2] * v[0] - u[0] * v[2]
     if (!(up > 0)) assert.fail(`floor surfel ${k} faces down`)
