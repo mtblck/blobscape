@@ -335,14 +335,22 @@ void main() {
     // a creature's surfel (creature.ts \`skinnedSurfel\` is the twin): its morphs, then all four of its bones, then
     // the stretch between them (rig.ts \`skinBlob\`), so skin pulled out between two bones is pulled out with them
     vec3 rest = a.xyz, ru0 = b.xyz, rv0 = c4.xyz;
-    for (int k = 0; k < ${MAX_PIXEL_MORPH_TARGETS}; k++) {
-      if (k >= uMorphs) break;
-      float mw = uMorphW[k];
-      if (mw == 0.) continue;
-      ivec2 m = ivec2((id % uPerRow) * 3, id / uPerRow + k * uMorphRows);
-      rest += mw * texelFetch(uMorph, m, 0).xyz;
-      ru0 += mw * texelFetch(uMorph, m + ivec2(1, 0), 0).xyz;
-      rv0 += mw * texelFetch(uMorph, m + ivec2(2, 0), 0).xyz;
+    if (uMorphs > 0) {
+      // the blob's thin axis, which the surfel drops but a morph may grow (creature.ts \`keptAxes\` is the twin)
+      ivec2 m0 = ivec2((id % uPerRow) * 4, id / uPerRow);
+      vec3 rw0 = normalize(cross(ru0, rv0)) * texelFetch(uMorph, m0, 0).w;
+      for (int k = 0; k < ${MAX_PIXEL_MORPH_TARGETS}; k++) {
+        if (k >= uMorphs) break;
+        float mw = uMorphW[k];
+        if (mw == 0.) continue;
+        ivec2 m = m0 + ivec2(0, k * uMorphRows);
+        rest += mw * texelFetch(uMorph, m, 0).xyz;
+        ru0 += mw * texelFetch(uMorph, m + ivec2(1, 0), 0).xyz;
+        rv0 += mw * texelFetch(uMorph, m + ivec2(2, 0), 0).xyz;
+        rw0 += mw * texelFetch(uMorph, m + ivec2(3, 0), 0).xyz;
+      }
+      float lu = length(ru0), lv = length(rv0), lw = length(rw0);
+      if (lw > min(lu, lv)) { if (lu >= lv) rv0 = rw0; else ru0 = rw0; }
     }
     vec4 s0 = texelFetch(uSkin, at, 0), s1 = texelFetch(uSkin, at + ivec2(1, 0), 0), s2 = texelFetch(uSkin, at + ivec2(2, 0), 0), s3 = texelFetch(uSkin, at + ivec2(3, 0), 0);
     ivec4 j = ivec4(s0);
@@ -1963,12 +1971,12 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.skinTable)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 4, rows, 0, gl.RGBA, gl.FLOAT, whole)
     if (!morphs?.count) return
-    // a target's records are rows of their own, three texels a surfel
+    // a target's records are rows of their own, four texels a surfel
     const each = this.count * MORPH_FLOATS, out = new Float32Array(rows * morphs.count * this.perRow * MORPH_FLOATS)
     if (rows * morphs.count > gl.getParameter(gl.MAX_TEXTURE_SIZE)) throw new Error('this creature has more morph targets than this device\'s textures hold')
     for (let t = 0; t < morphs.count; t++) out.set(morphs.data.subarray(t * each, (t + 1) * each), t * rows * this.perRow * MORPH_FLOATS)
     gl.bindTexture(gl.TEXTURE_2D, this.morphTable)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 3, rows * morphs.count, 0, gl.RGBA, gl.FLOAT, out)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, this.perRow * 4, rows * morphs.count, 0, gl.RGBA, gl.FLOAT, out)
     this.morphCount = Math.min(MAX_PIXEL_MORPH_TARGETS, morphs.count)
     this.morphRows = rows
   }

@@ -32,8 +32,11 @@ export const SOLID_FROM = 0.5
 export const FAINT_FROM = 0.2
 /** A creature's skin record, floats a surfel (creature.ts). */
 export const SKIN_FLOATS = 16
-/** Floats a surfel a morph target: its middle's move, then G·u, then G·v, each padded to four (creature.ts). */
-export const MORPH_FLOATS = 12
+/**
+ * Floats a surfel a morph target, four texels (creature.ts): its middle's move and the length of its rest thin axis, then
+ * G·u, G·v and G·w (G = J − I, w the thin axis, which a surfel drops but a morph may grow), each padded to four.
+ */
+export const MORPH_FLOATS = 16
 /** The most morph targets (in-betweens counted) a creature's cut may carry: the renderer's weights are uniforms. */
 export const MAX_PIXEL_MORPH_TARGETS = 16
 /** The most parts and materials an id holds. */

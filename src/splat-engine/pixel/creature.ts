@@ -21,8 +21,10 @@ import { KIND, MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS
  * their own length. `skinnedSurfel` is the CPU twin of the renderer's vertex stage (change both).
  *
  * Morphs ride in a third table, `MORPH_FLOATS` a surfel a target: the target's move of the surfel's middle and what its
- * shape map does to each of the surfel's two axes (G·u and G·v, G = J − I), so a morphed surfel is the rest one plus the
- * weighted sum, before skinning. At most `MAX_PIXEL_MORPH_TARGETS` targets.
+ * shape map does to each of the blob's three axes (G·u, G·v and G·w, G = J − I, w the thin axis the surfel drops), so a
+ * morphed blob is the rest one plus the weighted sum, before skinning. A surfel then keeps the two longest of the three
+ * morphed axes (`keptAxes`): a disc lying across a pufferfish's spike that the puff draws out along the spike becomes
+ * long that way, where keeping its own two axes left a ladder of rungs. At most `MAX_PIXEL_MORPH_TARGETS` targets.
  */
 export { MAX_PIXEL_MORPH_TARGETS, MORPH_FLOATS, SKIN_FLOATS }
 
@@ -127,10 +129,16 @@ export function cutPixelCreature(make: () => PixelCreature, { live = true, floor
       order.forEach((k, at) => {
         if (k < 0) return
         const i = blobOf[k], o = (t * count + at) * MORPH_FLOATS, d = at * SURFEL_FLOATS, g = target.grad
+        const thin = Math.min(c.blobs.scale[i * 3], c.blobs.scale[i * 3 + 1], c.blobs.scale[i * 3 + 2])
+        const w = thinAxis(data, d, thin)
+        const by = (a: ArrayLike<number>, r: number) => g[i * 9 + r * 3] * a[0] + g[i * 9 + r * 3 + 1] * a[1] + g[i * 9 + r * 3 + 2] * a[2]
+        const u = data.subarray(d + 4, d + 7), v = data.subarray(d + 8, d + 11)
+        m[o + 3] = thin
         for (let r = 0; r < 3; r++) {
           m[o + r] = target.delta[i * 3 + r]
-          m[o + 4 + r] = g[i * 9 + r * 3] * data[d + 4] + g[i * 9 + r * 3 + 1] * data[d + 5] + g[i * 9 + r * 3 + 2] * data[d + 6]
-          m[o + 8 + r] = g[i * 9 + r * 3] * data[d + 8] + g[i * 9 + r * 3 + 1] * data[d + 9] + g[i * 9 + r * 3 + 2] * data[d + 10]
+          m[o + 4 + r] = by(u, r)
+          m[o + 8 + r] = by(v, r)
+          m[o + 12 + r] = by(w, r)
         }
       })
       t++
@@ -190,6 +198,24 @@ export function morphTargetWeights(targets: readonly number[], weights: ArrayLik
   return out
 }
 
+/** A surfel's rest thin axis: square to its two kept axes (which are square to each other), `thin` long. */
+function thinAxis(data: ArrayLike<number>, d: number, thin: number): number[] {
+  const u = [data[d + 4], data[d + 5], data[d + 6]], v = [data[d + 8], data[d + 9], data[d + 10]]
+  const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], l = Math.hypot(n[0], n[1], n[2]) || 1
+  return n.map((x) => (x / l) * thin)
+}
+
+/**
+ * The two axes a morphed surfel keeps: its two longest of three (a blob's shape is the sum of its three axes' outer
+ * products, and dropping the shortest is how a flat disc is made of it). The thin axis takes the place of the shorter
+ * kept one only when it has grown longer. The twin of the renderer's (change both).
+ */
+export function keptAxes(u: number[], v: number[], w: number[]): [number[], number[]] {
+  const lu = Math.hypot(u[0], u[1], u[2]), lv = Math.hypot(v[0], v[1], v[2]), lw = Math.hypot(w[0], w[1], w[2])
+  if (lw <= Math.min(lu, lv)) return [u, v]
+  return lu >= lv ? [u, w] : [w, v]
+}
+
 /**
  * Where surfel `i` of a creature's cut stands for skin matrices `m` (sixteen floats a bone): its middle and its two
  * axes, after its morphs (`morph` and each target's weight `tw`, as `morphTargetWeights` gives) and its four bones with
@@ -197,12 +223,17 @@ export function morphTargetWeights(targets: readonly number[], weights: ArrayLik
  */
 export function skinnedSurfel(data: ArrayLike<number>, skin: ArrayLike<number>, i: number, m: ArrayLike<number>, morph?: { data: ArrayLike<number>; count: number; tw: ArrayLike<number> }): { center: number[]; u: number[]; v: number[] } {
   const d = i * SURFEL_FLOATS, o = i * SKIN_FLOATS
-  const rest = [data[d], data[d + 1], data[d + 2]], ru = [data[d + 4], data[d + 5], data[d + 6]], rv = [data[d + 8], data[d + 9], data[d + 10]]
-  if (morph) for (let t = 0; t < morph.tw.length; t++) {
-    const w = morph.tw[t]
-    if (!w) continue
-    const q = (t * morph.count + i) * MORPH_FLOATS
-    for (let r = 0; r < 3; r++) { rest[r] += w * morph.data[q + r]; ru[r] += w * morph.data[q + 4 + r]; rv[r] += w * morph.data[q + 8 + r] }
+  const rest = [data[d], data[d + 1], data[d + 2]]
+  let ru = [data[d + 4], data[d + 5], data[d + 6]], rv = [data[d + 8], data[d + 9], data[d + 10]]
+  if (morph && morph.tw.length) {
+    const rw = thinAxis(data, d, morph.data[i * MORPH_FLOATS + 3])
+    for (let t = 0; t < morph.tw.length; t++) {
+      const w = morph.tw[t]
+      if (!w) continue
+      const q = (t * morph.count + i) * MORPH_FLOATS
+      for (let r = 0; r < 3; r++) { rest[r] += w * morph.data[q + r]; ru[r] += w * morph.data[q + 4 + r]; rv[r] += w * morph.data[q + 8 + r]; rw[r] += w * morph.data[q + 12 + r] }
+    }
+    ;[ru, rv] = keptAxes(ru, rv, rw)
   }
   const j = [skin[o], skin[o + 1], skin[o + 2], skin[o + 3]]
   const w = [1 - skin[o + 4] - skin[o + 5] - skin[o + 6], skin[o + 4], skin[o + 5], skin[o + 6]]

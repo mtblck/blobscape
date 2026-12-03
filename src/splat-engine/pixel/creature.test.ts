@@ -71,6 +71,30 @@ test("a creature's morphs move its surfels as applyMorphs moves its blobs", () =
   }
 })
 
+test('a morph that draws a disc out along its thin axis gives the surfel that axis in place of its shorter one', () => {
+  // a spike's nub: discs lying across it (flat in y), and a morph that draws them out up the spike ten times
+  const sk = new Skeleton([{ name: 'r', parent: -1, head: [0, 0, 0] }])
+  const n = 4, blobs = new Blobs(n), skin = emptySkin(n)
+  for (let i = 0; i < n; i++) {
+    blobs.push({ center: [0, i * 0.02, 0], scale: [0.03, 0.004, 0.02], quat: [0, 0, 0, 1], color: [0.5, 0.5, 0.5], opacity: 1 })
+    skin.weights[i * 4] = 1
+  }
+  const grow: Morph = { name: 'spikes', targets: [targetFrom(blobs, (p) => [p[0], p[1] * 10, p[2]])] }
+  const scene = cutPixelCreature(() => ({ blobs, skin, skeleton: sk, partOf: new Uint16Array(n), morphs: [grow] }), { live: false })
+  for (let k = 0; k < scene.count; k++) {
+    const at = skinnedSurfel(scene.data, scene.skin!, k, sk.matrix, { data: scene.morphs!.data, count: scene.count, tw: [1] })
+    const [lu, lv] = [Math.hypot(...at.u), Math.hypot(...at.v)]
+    // the blob's own three axes after the morph: x 0.03, y 0.04, z 0.02; the surfel keeps y and x
+    assert.ok(Math.abs(Math.max(lu, lv) - 0.04) < 1e-4, `the long axis ${Math.max(lu, lv)}`)
+    assert.ok(Math.abs(Math.min(lu, lv) - 0.03) < 1e-4, `the other ${Math.min(lu, lv)}`)
+    const up = lu > lv ? at.u : at.v
+    assert.ok(Math.abs(up[1]) > 0.0399, 'the long axis runs up the spike')
+    // and unmorphed it is the disc it was
+    const flat = skinnedSurfel(scene.data, scene.skin!, k, sk.matrix, { data: scene.morphs!.data, count: scene.count, tw: [0] })
+    assert.ok(Math.abs(Math.hypot(...flat.u) - 0.03) < 1e-6 && Math.abs(Math.hypot(...flat.v) - 0.02) < 1e-6)
+  }
+})
+
 test('morph targets are weighted as the blob engine weighs them, in-betweens shared', () => {
   const body = knee()
   const t = () => targetFrom(body.blobs, (p) => [p[0], p[1], p[2] + 0.1])
