@@ -17,10 +17,13 @@ export type ToFlow =
   | { type: 'drop'; thing: Thing; size: number; weight: number }
   | { type: 'poke'; at: [number, number, number]; push: [number, number, number] }
   | { type: 'play'; playing: boolean }
-  /** For tests and verify: run exactly this many seconds now, then post. */
-  | { type: 'run'; seconds: number }
-/** A frame, with the `id` of the `start` its box came from, so the page can tell a new box's frames from the last one's. */
-export type FromFlow = FlowFrame & { type: 'frame'; id: number }
+  /** For tests and verify: run exactly this many seconds now, then post a frame that answers `ask`. */
+  | { type: 'run'; seconds: number; ask?: number }
+/**
+ * A frame, with the `id` of the `start` its box came from, so the page can tell a new box's frames from the last one's,
+ * and the `ask` of the `run` it answers, if it answers one.
+ */
+export type FromFlow = FlowFrame & { type: 'frame'; id: number; ask?: number }
 
 let box: FlowBox | undefined
 let playing = true
@@ -31,11 +34,11 @@ let id = 0
 /** Whether anything has changed since the last frame was posted: a paused box posts nothing. */
 let dirty = false
 
-function post() {
+function post(ask?: number) {
   if (!box || !dirty) return
   dirty = false
   const f = box.frame()
-  self.postMessage({ type: 'frame', id, ...f } satisfies FromFlow, [f.x.buffer, f.shade.buffer, f.tone.buffer, f.body.buffer])
+  self.postMessage({ type: 'frame', id, ask, ...f } satisfies FromFlow, [f.x.buffer, f.shade.buffer, f.tone.buffer, f.body.buffer])
 }
 
 function tick() {
@@ -67,7 +70,7 @@ self.onmessage = (e: MessageEvent<ToFlow>) => {
     if (m.gravity !== undefined) box.sim.gravity = m.gravity
     if (m.speed !== undefined) speed = m.speed
   } else if (m.type === 'more') box.pourMore()
-  else if (m.type === 'drop') box.drop(m.thing, m.size, m.weight)
+  else if (m.type === 'drop') { box.drop(m.thing, m.size, m.weight); dirty = true }
   else if (m.type === 'poke') box.sim.poke(m.at, 0.12, m.push)
-  else if (m.type === 'run') { box.advance(m.seconds); dirty = true; post() }
+  else if (m.type === 'run') { box.advance(m.seconds); dirty = true; post(m.ask) }
 }
