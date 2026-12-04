@@ -158,7 +158,7 @@ npm run scene -- --example campfire             # one of the site's scenes as JS
 npm run scene -- --list                         # the site's scenes
 ```
 
-Each `fix` line is `where: what`: a mistake in the description, a part that caught no blobs, a palette that reads as one tone, a move that snaps, or a part that passes through another (`parts[40] (box on bone 'sails'): passes through parts[3] (cylinder) at 3.00 s`). It ends with status 1 while anything must be fixed. `--shots` writes four pictures (front, above, close up, and the front again later in the loop). The checks are `reviewScene` in `src/blobscape/diorama/review.ts`, the same ones the site's own scenes pass in `scenes.test.ts`.
+Each `fix` line is `where: what`: a mistake in the description, a part that caught no blobs, a palette that reads as one tone, a move that snaps, or a part that passes through another (`parts[40] (box on bone 'sails'): passes through parts[3] (cylinder) at 3.00 s`). It ends with status 1 while anything must be fixed. `--shots` draws the scene on the site's pixel renderer and writes the front, above, a side, the back, the front's four quarters at twice the size, and the front again later in the loop; `--detail <1-8>` cuts that many times finer than the page's Standard detail for them (2 at first) and `--close x,y,z` adds a picture four times nearer at a point. The checks are `reviewScene` in `src/blobscape/diorama/review.ts`, the same ones the site's own scenes pass in `scenes.test.ts`.
 
 The same file opens on Diorama itself (Scene tab, Open a file), where it plays and How it's made steps through how it was cut. It stays in the page.
 

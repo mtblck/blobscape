@@ -47,6 +47,8 @@ const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 // each scene's discs times spacing squared, as its cuts have shown (diorama/phoneBudget.ts)
 const densities = new Map<string, number>()
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }, { id: 'finest', label: 'Finest', by: 3 }] as const
+/** The finest `?detailx=` cuts: 8 times the old Finest each way is tens of millions of discs on a big scene. */
+const DETAIL_MOST = 8
 /** What a transition closes onto on its way through: near black, a little to the blue. */
 const COVER: [number, number, number] = [0.04, 0.06, 0.15]
 
@@ -152,7 +154,9 @@ export function DioramaNext() {
   const weathered = !isClear(sky)
   // a gloomy sky by day lights the lamps that wait for the dark: the one thing weather cuts the scene again for
   const lampsOn = timeNow && !timeOf(timeNow).dark && gloomy(weather) ? 'always' as const : undefined
-  const by = DETAILS.find((d) => d.id === detail)!.by
+  // `?detailx=` (1 to 8, the address only) cuts that many times finer than the old Finest whatever Detail says: for
+  // `npm run scene --shots --detail`, which looks at a scene finer than the page offers
+  const by = useMemo(() => { const x = Number(params.get('detailx')); return x >= 1 && x <= DETAIL_MOST ? x : DETAILS.find((d) => d.id === detail)!.by }, [params, detail])
   const [held, setHeld] = useState(false)
 
   useEffect(() => {

@@ -2,7 +2,10 @@
  * Looks over a pixel scene description without opening the site, and can take its pictures.
  *
  *   npm run scene -- my-scene.json                 check it, cut it, and say what is wrong
- *   npm run scene -- my-scene.json --shots out/    then draw it as pixel art (needs `npm run build` first)
+ *   npm run scene -- my-scene.json --shots out/    then draw it as pixel art on the site's renderer (needs `npm run build` first):
+ *                                                  the front, above, a side, the back, the front's four quarters at twice
+ *                                                  the size and a later moment (`--close x,y,z`: four times nearer at a point)
+ *   npm run scene -- my-scene.json --shots out/ --detail 3   cut finer for the pictures (1 to 8 times Standard, 2 at first)
  *   npm run scene -- --example campfire            print one of the site's scenes as JSON, to start from
  *   npm run scene -- --list                        the site's scenes
  *   npm run scene -- --props                       the library's props and lands, by id, for a scene made from props
@@ -20,7 +23,7 @@ import { pathToFileURL } from 'node:url'
 
 const args = process.argv.slice(2)
 const flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1] ?? '' }
-const file = args.find((a, i) => !a.startsWith('--') && !['--shots', '--example'].includes(args[i - 1]))
+const file = args.find((a, i) => !a.startsWith('--') && !['--shots', '--example', '--detail', '--close'].includes(args[i - 1]))
 const say = (s = '') => process.stdout.write(`${s}\n`)
 
 if (args.includes('--list') || args.includes('--example')) {
@@ -46,7 +49,7 @@ if (args.includes('--props')) {
 }
 
 if (!file) {
-  console.error('Which scene? npm run scene -- <file.json> [--shots <folder>] | --example <id> | --list')
+  console.error('Which scene? npm run scene -- <file.json> [--shots <folder> [--detail <1-8>] [--close x,y,z]] | --example <id> | --list')
   process.exit(2)
 }
 
@@ -87,43 +90,56 @@ if (!review.problems.length) say(review.warnings.length ? 'Sound, with things to
 
 const out = flag('--shots')
 if (out !== undefined && doc && f) {
-  const { serveDist, launch, dist } = await import('./verify/lib.mjs')
+  const { startServer, launch, dist, openNew, pictureNew } = await import('./capture-lib.mjs')
   if (!existsSync(join(dist, 'experiments', 'diorama', 'index.html'))) { console.error('No built site to draw with: run `npm run build` first.'); process.exit(2) }
+  // how many times finer than the page's Standard detail the scene is cut, each way (1 to 8; 2 is the page's Fine)
+  const detail = Number(flag('--detail') ?? 2)
+  if (!(detail >= 1 && detail <= 8)) { console.error('--detail is 1 to 8: how many times finer than Standard the scene is cut.'); process.exit(2) }
+  const close = flag('--close')?.split(',').map(Number)
+  if (close && !(close.length === 3 && close.every(Number.isFinite))) { console.error('--close is a point of the scene to look nearer at: x,y,z'); process.exit(2) }
   const folder = resolve(out || 'scene-shots')
   mkdirSync(folder, { recursive: true })
-  // the page is handed a copy, kept out of the way of the file itself
-  const json = join(mkdtempSync(join(tmpdir(), 'scene-')), `${basename(path).replace(/\.[^.]+$/, '')}.json`)
-  writeFileSync(json, JSON.stringify(doc))
   let served
-  for (let port = 4300; !served && port < 4320; port++) served = await serveDist(port).catch(() => undefined)
-  if (!served) { console.error('No free port to serve the built site on.'); process.exit(2) }
+  try { served = await startServer() } catch (e) { console.error(e.message); process.exit(2) }
   const browser = await launch()
   try {
     const page = await (await browser.newContext({ deviceScaleFactor: 1, viewport: { width: 1280, height: 900 } })).newPage()
-    await page.goto(`${served.base}/experiments/diorama/?engine=old&offscreen=1&style=pixel`)
-    await page.waitForFunction(() => window.__diorama, null, { timeout: 180000 })
-    await page.getByTestId('diorama-model').setInputFiles(json)
-    await page.waitForFunction(() => /^(Opened|Could not)/.test(document.querySelector('[data-testid=diorama-model-note]')?.textContent ?? ''), null, { timeout: 60000 })
-    const note = await page.getByTestId('diorama-model-note').innerText()
-    if (!note.startsWith('Opened')) throw new Error(note)
-    await page.waitForFunction((n) => window.__diorama?.blobs() > 0 && document.querySelector('[data-testid=diorama-view]')?.getAttribute('aria-label')?.includes(n), f.name, { timeout: 240000 }).catch(() => {})
-    const shoot = async (name, t) => {
-      await page.evaluate(async (at) => { const s = window.__diorama.stage; await s.frame(at); await s.frame(at) }, t)
+    // the page is handed a copy, kept out of the way of the file itself
+    await openNew(page, served.base, `style=pixel&px=2&detailx=${detail}`, { doc, tmp: mkdtempSync(join(tmpdir(), 'scene-')), name: basename(path).replace(/\.[^.]+$/, '') })
+    const start = await page.evaluate(() => { const v = window.__dioramaNext.stage.view; return { target: [...v.target], azimuth: v.azimuth, elevation: v.elevation, zoom: v.zoom } })
+    say(`cut   ${(await page.evaluate(() => window.__dioramaNext.surfels)).toLocaleString('en-US')} discs at ${detail}x detail`)
+    // each shot is a view laid over the scene's own and a share of the loop
+    const SHOTS = [
+      ['front', {}, 0.1],
+      ['above', { elevation: 58 }, 0.1],
+      ['side', { azimuth: start.azimuth + 90 }, 0.1],
+      ['back', { azimuth: start.azimuth + 180 }, 0.1],
+      // the front again at twice the size, a quarter of it a picture, so nothing in it goes unlooked at
+      ...[['top-left', -1, -1], ['top-right', 1, -1], ['bottom-left', -1, 1], ['bottom-right', 1, 1]].map(([n, x, y]) => [`close-${n}`, { zoom: start.zoom * 2 }, 0.1, [x, y]]),
+      ['later', {}, 0.6],
+    ]
+    // `--close x,y,z` looks four times nearer at one point of the scene
+    if (close) SHOTS.push(['closer', { target: close, zoom: start.zoom * 4 }, 0.1])
+    for (const [name, view, share, slid] of SHOTS) {
+      await page.evaluate(([v, slid]) => {
+        const d = window.__dioramaNext, cv = document.querySelector('[data-testid=diorama-next-view] canvas')
+        d.stage.setView(v)
+        if (!slid) return
+        // drawn once so the stage knows its pixel's size at this zoom, then slid half a picture each way
+        d.picture(0)
+        d.stage.pan(-slid[0] * cv.clientWidth / 2, -slid[1] * cv.clientHeight / 2)
+      }, [{ ...start, ...view }, slid ?? null])
       const to = join(folder, `${name}.png`)
-      await page.getByTestId('diorama-view').screenshot({ path: to })
+      // each art pixel a square of two, so a picture can be read at its own size
+      writeFileSync(to, await pictureNew(page, f.loop * share, { times: 2 }))
       say(`drew  ${to}`)
-    }
-    for (const [name, label, share] of [['front', 'From the front', 0.1], ['above', 'From above', 0.1], ['close', 'Close up', 0.1], ['later', 'From the front', 0.6]]) {
-      await page.getByRole('button', { name: label, exact: true }).click()
-      await page.waitForTimeout(200)
-      await shoot(name, f.loop * share)
     }
   } catch (e) {
     console.error(`Could not draw it: ${e instanceof Error ? e.message : e}`)
     process.exitCode = 2
   } finally {
     await browser.close()
-    served.server.close()
+    served.close()
   }
 }
 if (review.problems.length) process.exitCode = 1
