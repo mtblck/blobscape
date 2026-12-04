@@ -25562,6 +25562,50 @@
    ]
   },
   {
+   "id": "pixel-bake",
+   "title": "Cuts kept as files",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "BAKED_MAGIC",
+     "kind": "const",
+     "doc": "What a baked cut's bytes begin with; the digit is the file's version.",
+     "type": "\"BPIX1\\n\""
+    },
+    {
+     "name": "packPixelScene",
+     "kind": "function",
+     "doc": "A cut as a baked file's bytes. Reading them back with `unpackPixelScene` gives the same cut, number for number.",
+     "signatures": [
+      {
+       "code": "packPixelScene(scene: PixelScene): Promise<Uint8Array<ArrayBufferLike>>"
+      }
+     ]
+    },
+    {
+     "name": "unpackPixelScene",
+     "kind": "function",
+     "doc": "The cut a baked file holds. Throws when the bytes are not a baked cut this version reads, or are cut short.",
+     "signatures": [
+      {
+       "code": "unpackPixelScene(bytes: Uint8Array): Promise<PixelScene>"
+      }
+     ]
+    },
+    {
+     "name": "inMortonOrder",
+     "kind": "function",
+     "doc": "The same cut with its solid surfels, and then its glass ones, in order along a space-filling curve through their\nmiddles. A cut that names surfels by their place (a skin, morphs, `from`) is handed back as it is.",
+     "signatures": [
+      {
+       "code": "inMortonOrder(scene: PixelScene): PixelScene"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "pixel-melt",
    "title": "Melted shapes drawn by marching",
    "group": "pixel",

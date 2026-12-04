@@ -215,7 +215,8 @@ export function DioramaNext() {
     // on a touchscreen a heavy scene is cut only as fine as the phone holds (diorama/phoneBudget.ts)
     const known = coarse && which !== OPENED ? densities.get(which) : undefined
     let spacing = coarse ? heldSpacing(FINEST / by, known) : FINEST / by
-    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing, time: timeNow, lamps: lampsOn }
+    // (a cut baked ahead of time stands only for the detail asked, never for one held back for a phone)
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing, time: timeNow, lamps: lampsOn, by: spacing === FINEST / by ? by : undefined }
     setHeld(spacing > FINEST / by)
     const began = performance.now()
     setFailed(undefined)
@@ -238,7 +239,7 @@ export function DioramaNext() {
           setHeld(true)
           setCutting({ seconds: Math.round((performance.now() - began) / 1000) })
           clock = setInterval(() => setCutting({ seconds: Math.round((performance.now() - began) / 1000) }), 1000)
-          worker.postMessage({ ...job, spacing })
+          worker.postMessage({ ...job, spacing, by: undefined })
           return
         }
       }
@@ -262,7 +263,7 @@ export function DioramaNext() {
       else if (!same) setZoom(1)
       cutOf.current = { scene, bones: m.scene.bones }
       setShownId(`${scene.id} ${timeNow ?? ''} ${performance.now()}`)
-      if (window.__dioramaNext) Object.assign(window.__dioramaNext, { surfels: st.info.surfels })
+      if (window.__dioramaNext) Object.assign(window.__dioramaNext, { surfels: st.info.surfels, baked: !!m.baked })
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
