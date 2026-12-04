@@ -3,6 +3,7 @@ import { type Route, COMING, LESSONS, LESSON_COUNT, LESSON_GOALS, PARTS, href, u
 import { doneGoals, resetProgress } from './progress.ts'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { Landing } from './Landing.tsx'
+import { BlobDefs, LessonGlyph } from './diagrams.tsx'
 import { TipButton, usePageMeta } from './Chrome.tsx'
 import { Footer } from '../shared/Footer.tsx'
 import { OneBlob } from './lessons/OneBlob.tsx'
@@ -119,9 +120,10 @@ function LessonList() {
   const progress = LESSONS.map((l) => LESSON_GOALS[l.id].filter((g) => doneGoals(l.id).has(g.id)).length)
   const any = progress.some((n) => n > 0)
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-5xl">
+      <BlobDefs />
       <Crumbs here="Lessons" />
-      <div className="pt-6 pb-8">
+      <div className="max-w-3xl pt-6 pb-8">
         <h1 ref={h1} tabIndex={-1} className="font-display text-5xl outline-none">Lessons</h1>
         <p className="mt-4 text-xl leading-relaxed text-ink-muted">
           A Gaussian splat is a 3D scene made of nothing but soft, see-through, colored blobs. Start with one, learn what each of its
@@ -151,22 +153,23 @@ function LessonList() {
         {PARTS.map((part, p) => {
           const end = PARTS[p + 1]?.from ?? LESSONS.length
           return (
-            <section key={part.title} aria-labelledby={`part-${p}`} className="mt-6">
+            <section key={part.title} aria-labelledby={`part-${p}`} className="mt-10">
               <h3 id={`part-${p}`} className="font-display text-xl text-ink">Part {p + 1}: {part.title}</h3>
-              <p className="mt-1 text-sm text-ink-muted">{part.summary}</p>
-              <ol start={part.from + 1} className="mt-3">
+              <p className="mt-1 max-w-3xl text-sm text-ink-muted">{part.summary}</p>
+              <ol start={part.from + 1} className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-3">
                 {LESSONS.slice(part.from, end).map((l, k) => {
-                  const i = part.from + k
+                  const i = part.from + k, total = LESSON_GOALS[l.id].length
                   return (
-                    <li key={l.id} className="border-t border-rule">
-                      <a href={href({ page: 'lesson', id: l.id })} className="group flex gap-4 py-5">
-                        <span aria-hidden className="w-8 shrink-0 font-display text-2xl text-ink-faint group-hover:text-accent">{i + 1}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="flex flex-wrap items-baseline justify-between gap-x-4">
-                            <span className="font-display text-2xl group-hover:text-accent">{l.title} →</span>
-                            <span className="text-xs tabular-nums text-ink-faint">{progress[i]} of {LESSON_GOALS[l.id].length} goals</span>
+                    <li key={l.id}>
+                      <a href={href({ page: 'lesson', id: l.id })} className="group flex h-full flex-col gap-3 rounded-xl border border-rule p-2 no-underline sm:p-3 transition-colors hover:border-accent hover:bg-paper-sunk">
+                        <LessonGlyph id={l.id} />
+                        <span className="flex flex-1 flex-col gap-1 px-1 pb-1">
+                          <span className="flex items-baseline gap-2">
+                            <span aria-hidden className="font-display text-lg text-ink-faint sm:text-xl">{i + 1}</span>
+                            <span className="font-display text-lg leading-tight text-ink group-hover:text-accent sm:text-xl">{l.title}</span>
                           </span>
-                          <span className="mt-1 block text-ink-muted">{l.summary}</span>
+                          <span className="hidden text-sm text-ink-muted sm:block">{l.summary}</span>
+                          <span className="mt-auto pt-2 text-xs tabular-nums text-ink-faint">{progress[i] === total ? 'Done' : `${progress[i]} of ${total} goals`}</span>
                         </span>
                       </a>
                     </li>
@@ -189,7 +192,7 @@ function LessonList() {
         </ol>}
       </section>
 
-      <section aria-labelledby="sandbox-title" className="mt-10 rounded-lg border border-rule bg-paper-sunk p-6">
+      <section aria-labelledby="sandbox-title" className="mt-10 max-w-3xl rounded-lg border border-rule bg-paper-sunk p-6">
         <h2 id="sandbox-title" className="font-display text-3xl">Sandbox</h2>
         <p className="mt-2 text-ink-muted">Spray blobs into space, select and recolor them, rip holes in a sample object, and switch on x-ray to see what it's really made of. Every lesson can open its scene here too.</p>
         <a href={href({ page: 'sandbox' })} className="mt-4 inline-block rounded bg-accent px-4 py-2 font-medium text-paper transition-colors hover:bg-accent-ink">Open the sandbox →</a>
