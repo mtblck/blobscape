@@ -25253,8 +25253,8 @@
       {
        "name": "pool",
        "optional": true,
-       "type": "{ depth: number; heat: number; swell: number }",
-       "doc": "A layer of it on the container's floor: how deep it lies, how hot it is (0 to 1) and how much its top swells. Left out, none."
+       "type": "{ depth: number; heat: number; swell: number; edge?: number }",
+       "doc": "A layer of it on the container's floor: how deep it lies, how hot it is (0 to 1), how much its top swells, and how\nfar in from the wall its top rounds down to meet the wall (left out or 0, it meets it square). Left out, none."
       },
       {
        "name": "container",

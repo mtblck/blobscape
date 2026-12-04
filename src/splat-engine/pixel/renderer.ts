@@ -990,6 +990,9 @@ void main() {
 // bounds, and where it meets the surface the pixel is written as a surfel's would be (paint and glow, facing, part,
 // depth), so the light, the glass and every style take it as they take any surface. How hot it is there sets its color
 // and its glow: the nearest shape's heat, more where the line runs through a thick core and low down over the bulb.
+/** The material a melt's pixels carry (the most the ids buffer holds): the light pass leaves it in smooth light, with no steps and no ramp. */
+const SMOOTH_MATERIAL = 2047
+
 const MELT_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
@@ -1063,7 +1066,8 @@ void main() {
   }
   oFacing = vec4(n * 0.5 + 0.5, m);
   int part = int(uPart);
-  oIds = vec4(float(part & 255), float(part >> 8), 0., 1.) / vec4(255.);
+  // its material is the one the light leaves smooth: a melt shades as soft as it is, whatever steps a style lays on
+  oIds = vec4(float(part & 255), float(part >> 8), 255., float(1 | (7 << 5))) / vec4(255.);
 }`
 
 const FULL_VERT = `#version 300 es
@@ -1370,7 +1374,10 @@ void main() {
   // light in steps: its strength is moved onto one of a few even steps (even to the eye, so by its root), with the
   // pattern between two steps if asked; and shade leans cool while full light leans warm, as a painted ramp does
   float level = dot(light, vec3(0.2126, 0.7152, 0.0722)), seen = sqrt(max(level, 0.));
-  if (uSteps >= 2.) {
+  vec4 ids = texelFetch(uIds, p, 0);
+  int material = int(ids.b * 255. + 0.5) | ((int(ids.a * 255. + 0.5) >> 5) << 8);
+  bool unstepped = material == ${SMOOTH_MATERIAL};
+  if (uSteps >= 2. && !unstepped) {
     // never more steps than asked for: by a lamp the light would otherwise climb through band after band
     float to = min(max(floor(seen * uSteps / 1.2 + 0.5 + bayerAt(uCell) * uStepDither), 0.6), uSteps) * 1.2 / uSteps;
     light *= to * to / max(level, 1e-4);
@@ -1380,9 +1387,7 @@ void main() {
     seen = to;
   }
   // the part's own ramp, if its description gave it one: its material's first texel in the paints' table
-  vec4 ids = texelFetch(uIds, p, 0);
-  int material = int(ids.b * 255. + 0.5) | ((int(ids.a * 255. + 0.5) >> 5) << 8);
-  vec4 ramp = uRamps > 0. && material > 0 ? texelFetch(uPaints, ivec2((material * 4) & ${PAINT_WIDTH - 1}, (material * 4) / ${PAINT_WIDTH}), 0) : vec4(0.);
+  vec4 ramp = uRamps > 0. && material > 0 && !unstepped ? texelFetch(uPaints, ivec2((material * 4) & ${PAINT_WIDTH - 1}, (material * 4) / ${PAINT_WIDTH}), 0) : vec4(0.);
   bool ramped = ramp.w > 0.5;
   if (!ramped) light *= mix(vec3(1.), mix(vec3(0.84, 0.92, 1.12), vec3(1.07, 1., 0.9), clamp(seen, 0., 1.)), uShift);
   vec3 base = toLinear(paint.rgb);
@@ -2591,6 +2596,7 @@ export class SurfelView {
     gl.uniform4fv(this.u(p, 'uMelt'), this.meltShapes)
     gl.uniform1i(this.u(p, 'uMeltCount'), n)
     gl.uniform4f(this.u(p, 'uPool'), m.pool?.depth ?? 0, m.pool?.heat ?? 0, m.pool?.swell ?? 0, m.pool ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uPoolEdge'), m.pool?.edge ?? 0)
     const radii = new Float32Array(MELT_RADII)
     for (let i = 0; i < MELT_RADII; i++) radii[i] = m.container.radii[Math.min(i, m.container.radii.length - 1)] ?? 0
     gl.uniform1fv(this.u(p, 'uRadii'), radii)

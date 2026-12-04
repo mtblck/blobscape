@@ -51,8 +51,12 @@ type DetailId = (typeof DETAILS)[number]['id']
 const ROOM: [Vec3, Vec3] = [[0.075, 0.07, 0.12], [0.2, 0.15, 0.2]]
 /** The room's light: dim, from the upper left, so the lamp's own light counts. */
 const ROOM_LIGHT = { sunTurn: 315, sunHeight: 40, sunPower: 0.32, skyLight: 0.32, lamps: 1.2, lampShadow: 1, corners: 0.45 }
-/** How much the glass shines: the bulb inside it glints off the far wall, which at full shine read as stripes. */
-const GLASS_SHINE = 0.06
+/**
+ * How much the glass shines: none, since every light here is inside the glass and its glints off the far wall's
+ * inside read as faint pink arcs (the room's dim sun gives next to none); and how much the liquid tints what is seen
+ * through it, a little less than other glass so the wax keeps its own vivid color.
+ */
+const GLASS_SHINE = 0, GLASS_TINT = 0.7
 /** How long the wax has been warming when the page opens, so blobs are already on their way. */
 const WARM = 40
 const START: Orbit = { target: [0, 0.74, 0], distance: 2.35, azimuth: 0, elevation: 8 }
@@ -238,7 +242,7 @@ export function LavaLampNext() {
     st.setStyle(style)
     if (style.light !== null) st.setLight({ ...ROOM_LIGHT, ...style.light })
     st.setLook(motion ? { size, hold: motion } : { size })
-    st.setLook({ glass: glass ? { ...DEFAULT_PIXEL_LOOK.glass, shine: GLASS_SHINE } : undefined })
+    st.setLook({ glass: glass ? { ...DEFAULT_PIXEL_LOOK.glass, shine: GLASS_SHINE, tint: GLASS_TINT } : undefined })
     if (calm) st.setLook({ hold: 0, screen: calmScreen(style) })
     if (offscreen && cut) st.frame(st.time)
   }, [style, size, motion, cut, glass]) // eslint-disable-line react-hooks/exhaustive-deps

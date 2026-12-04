@@ -7,7 +7,8 @@
 import { buildVoxels, lathe, type VoxelPart } from '../../splat-engine/voxel.ts'
 import type { CompiledScene } from '../../splat-engine/sceneDoc.ts'
 import { MELT_RADII, cutPixelScene, type PixelLamp, type PixelMelt, type PixelScene } from '../../splat-engine/pixel/index.ts'
-import { GLASS_FLOOR, GLASS_HEIGHT, GLASS_THICK, LAMP_STYLES, VESSEL, WAX_COLORS, glassRadius, type LampStyle, type WaxColor } from './lamp.ts'
+import { GLASS_FLOOR, GLASS_HEIGHT, GLASS_THICK, LAMP_STYLES, WAX_COLORS, glassRadius, type LampStyle, type WaxColor } from './lamp.ts'
+import type { Vessel } from './wax.ts'
 import type { WaxKnobs } from './wax.ts'
 import { WaxFlow } from './waxFlow.ts'
 
@@ -15,16 +16,16 @@ type Vec3 = [number, number, number]
 
 /** How far in from the glass the wax stops, and how wide its joins between touching blobs are (the surface's cell). */
 export const WAX_INSET = 0.004, WAX_CELL = 0.006
-/** How much of its own light the hottest wax gives: a little, over the bulb. Opaque wax is lit, it does not shine. */
-export const WAX_GLOW = 0.16
-/** How much the warmest masses light the liquid round them: a little, they are lit wax, not lamps. */
-const WAX_LIGHT = 0.35
-/** How thick a line of sight through the wax must be to see its core, how far that core whitens it, and how much darker its skin is at a slant. */
-export const WAX_CORE = 0.12, WAX_SHINE = 0.08, WAX_RIM = 0.22
-/** How deep the wax's skin wobbles (a share of a shape's radius): barely, its shapes are smooth. */
-export const WAX_WOBBLE = 0.018
-/** How hot the pool is drawn (brightest, over the bulb), and how much its top swells. */
-const POOL_HEAT_SHOWN = 0.75, POOL_SWELL = 0.04
+/** How much of its own light the hottest wax gives: it glows, lit from within, and feeds the halo. */
+export const WAX_GLOW = 0.72
+/** How much the warmest masses light the liquid round them. */
+const WAX_LIGHT = 1
+/** How thick a line of sight through the wax must be to see its hot core, how far that core whitens it, and how much darker its skin is at a slant. */
+export const WAX_CORE = 0.07, WAX_SHINE = 0.15, WAX_RIM = 0.25
+/** How deep the wax's skin wobbles (a share of a shape's radius): a little, its shapes are smooth. */
+export const WAX_WOBBLE = 0.02
+/** How hot the pool is drawn (the hottest wax, over the bulb), how much its top swells, and how far in from the glass its top rounds down to meet it. */
+const POOL_HEAT_SHOWN = 0.95, POOL_SWELL = 0.012, POOL_EDGE = 0.016
 /** How far the glass reaches in from its inside radius, so the shell is two or more cells thick. */
 const GLASS_IN = 0.004
 /** How much of what is behind the glass shows through it, and how much it mirrors. */
@@ -34,15 +35,28 @@ const LIQUID_LOW = 0.12, LIQUID_TOP = 0.025
 /** How much darker the liquid is at the top of the glass than at the bottom, where the bulb lights it. */
 const LIQUID_DARKER = 0.35
 
-/** The glass: a hollow shell round the inside of the glass, closed at the bottom, as one lathe. */
+/**
+ * The glass's inside radius at a height over its floor, on this page: a plain straight taper, as a real lamp's glass
+ * is, from its widest just over the base to the cap, with a short rounded shoulder down into the base. It meets the
+ * bases and caps where the blob page's glass does (`glassRadius` at the floor and the top).
+ */
+export function straightRadius(y: number): number {
+  const u = Math.max(0, Math.min(1, y / GLASS_HEIGHT)), foot = glassRadius(0), top = glassRadius(GLASS_HEIGHT)
+  const line = WIDEST + (top - WIDEST) * u
+  return u >= SHOULDER ? line : line - (WIDEST - foot) * (1 - u / SHOULDER) ** 2
+}
+/** The straight glass's radius where its line would meet the floor, and the share of its height its shoulder takes. */
+const WIDEST = 0.148, SHOULDER = 0.06
+
+/** The inside of this page's glass, for the wax. */
+export const STRAIGHT_VESSEL: Vessel = { height: GLASS_HEIGHT, radius: straightRadius }
+
+/** The glass: a hollow shell round the inside of the glass, closed at the bottom, as one lathe (its shoulder in steps, its sides one straight line each). */
 export function glassShell(): VoxelPart['shape'] {
-  const steps = 96, outer: [number, number][] = [], inner: [number, number][] = []
-  for (let k = 0; k <= steps; k++) {
-    const y = (k / steps) * GLASS_HEIGHT
-    outer.push([glassRadius(y) + GLASS_THICK, y])
-    inner.push([glassRadius(y) - GLASS_IN, y])
-  }
-  return lathe([0, GLASS_FLOOR, 0], [[0, -GLASS_THICK], [glassRadius(0) + GLASS_THICK, -GLASS_THICK], ...outer, ...inner.reverse(), [0, 0]])
+  const ys = [...Array.from({ length: 13 }, (_, k) => (k / 12) * SHOULDER * GLASS_HEIGHT), GLASS_HEIGHT]
+  const outer = ys.map((y): [number, number] => [straightRadius(y) + GLASS_THICK, y])
+  const inner = ys.map((y): [number, number] => [straightRadius(y) - GLASS_IN, y])
+  return lathe([0, GLASS_FLOOR, 0], [[0, -GLASS_THICK], [straightRadius(0) + GLASS_THICK, -GLASS_THICK], ...outer, ...inner.reverse(), [0, 0]])
 }
 
 /** The base's and cap's parts with the glass after them (the last part), tinted by the liquid. */
@@ -88,7 +102,7 @@ export function glassPaint(height: Float32Array, liquid: Vec3, bulb: number): { 
 export interface WaxShapes {
   shapes: Float32Array
   count: number
-  pool: { depth: number; heat: number; swell: number }
+  pool: { depth: number; heat: number; swell: number; edge?: number }
   /** Where the hottest big masses are and how hot, for lamps that follow them (x, y, z, heat, size), up to two. */
   hot: Float32Array
   /** How many masses are up in the liquid (not counting a column still joined to the pool). */
@@ -106,10 +120,10 @@ export function waxShapes(wax: WaxFlow, seconds: number): WaxShapes {
   const hot = new Float32Array(10)
   const big = wax.masses.filter((b) => b.into === undefined).sort((a, b) => b.vol * heatOf(b.temp) - a.vol * heatOf(a.temp)).slice(0, 2)
   big.forEach((b, i) => hot.set([b.x, b.y, b.z, heatOf(b.temp), Math.cbrt(b.vol)], i * 5))
-  return { shapes, count, pool: { depth: wax.pool.depth, heat: POOL_HEAT_SHOWN, swell: POOL_SWELL }, hot, blobs: wax.afloat(), events: { ...wax.events }, time: wax.time }
+  return { shapes, count, pool: { depth: wax.poolShown(), heat: POOL_HEAT_SHOWN, swell: POOL_SWELL, edge: POOL_EDGE }, hot, blobs: wax.afloat(), events: { ...wax.events }, time: wax.time }
 }
 
-const RADII = Float32Array.from({ length: MELT_RADII }, (_, i) => glassRadius((i / (MELT_RADII - 1)) * GLASS_HEIGHT))
+const RADII = Float32Array.from({ length: MELT_RADII }, (_, i) => straightRadius((i / (MELT_RADII - 1)) * GLASS_HEIGHT))
 
 /** The stage's melt for a wax frame, in a color of wax. */
 export function waxMelt(f: WaxShapes, color: WaxColor, seconds: number): PixelMelt {
@@ -145,7 +159,7 @@ export function lampLamps(style: LampStyle, heat: number, on: boolean, f: WaxSha
 export class LampWax {
   readonly wax: WaxFlow
   constructor(seed: number, knobs: WaxKnobs, warm: number) {
-    this.wax = new WaxFlow(VESSEL, seed)
+    this.wax = new WaxFlow(STRAIGHT_VESSEL, seed)
     this.wax.knobs = { ...knobs }
     this.wax.run(warm)
   }
@@ -162,7 +176,7 @@ export interface LampCutJob { id: number; base: string; liquid: Vec3; spacing: n
  * then the blob page's.
  */
 export const LAMP_COLORS: WaxColor[] = [
-  { id: 'classic', label: 'Green in blue', cool: [0.12, 0.78, 0.04], hot: [0.6, 1, 0.12], liquid: [0.14, 0.5, 0.98] },
+  { id: 'classic', label: 'Green in blue', cool: [0.03, 0.72, 0.14], hot: [0.24, 1, 0.26], liquid: [0.14, 0.5, 0.98] },
   ...WAX_COLORS,
 ]
 

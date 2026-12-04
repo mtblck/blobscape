@@ -78,11 +78,19 @@ const DIFFER = 0.03
 /** Seconds a stump takes to sink back into the pool, and a tail to draw back into its mass. */
 const STUMP_LIFE = 2.4, TAIL_LIFE = 1.6
 /** The heat the melt is given for wax at its coldest, and how much more at its warmest. */
-const SHOWN_HEAT = [0.22, 0.3]
+const SHOWN_HEAT = [0.45, 0.55]
 /** A satellite left at a pinch: its share of the wax and how likely it is. */
 const SATELLITE = 0.006, SATELLITE_CHANCE = 0.55
 /** How long and how thick a falling mass's pear runs up behind it, by its speed. */
 const PEAR = 0.9
+/** How quickly a drawn shape follows where the wax would put it (a critically damped spring's rate, a second). */
+const SHOW_RATE = 9
+/** How quickly a waist opens once two masses touch (seconds: it widens fast and then more slowly), and how wide it opens between two held from running together. */
+const NECK = 0.35, HELD_WAIST = 0.95
+/** The thinnest a shape is drawn (the scene's units): thinner, it is left out, which moves the surface no more than that. */
+const SHOWN_LEAST = 0.0006
+/** How much of the glass's radius a mass resting high up may fill across. */
+const NECK_ROOM = 0.74
 
 /** A mass of wax: a column's head while it is joined to the pool (`foot`), else free. */
 export interface Mass {
@@ -123,6 +131,7 @@ export interface Bond {
 
 /** What is left on the pool when a column pinches off (sinking back), or a tail on a mass drawing back in. */
 export interface Stump {
+  id: number
   /** The mass a tail hangs from, or -1 for a stump on the pool. */
   mass: number
   x: number; z: number
@@ -151,6 +160,14 @@ export class WaxFlow {
   /** Pairs that just parted, kept from joining again for a moment (key `a:b`, until when). */
   private readonly apart = new Map<string, number>()
   private readonly random: () => number
+  /** The next column's draws, made when the last rose, so a mound can gather where it will rise. */
+  private nextBud: { size: number; a: number; off: number; lean: number; la: number; pinch: number; seed: number }
+  private nextStump = 1
+  /** The shapes as drawn: each eased toward where the wax would put it, so nothing pops (see `shapes`). */
+  private readonly shown = new Map<string, Shown>()
+  private order = 0
+  /** The pool's depth as drawn, eased with the shapes. */
+  private shownDepth = [0, 0]
 
   constructor(vessel: Vessel, seed = 7) {
     this.vessel = vessel
@@ -158,7 +175,37 @@ export class WaxFlow {
     this.random = rng(seed)
     this.pool = { vol: this.total, temp: BUD_AT - 0.05, depth: 0 }
     this.pool.depth = this.depthOf(this.pool.vol)
+    this.shownDepth = [this.pool.depth, 0]
+    this.nextBud = this.pickBud()
   }
+
+  private pickBud() {
+    const r = this.random
+    return { size: r(), a: r() * Math.PI * 2, off: 0.15 + 0.4 * r(), lean: 0.5 * (0.25 + 0.75 * r()), la: (r() - 0.5) * 1.2, pinch: r(), seed: r() * 1000 }
+  }
+
+  /** Where the next column will rise: its own spot in the middle half, or across from a column already rising. */
+  private budSpot() {
+    const nb = this.nextBud, other = this.masses.find((m) => m.foot && m.into === undefined)
+    let a = nb.a, off = nb.off * this.vessel.radius(0)
+    const rf = radiusOf(this.total * (BUD_LEAST + (BUD_MOST - BUD_LEAST) * nb.size)) * FOOT
+    if (other) { const c = other.foot!; a = Math.atan2(-c.z, -c.x) + (nb.a / Math.PI - 1) * 0.4; off = Math.max(off, rf * 0.9) }
+    return { x: Math.cos(a) * off, z: Math.sin(a) * off, la: a + nb.la, rf }
+  }
+
+  /** Hands a drawn shape on to another key (turned end for end where `swap`), so one thing becoming another runs on smoothly. */
+  private rename(from: string, to: string, swap = false) {
+    const s = this.shown.get(from)
+    if (!s) return
+    this.shown.delete(from)
+    if (swap && s.kind === 1) for (const v of [s.p, s.v]) {
+      for (let i = 0; i < 3; i++) { const t = v[i]; v[i] = v[i + 3]; v[i + 3] = t }
+      const t = v[6]; v[6] = v[7]; v[7] = t
+    }
+    this.shown.set(to, s)
+  }
+
+  private stump(s: Omit<Stump, 'id'>) { const id = this.nextStump++; this.stumps.push({ ...s, id }); return id }
 
   depthOf(vol: number) {
     let y = 0, left = vol
@@ -195,6 +242,17 @@ export class WaxFlow {
     return [r * s, r / Math.sqrt(s)]
   }
 
+  /**
+   * The highest a mass comes to rest: under the cap, and no higher than where the glass is still wide enough round it
+   * (`NECK_ROOM`), so a big mass rests lower down the taper and two never fill the neck between them.
+   */
+  restAt(m: Mass) {
+    const H = this.vessel.height, [along, across] = this.radii(m)
+    let y = H - along * 0.95 - H * 0.025
+    while (y > H * 0.3 && this.vessel.radius(y) * NECK_ROOM < across) y -= H * 0.005
+    return y
+  }
+
   /** The top of the pool where a point stands. */
   poolTop() { return this.pool.depth }
 
@@ -205,33 +263,32 @@ export class WaxFlow {
     const spare = pool.vol - this.total * POOL_KEEPS
     const columns = this.masses.filter((m) => m.foot && m.into === undefined)
     if (columns.length < 2 && pool.temp > BUD_AT && this.time >= this.budAfter && spare > this.total * BUD_LEAST * 0.8) {
-      const full = Math.min(spare, this.total * (BUD_LEAST + (BUD_MOST - BUD_LEAST) * r()))
+      const nb = this.nextBud, spot = this.budSpot()
+      const full = Math.min(spare, this.total * (BUD_LEAST + (BUD_MOST - BUD_LEAST) * nb.size))
       const rf = radiusOf(full) * FOOT
-      // stand it away from a column already rising, else anywhere in the middle half
-      let a = r() * Math.PI * 2, off = (0.15 + 0.4 * r()) * this.vessel.radius(0)
-      if (columns[0]) { const c = columns[0].foot!; a = Math.atan2(-c.z, -c.x) + (r() - 0.5) * 0.8; off = Math.max(off, rf * 0.9) }
-      const fx = Math.cos(a) * off, fz = Math.sin(a) * off
-      const lean = 0.5 * (0.25 + 0.75 * r()), la = a + (r() - 0.5) * 1.2
       const vol = full * 0.25
-      const m = this.add({ x: fx, y: pool.depth, z: fz, vx: 0, vy: 0, vz: 0, vol, temp: Math.min(1, pool.temp + 0.15), age: 0, seed: r() * 1000 })
-      m.foot = { x: fx, z: fz, r: rf, pinch: H * (PINCH_LEAST + (PINCH_MOST - PINCH_LEAST) * r()), full, lx: Math.cos(la) * lean, lz: Math.sin(la) * lean, top: 0 }
+      const m = this.add({ x: spot.x, y: pool.depth, z: spot.z, vx: 0, vy: 0, vz: 0, vol, temp: Math.min(1, pool.temp + 0.15), age: 0, seed: nb.seed })
+      m.foot = { x: spot.x, z: spot.z, r: rf, pinch: H * (PINCH_LEAST + (PINCH_MOST - PINCH_LEAST) * nb.pinch), full, lx: Math.cos(spot.la) * nb.lean, lz: Math.sin(spot.la) * nb.lean, top: 0 }
       pool.vol -= vol
       pool.temp -= 0.08 + 0.05 * r()
       this.budAfter = this.time + (GAP + GAP_MORE * r()) / Math.max(0.3, heat)
+      // the mound that gathered where it rises becomes its foot
+      this.rename('mound:next', `foot:${m.id}`)
+      this.nextBud = this.pickBud()
     }
     // heat
     for (const m of this.masses) {
       m.age += dt
       if (m.foot) { if (!m.foot.slump) m.temp += dt * 0.05 * (pool.temp + 0.1 - m.temp); continue }
       const rad = radiusOf(m.vol)
-      const under = ease((m.y + this.radii(m)[0] - this.vessel.height * 0.86) / (this.vessel.height * 0.08))
+      const under = ease((m.y - this.restAt(m) + this.vessel.height * 0.08) / (this.vessel.height * 0.08))
       m.temp += dt * COOL * (1 + CAP_CHILL * under) * Math.min(4, COOL_R / Math.max(rad, 0.01)) * (this.liquidAt(m.y) - m.temp)
     }
     // where each wants to go
     const want = new Map<number, Vec3>()
     for (const m of this.masses) {
       if (m.into !== undefined) continue
-      const [along, across] = this.radii(m)
+      const [, across] = this.radii(m)
       let wx = 0, wy = 0, wz = 0
       if (m.foot) {
         const f = m.foot, h = m.y - pool.depth
@@ -259,7 +316,7 @@ export class WaxFlow {
         wx = -m.x * pull; wz = -m.z * pull
       }
       // the cap and the glass are met softly
-      const top = H - along * 0.95 - H * 0.025
+      const top = this.restAt(m)
       if (wy > 0) wy = Math.min(wy, Math.max(0, top - m.y) / ARRIVE)
       const R = Math.max(across * 0.2, this.vessel.radius(Math.max(0, m.y)) - across * 0.95), out = Math.hypot(m.x, m.z)
       if (out > 1e-6) { const vr = (wx * m.x + wz * m.z) / out, most = Math.max(0, R - out) / 0.8; if (vr > most) { wx -= ((vr - most) * m.x) / out; wz -= ((vr - most) * m.z) / out } }
@@ -305,7 +362,7 @@ export class WaxFlow {
       m.x += m.vx * dt; m.y += m.vy * dt; m.z += m.vz * dt
       // it comes to rest under the cap well before it reaches it; squeezed taller there, it settles a little lower
       const [along] = this.radii(m)
-      m.y = Math.min(m.y, H - along * 0.95)
+      m.y = Math.min(m.y, H - along * 0.95, this.restAt(m) + H * 0.03)
       // kept in the glass
       const [, across] = this.radii(m), R = Math.max(across * 0.2, this.vessel.radius(Math.max(0, m.y)) - across * 0.9), out = Math.hypot(m.x, m.z)
       if (out > R) { m.x *= R / out; m.z *= R / out }
@@ -320,9 +377,14 @@ export class WaxFlow {
         const n = this.neck(m)
         m.foot = undefined
         this.events.buds++
-        this.stumps.push({ mass: -1, x: n.x, z: n.z, height: n.y - pool.depth, r: f.r * 0.7, dx: 0, dy: 1, dz: 0, age: 0, life: STUMP_LIFE })
+        const up = Math.hypot(n.x - f.x, n.y - pool.depth, n.z - f.z) || 1e-6
+        const sid = this.stump({ mass: -1, x: f.x, z: f.z, height: up, r: f.r * 0.7, dx: (n.x - f.x) / up, dy: (n.y - pool.depth) / up, dz: (n.z - f.z) / up, age: 0, life: STUMP_LIFE })
         const [along] = this.radii(m)
-        this.stumps.push({ mass: m.id, x: 0, z: 0, height: Math.max(0, m.y - along * 0.5 - n.y) * 0.8 + along * 0.2, r: radiusOf(m.vol) * 0.32, dx: 0, dy: -1, dz: 0, age: 0, life: TAIL_LIFE })
+        const tid = this.stump({ mass: m.id, x: 0, z: 0, height: Math.max(0, m.y - along * 0.5 - n.y) * 0.8 + along * 0.2, r: radiusOf(m.vol) * 0.32, dx: 0, dy: -1, dz: 0, age: 0, life: TAIL_LIFE })
+        // the stem's lower half sinks back as the stump, its upper half draws up into the head as a tail
+        this.rename(`stem0:${m.id}`, `stump:${sid}`)
+        this.rename(`foot:${m.id}`, `mound:${sid}`)
+        this.rename(`stem1:${m.id}`, `tail:${tid}`, true)
         if (r() < SATELLITE_CHANCE) {
           const vol = Math.min(this.total * SATELLITE, m.vol * 0.08)
           m.vol -= vol
@@ -362,8 +424,12 @@ export class WaxFlow {
           const key = a.id < c.id ? `${a.id}:${c.id}` : `${c.id}:${a.id}`
           this.apart.set(key, this.time + 2)
           const ux = (c.x - a.x) / d, uy = (c.y - a.y) / d, uz = (c.z - a.z) / d, gap = d * 0.25
-          this.stumps.push({ mass: a.id, x: 0, z: 0, height: gap, r: radiusOf(a.vol) * 0.25, dx: ux, dy: uy, dz: uz, age: 0, life: TAIL_LIFE })
-          this.stumps.push({ mass: c.id, x: 0, z: 0, height: gap, r: radiusOf(c.vol) * 0.25, dx: -ux, dy: -uy, dz: -uz, age: 0, life: TAIL_LIFE })
+          const ta = this.stump({ mass: a.id, x: 0, z: 0, height: gap, r: radiusOf(a.vol) * 0.25, dx: ux, dy: uy, dz: uz, age: 0, life: TAIL_LIFE })
+          const tc = this.stump({ mass: c.id, x: 0, z: 0, height: gap, r: radiusOf(c.vol) * 0.25, dx: -ux, dy: -uy, dz: -uz, age: 0, life: TAIL_LIFE })
+          // each half of the waist draws back into its own mass
+          const [lo, hi] = a.id < c.id ? [ta, tc] : [tc, ta]
+          this.rename(`w0:${pairKey(a, c)}`, `tail:${lo}`)
+          this.rename(`w1:${pairKey(a, c)}`, `tail:${hi}`)
         }
       } else if (b.age > FUSE * 0.8) {
         // the smaller runs into the larger (a column's head always takes what joins it)
@@ -408,7 +474,11 @@ export class WaxFlow {
       if (m.run >= 1) {
         if (host) host.vol += m.vol; else pool.vol += m.vol
         m.vol = 0
-        if (m.foot) this.stumps.push({ mass: -1, x: m.foot.x, z: m.foot.z, height: Math.max(0, m.y - pool.depth), r: m.foot.r * 0.6, dx: 0, dy: 1, dz: 0, age: 0, life: STUMP_LIFE })
+        if (m.foot) {
+          const sid = this.stump({ mass: -1, x: m.foot.x, z: m.foot.z, height: m.foot.r * 0.3, r: m.foot.r * 0.6, dx: 0, dy: 1, dz: 0, age: 0, life: STUMP_LIFE })
+          this.rename(`stem0:${m.id}`, `stump:${sid}`)
+          this.rename(`foot:${m.id}`, `mound:${sid}`)
+        }
         this.remove(m)
         if (host) this.events.merges++; else this.events.landed++
       }
@@ -419,6 +489,7 @@ export class WaxFlow {
       s.age += dt
       if (s.age >= s.life || (s.mass >= 0 && !this.byId(s.mass))) this.stumps.splice(k, 1)
     }
+    this.showStep(dt)
     this.time += dt
   }
 
@@ -492,85 +563,175 @@ export class WaxFlow {
   /** How heavy a mass is falling: its pear's tail, a share of its length, by its speed. */
   pearOf(m: Mass) { return m.foot || m.vy >= 0 ? 0 : Math.min(1, (-m.vy / (SINK * this.vessel.height)) * PEAR) }
 
-  /** The wax as melt shapes (pixel/melt.ts), at a moment of the page's clock (the wobble's), with heats as the melt takes them. */
-  shapes(seconds: number): { shapes: Float32Array; count: number } {
-    const shapes = new Float32Array(MAX_MELT_SHAPES * MELT_FLOATS)
-    let count = 0
-    const H = this.vessel.height, pool = this.pool
-    // the wax is one even color: its warmth only leans it a little toward the hot color
-    const heatOf = (t: number) => SHOWN_HEAT[0] + SHOWN_HEAT[1] * Math.max(0, Math.min(1, (t - 0.3) / 0.6))
-    const egg = (c: Vec3, u: Vec3, along: number, across: number, k: number, heat: number, seed: number) => {
-      if (count < MAX_MELT_SHAPES) shapes.set([c[0], c[1], c[2], 0, u[0], u[1], u[2], along, across, k, heat, seed], count++ * MELT_FLOATS)
+  /**
+   * Where the wax would put every shape it is drawn as, this moment: each keyed by what it is (a mass's egg `m:<id>`,
+   * a column's foot, stems and head, the two halves of a waist `w0:`/`w1:` by pair, stumps, tails, mounds), so a shape
+   * that becomes another runs on under the same key.
+   */
+  private targets(): Target[] {
+    const out: Target[] = []
+    const pool = this.pool, depth = pool.depth
+    const egg = (key: string, c: Vec3, along: number, across: number, k: number, heat: number, seed: number) =>
+      out.push({ key, kind: 0, p: [c[0], c[1], c[2], 0, 1, 0, along, across, k, heat], seed })
+    const tube = (key: string, a: Vec3, b: Vec3, ra: number, rb: number, k: number, heat: number) =>
+      out.push({ key, kind: 1, p: [a[0], a[1], a[2], b[0], b[1], b[2], ra, rb, k, heat], seed: 0 })
+    const at = (m: Mass): Vec3 => [m.x, m.y, m.z]
+    // the next column's mound swells where it will rise, as the pool warms toward it and its time comes
+    {
+      const spot = this.budSpot(), columns = this.masses.filter((m) => m.foot && m.into === undefined).length
+      const warm = ease((pool.temp - (BUD_AT - 0.08)) / 0.08), soon = ease(1 - (this.budAfter - this.time) / 2.5)
+      const ready = columns < 2 ? warm * soon : 0
+      if (ready > 0.01) egg('mound:next', [spot.x, depth, spot.z], spot.rf * 0.3 * ready, spot.rf * (0.55 + 0.35 * ready), spot.rf * 0.8 * ready, heatShown(pool.temp), this.nextBud.seed)
     }
-    const tube = (a: Vec3, b: Vec3, ra: number, rb: number, k: number, heat: number) => {
-      if (count < MAX_MELT_SHAPES && Math.max(ra, rb) > 0.002) shapes.set([a[0], a[1], a[2], 1, b[0], b[1], b[2], ra, rb, k, heat, 0], count++ * MELT_FLOATS)
-    }
-    const up: Vec3 = [0, 1, 0]
-    // free masses first, biggest first, so the most that shows is drawn when shapes run short
-    const order = [...this.masses].sort((a, b) => Number(!!a.foot) - Number(!!b.foot) || b.vol - a.vol)
-    for (const m of order) {
-      const [along, across] = this.radii(m), heat = heatOf(m.temp), seed = m.seed + seconds * 0.35 * Math.PI * 2
-      const c: Vec3 = [m.x, m.y, m.z]
+    for (const m of this.masses) {
+      const [along, across] = this.radii(m), heat = heatShown(m.temp)
+      if (m.foot) {
+        // the column: a mound of a foot, a stem narrowing to its neck, widening again into its head (shrinking away as it slumps in)
+        const f = m.foot, n = this.neck(m), nr = this.neckRadius(m), base: Vec3 = [f.x, depth, f.z], left = m.into === undefined ? 1 : 1 - ease(m.run)
+        const swell = Math.min(1, (m.y - depth) / (f.r * 2))
+        egg(`foot:${m.id}`, base, f.r * (0.35 + 0.35 * swell) * left, f.r * (0.5 + 0.5 * left), f.r * 0.7, heatShown(pool.temp), m.seed * 1.7)
+        const lo: Vec3 = [f.x + (n.x - f.x) * left, depth + (n.y - depth) * left, f.z + (n.z - f.z) * left]
+        const hi: Vec3 = [m.x + (n.x - m.x) * left, m.y + (n.y - m.y) * left, m.z + (n.z - m.z) * left]
+        tube(`stem0:${m.id}`, base, lo, f.r * 0.8 * left, nr * left, Math.max(nr, f.r * 0.3) * 0.9 * left, heat)
+        tube(`stem1:${m.id}`, hi, at(m), nr * left, across * 0.72 * left, Math.max(nr, across * 0.3) * 0.9 * left, heat)
+        egg(`m:${m.id}`, at(m), along, across, Math.max(nr, across * 0.25), heat, m.seed)
+        continue
+      }
       if (m.into !== undefined) {
         // running in: it shrinks into what it joins, through a waist that has opened all the way
-        const host = m.into >= 0 ? this.byId(m.into) : undefined
         const k = Math.max(across, 0.01) * (0.6 + 0.8 * ease(m.run))
-        egg(c, up, along, across, k, heat, seed)
-        if (host) tube(c, [host.x, host.y, host.z], across * 0.8, this.radii(host)[1] * 0.7, k, heat)
-        else tube(c, [m.x, pool.depth - across * 0.3, m.z], across * 0.8, across * 0.9, k, heat)
+        egg(`m:${m.id}`, at(m), along, across, k, heat, m.seed)
+        const host = m.into >= 0 ? this.byId(m.into) : undefined
+        if (host) {
+          const hr = this.radii(host)[1], mid: Vec3 = [(m.x + host.x) / 2, (m.y + host.y) / 2, (m.z + host.z) / 2], w = (across * 0.8 + hr * 0.7) / 2
+          const [lo, hi, rlo, rhi] = m.id < host.id ? [m, host, across * 0.8, hr * 0.7] : [host, m, hr * 0.7, across * 0.8]
+          tube(`w0:${pairKey(m, host)}`, at(lo), mid, rlo, w, k, heat)
+          tube(`w1:${pairKey(m, host)}`, at(hi), mid, rhi, w, k, heat)
+        } else tube(`land:${m.id}`, at(m), [m.x, depth - across * 0.3, m.z], across * 0.8, across * 0.9, k, heat)
         continue
       }
-      if (m.foot) {
-        const f = m.foot, n = this.neck(m), nr = this.neckRadius(m), base: Vec3 = [f.x, pool.depth, f.z]
-        // the column: a mound of a foot, a stem narrowing to its neck, widening again into its head
-        const swell = Math.min(1, (m.y - pool.depth) / (f.r * 2))
-        egg([f.x, pool.depth, f.z], up, f.r * (0.35 + 0.35 * swell), f.r, f.r * 0.7, heatOf(pool.temp), m.seed * 1.7)
-        tube(base, [n.x, n.y, n.z], f.r * 0.8, nr, Math.max(nr, f.r * 0.3) * 0.9, heat)
-        tube([n.x, n.y, n.z], c, nr, across * 0.72, Math.max(nr, across * 0.3) * 0.9, heat)
-        egg(c, up, along, across, Math.max(nr, across * 0.25), heat, seed)
-        continue
-      }
-      // a free mass: an egg rising, a pear sinking (its narrow end drawn up behind it)
+      // a free mass: an egg rising, a pear sinking (its narrow end drawn up behind it, growing as it gathers speed)
       const pear = this.pearOf(m)
-      const body: Vec3 = [m.x, m.y - along * 0.12 * pear, m.z]
-      // joined to another, its skin runs smoothly into the waist rather than meeting it in a crease
       const joined = this.bonds.some((b) => b.a === m.id || b.b === m.id)
-      egg(body, up, along * (1 - 0.08 * pear), across * (1 + 0.04 * pear), across * (joined ? 0.7 : 0.35), heat, seed)
-      if (pear > 0.05) tube([m.x, m.y + along * 0.1, m.z], [m.x - m.vx * 2, m.y + along * (0.45 + 0.4 * pear), m.z - m.vz * 2], across * 0.78, across * (0.62 - 0.12 * pear), across * 0.6, heat)
+      egg(`m:${m.id}`, [m.x, m.y - along * 0.12 * pear, m.z], along * (1 - 0.08 * pear), across * (1 + 0.04 * pear), across * (joined ? 0.7 : 0.35), heat, m.seed)
+      if (pear > 0.01) {
+        const g = ease(pear / 0.35)
+        tube(`pear:${m.id}`, [m.x, m.y + along * 0.1, m.z], [m.x - m.vx * 2, m.y + along * (0.45 + 0.4 * pear), m.z - m.vz * 2], across * 0.78 * g, across * (0.62 - 0.12 * pear) * g, across * 0.6 * g, heat)
+      }
     }
-    // waists between joined masses, opening over `FUSE` and thinning as parting ones draw apart
+    // waists between joined masses: they meet, and the neck between them widens quickly and then more slowly, as surface
+    // tension pulls two drops into one; one held from running together opens nearly to its full width, so no crease shows
     for (const b of this.bonds) {
       const a = this.byId(b.a), c = this.byId(b.b)
       if (!a || !c) continue
-      const ra = this.radii(a)[1], rc = this.radii(c)[1]
+      const [lo, hi] = a.id < c.id ? [a, c] : [c, a]
+      const rl = this.radii(lo)[1], rh = this.radii(hi)[1], held = b.part
       const d = Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z)
-      let w = Math.min(ra, rc) * WAIST * (0.2 + 0.8 * ease(b.age / FUSE))
+      let w = Math.min(rl, rh) * (held ? HELD_WAIST : WAIST) * Math.sqrt(1 - Math.exp(-b.age / NECK))
       if (b.parting !== undefined) w *= Math.sqrt(Math.max(0, 1 - (d - b.d0) / Math.max(1e-6, b.far! - b.d0)))
-      const mid: Vec3 = [(a.x + c.x) / 2, (a.y + c.y) / 2, (a.z + c.z) / 2], heat = heatOf((a.temp + c.temp) / 2)
-      tube([a.x, a.y, a.z], mid, ra * 0.7, w, Math.max(w * 1.6, 0.006), heat)
-      tube(mid, [c.x, c.y, c.z], w, rc * 0.7, Math.max(w * 1.6, 0.006), heat)
+      const mid: Vec3 = [(a.x + c.x) / 2, (a.y + c.y) / 2, (a.z + c.z) / 2], heat = heatShown((a.temp + c.temp) / 2)
+      const k = Math.max(w * (held ? 2.2 : 1.6), 0.006)
+      tube(`w0:${pairKey(a, c)}`, at(lo), mid, rl * 0.7, w, k, heat)
+      tube(`w1:${pairKey(a, c)}`, at(hi), mid, rh * 0.7, w, k, heat)
     }
     // stumps sinking back into the pool, and tails drawing back into their masses
     for (const s of this.stumps) {
       const u = Math.min(1, s.age / s.life), left = s.mass < 0 ? (1 - u) ** 1.6 : 1 - ease(u)
       const len = s.height * left, rr = s.r * (0.5 + 0.5 * left)
-      if (len < 0.003) continue
       if (s.mass < 0) {
-        const base: Vec3 = [s.x, pool.depth - rr * 0.5, s.z]
-        // a soft mound: wide at its foot, short and round, sinking
-        tube(base, [s.x, pool.depth + len * 0.7, s.z], rr * 1.5, rr * 0.6, rr * 1.4, heatOf(pool.temp))
+        // a soft mound on the pool, and the stem's lower half sinking into it
+        const base: Vec3 = [s.x, depth, s.z]
+        tube(`stump:${s.id}`, base, [s.x + s.dx * len, depth + s.dy * len, s.z + s.dz * len], rr * 1.4, rr * 0.6, rr * 1.4, heatShown(pool.temp))
+        egg(`mound:${s.id}`, base, rr * 0.9 * left + rr * 0.25 * (1 - u), rr * 1.6, rr * 1.2, heatShown(pool.temp), s.id * 3.1)
       } else {
         const m = this.byId(s.mass)
         if (!m) continue
         const [along, across] = this.radii(m), from = Math.abs(s.dy) > 0.9 ? along : across
         const a: Vec3 = [m.x + s.dx * from * 0.6, m.y + s.dy * from * 0.6, m.z + s.dz * from * 0.6]
-        tube(a, [a[0] + s.dx * len, a[1] + s.dy * len, a[2] + s.dz * len], rr, rr * 0.35, rr * 1.2, heatOf(m.temp))
+        tube(`tail:${s.id}`, a, [a[0] + s.dx * len, a[1] + s.dy * len, a[2] + s.dz * len], rr, rr * 0.35, rr * 1.2, heatShown(m.temp))
       }
     }
-    void H
+    return out
+  }
+
+  /**
+   * Moves every drawn shape on by a tick toward where the wax would put it now: each number on a critically damped
+   * spring (`SHOW_RATE`), so its place and its speed both run on smoothly whatever the wax did in a tick. A shape that
+   * is new grows from nothing where it is wanted (a tube from its first end); one no longer wanted shrinks to nothing.
+   */
+  private showStep(dt: number) {
+    const w = SHOW_RATE, seen = new Set<string>()
+    const depth = this.shownDepth
+    depth[1] += (w * w * (this.pool.depth - depth[0]) - 2 * w * depth[1]) * dt
+    depth[0] += depth[1] * dt
+    const move = (s: Shown, p: ArrayLike<number>) => {
+      for (let i = 0; i < 10; i++) { s.v[i] += (w * w * (p[i] - s.p[i]) - 2 * w * s.v[i]) * dt; s.p[i] += s.v[i] * dt }
+    }
+    for (const t of this.targets()) {
+      seen.add(t.key)
+      let s = this.shown.get(t.key)
+      if (!s) {
+        const p = Float64Array.from(t.p)
+        p[6] = p[7] = p[8] = 0
+        if (t.kind === 1) { p[3] = p[0]; p[4] = p[1]; p[5] = p[2] }
+        s = { kind: t.kind, p, v: new Float64Array(10), seed: t.seed, order: this.order++ }
+        this.shown.set(t.key, s)
+      }
+      s.seed = t.seed
+      move(s, t.p)
+    }
+    for (const [key, s] of this.shown) {
+      if (seen.has(key)) continue
+      // shrinking to nothing, a tube also draws its far end back to its first, so no thread is left
+      const p = Float64Array.from(s.p)
+      p[6] = p[7] = p[8] = 0
+      if (s.kind === 1) {
+        p[3] = p[0]; p[4] = p[1]; p[5] = p[2]
+        // (keeping its girth until it is short)
+        const left = Math.hypot(s.p[3] - s.p[0], s.p[4] - s.p[1], s.p[5] - s.p[2]) / 0.012
+        if (left > 1) { p[6] = s.p[6] * (1 - 1 / left); p[7] = s.p[7] * (1 - 1 / left); p[8] = s.p[8] * (1 - 1 / left) }
+      }
+      move(s, p)
+      if (Math.max(s.p[6], s.p[7]) < SHOWN_LEAST && s.p[8] < SHOWN_LEAST && (s.kind === 0 || length(s) < 0.003)) this.shown.delete(key)
+    }
+  }
+
+  /** The pool's depth as drawn (eased with the shapes). */
+  poolShown() { return this.shownDepth[0] }
+
+  /** The wax as melt shapes (pixel/melt.ts), at a moment of the page's clock (the wobble's), with heats as the melt takes them. */
+  shapes(seconds: number): { shapes: Float32Array; count: number } {
+    const shapes = new Float32Array(MAX_MELT_SHAPES * MELT_FLOATS)
+    // the biggest when there are more than the melt takes, always in the order each first showed, so a join never changes
+    let list = [...this.shown.values()].filter((s) => Math.max(s.p[6], s.p[7]) >= SHOWN_LEAST || (s.kind === 1 && length(s) > 0.003))
+    if (list.length > MAX_MELT_SHAPES) list = list.sort((a, b) => Math.max(b.p[6], b.p[7]) - Math.max(a.p[6], a.p[7])).slice(0, MAX_MELT_SHAPES)
+    list.sort((a, b) => a.order - b.order)
+    let count = 0
+    for (const s of list) {
+      const p = s.p, o = count++ * MELT_FLOATS
+      if (s.kind === 0) {
+        const u = Math.hypot(p[3], p[4], p[5]) || 1
+        shapes.set([p[0], p[1], p[2], 0, p[3] / u, p[4] / u, p[5] / u, Math.max(p[6], 1e-5), Math.max(p[7], 1e-5), Math.max(0, p[8]), clamp01(p[9]), s.seed + seconds * 0.35 * Math.PI * 2], o)
+      } else {
+        // a thread too thin to draw keeps the thinnest girth that is drawn until it has drawn back short
+        const thin = Math.max(p[6], p[7]) < SHOWN_LEAST ? SHOWN_LEAST : 0
+        shapes.set([p[0], p[1], p[2], 1, p[3], p[4], p[5], Math.max(thin, p[6]), Math.max(thin, p[7]), Math.max(0, p[8]), clamp01(p[9]), 0], o)
+      }
+    }
     return { shapes, count }
   }
 }
+
+/** A shape where the wax would put it, keyed by what it is (`WaxFlow.targets`). */
+interface Target { key: string; kind: 0 | 1; p: number[]; seed: number }
+/** A shape as drawn: its ten numbers (see `MELT_FLOATS`, less the kind and the wobble) and how fast each is changing. */
+interface Shown { kind: 0 | 1; p: Float64Array; v: Float64Array; seed: number; order: number }
+
+const pairKey = (a: Mass, c: Mass) => (a.id < c.id ? `${a.id}:${c.id}` : `${c.id}:${a.id}`)
+const length = (s: Shown) => Math.hypot(s.p[3] - s.p[0], s.p[4] - s.p[1], s.p[5] - s.p[2])
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
+/** The heat the melt is given for a temperature: wax glows by its warmth, but even cooled high up it is never dull. */
+const heatShown = (t: number) => SHOWN_HEAT[0] + SHOWN_HEAT[1] * clamp01((t - 0.3) / 0.6)
 
 /** Eases 0 to 1 slowly at both ends. */
 export const ease = (t: number) => { const u = Math.max(0, Math.min(1, t)); return u * u * (3 - 2 * u) }

@@ -67,3 +67,43 @@ export function measureFlow(wax: WaxFlow, seconds: number): FlowMeasures {
   out.afloat /= looks; out.pool /= looks; out.empty /= looks
   return out
 }
+
+/** How smoothly the wax's drawn surface moves from frame to frame. */
+export interface SurfaceJumps {
+  /** The most the surface moved in one frame anywhere near it, in glass heights, and the 99.9th percentile of the frames' worst. */
+  most: number
+  rare: number
+  /** The frame's worst move on a typical frame. */
+  usual: number
+}
+
+/**
+ * Runs `wax` on by `seconds` in frames of `fps`, drawing each frame's surface with `field` (its distance, negative
+ * inside, at a point of the melt's frame) on a grid through the glass, and measures how far the surface moved between
+ * frames: at each grid point near the surface (within `band` glass heights before or after), how much its distance
+ * changed. Steady motion moves it a little every frame; a shape that pops in, out or across moves it a lot at once.
+ */
+export function measureJumps(wax: WaxFlow, seconds: number, field: (wax: WaxFlow, t: number) => (x: number, y: number, z: number) => number, fps = 30, band = 0.014): SurfaceJumps {
+  const H = wax.vessel.height, R = wax.vessel.radius(0), N = 12, M = 36
+  const pts: number[] = []
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (let k = 0; k < M; k++) {
+    const x = ((i + 0.5) / N * 2 - 1) * R, z = ((j + 0.5) / N * 2 - 1) * R, y = ((k + 0.5) / M) * H
+    if (Math.hypot(x, z) < wax.vessel.radius(y)) pts.push(x, y, z)
+  }
+  let was: Float32Array | undefined
+  const worst: number[] = []
+  const frames = Math.round(seconds * fps)
+  for (let f = 0; f < frames; f++) {
+    for (let s = Math.round(1 / fps / FLOW_TICK); s > 0; s--) wax.step()
+    const d = field(wax, f / fps), now = new Float32Array(pts.length / 3)
+    for (let p = 0; p < now.length; p++) now[p] = d(pts[p * 3], pts[p * 3 + 1], pts[p * 3 + 2])
+    if (was) {
+      let w = 0
+      for (let p = 0; p < now.length; p++) if (Math.min(Math.abs(now[p]), Math.abs(was[p])) < band * H) w = Math.max(w, Math.abs(now[p] - was[p]))
+      worst.push(w / H)
+    }
+    was = now
+  }
+  const sorted = [...worst].sort((a, b) => a - b)
+  return { most: sorted[sorted.length - 1] ?? 0, rare: sorted[Math.floor(sorted.length * 0.999)] ?? 0, usual: sorted[Math.floor(sorted.length / 2)] ?? 0 }
+}

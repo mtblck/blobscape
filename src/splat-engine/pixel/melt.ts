@@ -36,8 +36,11 @@ export interface PixelMelt {
   shapes: Float32Array
   /** How many shapes there are, at most `MAX_MELT_SHAPES`. */
   count: number
-  /** A layer of it on the container's floor: how deep it lies, how hot it is (0 to 1) and how much its top swells. Left out, none. */
-  pool?: { depth: number; heat: number; swell: number }
+  /**
+   * A layer of it on the container's floor: how deep it lies, how hot it is (0 to 1), how much its top swells, and how
+   * far in from the wall its top rounds down to meet the wall (left out or 0, it meets it square). Left out, none.
+   */
+  pool?: { depth: number; heat: number; swell: number; edge?: number }
   /** The upright container it is kept in: its height, its radius at `MELT_RADII` even heights from its floor to its top, and how far in from the wall the melt stops. */
   container: { height: number; radii: ArrayLike<number>; inset: number }
   /** Its color where it is cold (sRGB, 0 to 1). */
@@ -60,6 +63,9 @@ export interface PixelMelt {
   rim?: number
 }
 
+/** How far a pool's top comes down where it meets the wall, as a share of its `edge`. */
+const POOL_DROP = 0.6
+
 const smin = (a: number, b: number, k: number) => {
   if (k <= 0) return Math.min(a, b)
   const h = Math.max(k - Math.abs(a - b), 0) / k
@@ -79,7 +85,15 @@ export function meltDistance(m: PixelMelt, x: number, y: number, z: number): { d
   if (m.pool) {
     const p = m.pool
     const swell = Math.sin(x * 31 + m.time * 0.7) * Math.sin(z * 27 - m.time * 0.5) * p.depth * p.swell
-    d = best = y - (p.depth + swell)
+    // near the wall its top rounds down to meet the glass, as wax that does not wet it does
+    const edge = p.edge ?? 0
+    let top = p.depth + swell, slope = 0
+    if (edge > 0) {
+      const w = Math.max(0, Math.hypot(x, z) - (meltRadius(m, p.depth) - m.container.inset - edge)) / edge
+      top -= edge * POOL_DROP * w * w
+      slope = 2 * POOL_DROP * w
+    }
+    d = best = (y - top) / Math.sqrt(1 + slope * slope)
     heat = p.heat
   }
   const s = m.shapes
@@ -101,8 +115,13 @@ export function meltDistance(m: PixelMelt, x: number, y: number, z: number): { d
       const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / len2)) : 0
       e = Math.hypot(px - bx * t, py - by * t, pz - bz * t) - (s[o + 7] + (s[o + 8] - s[o + 7]) * t)
     }
-    if (e < best) { best = e; heat = s[o + 10] }
-    d = d >= 1e8 ? e : smin(d, e, s[o + 9])
+    // its heat blends with what it joins across the same reach its surface does, so a join shows no seam of color
+    const k = s[o + 9]
+    if (d >= 1e8) heat = s[o + 10]
+    else if (k > 0) heat += (s[o + 10] - heat) * Math.max(0, Math.min(1, 0.5 + (0.5 * (d - e)) / k))
+    else if (e < d) heat = s[o + 10]
+    best = Math.min(best, e)
+    d = d >= 1e8 ? e : smin(d, e, k)
   }
   const wall = Math.hypot(x, z) - (meltRadius(m, Math.max(0, y)) - m.container.inset)
   return { distance: Math.max(d, wall), heat }
@@ -113,6 +132,7 @@ export const MELT_GLSL = `
 uniform vec4 uMelt[${MAX_MELT_SHAPES * 3}];
 uniform int uMeltCount;
 uniform vec4 uPool;
+uniform float uPoolEdge;
 uniform float uRadii[${MELT_RADII}];
 uniform float uMeltHeight, uMeltInset, uMeltTime, uWobble;
 float gHeat;
@@ -133,7 +153,13 @@ float meltAt(vec3 p) {
   gHeat = 0.;
   if (uPool.w > 0.5) {
     float swell = sin(p.x * 31. + uMeltTime * 0.7) * sin(p.z * 27. - uMeltTime * 0.5) * uPool.x * uPool.z;
-    d = best = p.y - (uPool.x + swell);
+    float top = uPool.x + swell, slope = 0.;
+    if (uPoolEdge > 0.) {
+      float w = max(0., length(p.xz) - (meltRadius(uPool.x) - uMeltInset - uPoolEdge)) / uPoolEdge;
+      top -= uPoolEdge * ${POOL_DROP} * w * w;
+      slope = ${2 * POOL_DROP} * w;
+    }
+    d = best = (p.y - top) / sqrt(1. + slope * slope);
     gHeat = uPool.y;
   }
   for (int i = 0; i < uMeltCount; i++) {
@@ -154,7 +180,10 @@ float meltAt(vec3 p) {
       float len2 = dot(ba, ba), t = len2 > 0. ? clamp(dot(q, ba) / len2, 0., 1.) : 0.;
       e = length(q - ba * t) - mix(b.w, c.x, t);
     }
-    if (e < best) { best = e; gHeat = c.z; }
+    if (d >= 1e8) gHeat = c.z;
+    else if (c.y > 0.) gHeat = mix(gHeat, c.z, clamp(0.5 + 0.5 * (d - e) / c.y, 0., 1.));
+    else if (e < d) gHeat = c.z;
+    best = min(best, e);
     d = d >= 1e8 ? e : smin(d, e, c.y);
   }
   float wall = length(p.xz) - (meltRadius(max(0., p.y)) - uMeltInset);
