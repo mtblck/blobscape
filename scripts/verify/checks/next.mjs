@@ -713,6 +713,58 @@ export default [
     },
   },
   {
+    name: 'snow-globe-next',
+    about: 'Snow Globe on the new pixel renderer (?engine=new): the scene, its glass and its plinth drawn, one moment twice is one picture, a shake lifts the snow through the dome and it stays inside the glass, it settles again, axe',
+    entries: ['src/blobscape/SnowGlobeNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      const c = await open('/experiments/snow-globe/?engine=new&offscreen=1&detail=standard', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__globeNext?.ready && !document.querySelector('[data-testid=globe-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`snow-globe-next: never ready (status "${await p.getByTestId('globe-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      // move on `s` seconds, draw, keep the picture as `window.__last`, and say how varied it is and where the snow is
+      const look = (s) => p.evaluate((s) => {
+        const h = window.__globeNext
+        h.frame(s)
+        const px = h.read(), colors = new Set()
+        for (let i = 0; i < px.length; i += 4) if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        window.__last = { w: px.length / 4, h: 1, px }
+        const { snow, globe } = h, [cx, cy, cz] = globe.center
+        let out = 0, high = 0
+        for (let i = 0; i < snow.count; i++) {
+          const x = snow.pos[i * 3], y = snow.pos[i * 3 + 1], z = snow.pos[i * 3 + 2]
+          if (Math.hypot(x - cx, y - cy, z - cz) > globe.radius * 1.0001) out++
+          if (y > cy) high++
+        }
+        return { colors: colors.size, surfels: h.surfels, count: snow.count, lying: snow.settled, out, high }
+      }, s)
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(0)
+      if (!(first.colors > 24)) fails.push(`snow-globe-next: the globe looks blank ${JSON.stringify(first)}`)
+      else ok(`snow-globe-next: the globe drawn from ${first.surfels} surfels (${first.colors} colors), ${first.lying} of ${first.count} flakes lying`)
+      await keep('__once')
+      await look(0)
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`snow-globe-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('snow-globe-next: one moment drawn twice is the same picture')
+      await p.evaluate(() => window.__globeNext.shake(1))
+      const shaken = await look(1.5)
+      const moved = await differ('__once')
+      if (!(shaken.lying < shaken.count * 0.3 && shaken.high > shaken.count * 0.2 && shaken.out === 0 && moved > 0.05)) fails.push(`snow-globe-next: a shake ${JSON.stringify({ ...shaken, moved })}`)
+      else ok(`snow-globe-next: a shake lifts the snow (${shaken.lying} lying, ${shaken.high} over the dome's middle, none outside the glass) and changes ${pct(moved)} of pixels`)
+      await p.screenshot({ path: join(shots, 'blobscape-snow-globe-next.png') })
+      const settled = await look(90)
+      if (!(settled.lying >= settled.count * 0.98 && settled.out === 0)) fails.push(`snow-globe-next: after a minute and a half ${settled.lying} of ${settled.count} flakes lie (${settled.out} outside the glass)`)
+      else ok(`snow-globe-next: the snow settles again (${settled.lying} of ${settled.count} lying)`)
+      if (await p.getByTestId('globe-next-failed').count()) fails.push(`snow-globe-next: the failure line shows "${await p.getByTestId('globe-next-failed').innerText()}"`)
+      await axe(p, 'snow-globe-next')
+      await c.ctx.close()
+    },
+  },
+  {
     name: 'dungeon-next',
     about: 'Dungeon Run on the new pixel renderer (?engine=new): the hall, the hero and the slimes drawn, one moment twice is one picture, running moves the hero and the view keeps it near the middle, a sword swing and the game moving on, a fire bolt recoloring the floor, the chase view drawn alike twice, axe',
     entries: ['src/blobscape/DungeonNext.tsx'],
