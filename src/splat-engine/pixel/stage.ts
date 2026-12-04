@@ -416,6 +416,8 @@ export class PixelStage {
     this.renderer = new SurfelView(canvas)
     canvas.style.position = 'absolute'
     canvas.style.imageRendering = 'pixelated'
+    // out of sight until the first frame is drawn: a canvas not yet drawn into is a black box of its default size
+    canvas.style.visibility = 'hidden'
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.fail('the graphics context was lost (the device may be short of graphics memory)') })
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.seen)
   }
@@ -1120,6 +1122,7 @@ export class PixelStage {
     c.style.top = `${(el.clientHeight - h * px) / 2}px`
     // the part of a pixel the snapped camera left over: the finished picture slides by it
     c.style.transform = `translate(${-s.shift[0] * px}px, ${s.shift[1] * px}px)`
+    c.style.visibility = ''
     Object.assign(this.state, { art: [w, h], unit, shift: s.shift, distance: this.drawn.distance })
   }
 

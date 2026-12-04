@@ -3331,12 +3331,13 @@ export class SurfelView {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     gl.viewport(0, 0, across, down)
     gl.useProgram(sp)
-    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uData', this.font], [4, 'uFacing', this.art.facing]] as const) {
+    for (const [i, name, t] of [[0, 'uArt', this.shown!.tex], [1, 'uDepthMap', this.art.depth], [2, 'uIds', this.art.ids], [3, 'uData', this.font], [4, 'uFacing', this.art.facing], [5, 'uPane', this.pane.depth]] as const) {
       gl.activeTexture(gl.TEXTURE0 + i)
       gl.bindTexture(gl.TEXTURE_2D, t)
       gl.uniform1i(this.u(sp, name), i)
     }
     const su = screenUniforms(sc.look)
+    gl.uniform1f(this.u(sp, 'uHasPane'), glass ? 1 : 0)
     gl.uniform2f(this.u(sp, 'uSize'), across, down)
     gl.uniform1f(this.u(sp, 'uScale'), sc.scale)
     gl.uniform1f(this.u(sp, 'uRatio'), sc.ratio)
