@@ -43,6 +43,7 @@ import { takeScan } from './handoff.ts'
 import { isDescription, readDescribed } from './creator/described.ts'
 import { ImportError } from '../splat-core/importer.ts'
 import { MeshFileError } from '../splat-engine/meshFile.ts'
+import { track } from '../shared/count.ts'
 import { sceneRig } from './creator/engineFile.ts'
 import type { CutJob } from './creator/cut.ts'
 import { unpack, type PackedCut } from './creator/pack.ts'
@@ -624,7 +625,7 @@ export function SceneCreatorNext() {
     if (!hash) { setLinking({ why }); setExportNote(why ?? ''); return }
     const url = `${location.origin}${location.pathname}${hash}`
     setLinking({ url })
-    try { await navigator.clipboard.writeText(url); setExportNote('Copied a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') } catch { setExportNote('Here is a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') }
+    try { await navigator.clipboard.writeText(url); track('shared'); setExportNote('Copied a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') } catch { setExportNote('Here is a link to this scene. The link holds the whole scene, so nothing is stored anywhere.') }
   }
   useEffect(() => {
     // nothing is kept until a scene has been changed
@@ -689,6 +690,7 @@ export function SceneCreatorNext() {
     try { await shelf?.put({ id, updated: Date.now(), project: read.project }) } catch { /* opened all the same */ }
     open({ kind: 'project', from: { saved: id }, project: read.project })
     setExportNote(`Opened ${read.project.name}.`)
+    track('file_opened')
   }
   // every file this page saves is named `scene-` and the project's name (Diorama's start `diorama-`)
   const fileBase = slug(project?.name ?? nameFor(opened))
@@ -1327,7 +1329,7 @@ export function SceneCreatorNext() {
                 <div className="grid gap-2">
                   <h2 className="text-sm font-semibold text-ink">The scene as a file</h2>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button small disabled={!project} onClick={() => project && download(new Blob([fileText(project, [...modelFiles.current.values()])], { type: 'application/json' }), fileName(project), 'application/json')}>Save as a file</Button>
+                    <Button small disabled={!project} onClick={() => project && download(new Blob([fileText(project, [...modelFiles.current.values()])], { type: 'application/json' }), fileName(project), 'application/json', 'model_saved')}>Save as a file</Button>
                     <label className="cursor-pointer rounded-lg border border-line px-3 py-1 text-sm text-ink hover:border-accent">Open a file
                       <input type="file" accept=".json,application/json,.ply,.spz,.splat,.ksplat" className="sr-only" data-testid="creator-next-open" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = '' }} />
                     </label>

@@ -13,7 +13,7 @@ export function Footer() {
         <div className="flex flex-col gap-3">
           <a href="/" className="self-start"><Logo className="h-8 w-auto" title="Blobscape home" /></a>
           <p className="max-w-[36ch] text-ink-muted">Small experiments with Gaussian splats. {SITE.tagline}, one blob at a time.</p>
-          <p className="max-w-[40ch] text-sm text-ink-faint">Everything runs in your browser. Files you open stay on your device, and progress is kept only in this browser.</p>
+          <p className="max-w-[40ch] text-sm text-ink-faint">Everything runs in your browser. Files you open stay on your device, and progress is kept only in this browser. Visits, and a few things done here such as saving a video, are counted as daily totals, with nothing about you.</p>
         </div>
         <nav aria-label="Learn" className="flex flex-col gap-1">
           <p className="mb-1 font-display text-base text-ink">Learn</p>

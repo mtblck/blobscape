@@ -7,6 +7,7 @@ import type { Goal } from './progress.ts'
 import { handOff } from './handoff.ts'
 import type { Blobs } from '../splat-core/blobs.ts'
 import { toast } from '../shared/Toast.tsx'
+import { track } from '../shared/count.ts'
 
 /** Moves focus to the page's heading when a new page shows, so screen readers announce it, and scrolls to the top or to the #section asked for. */
 export function useFocusHeading() {
@@ -131,6 +132,7 @@ export function LessonShell({ id, intro, view, caption, groups, goals, done, sce
     setLatest(fresh[fresh.length - 1])
     for (const g of fresh) toast({ kind: 'step', title: g.label, body: g.why })
     if (!wasFinished && goals.every((g) => done.has(g.id))) {
+      track('lesson_done', lesson.id)
       toast({
         kind: 'lesson',
         title: `Lesson complete: ${lesson.title}`,
@@ -138,7 +140,7 @@ export function LessonShell({ id, intro, view, caption, groups, goals, done, sce
         links: [{ label: 'Read why it works', href: '#explain' }, { label: `Next: ${nextTitle} →`, href: nextHref }],
       })
     }
-  }, [done, goals, lesson.title, nextHref, nextTitle])
+  }, [done, goals, lesson.id, lesson.title, nextHref, nextTitle])
 
   // Phone: one group at a time. It opens on the group the current goal needs, and after that only you change it:
   // switching it as each goal ticks moved the controls out from under a finger still on a slider. The tab the
@@ -303,6 +305,7 @@ function TakeTheCode({ title, note, source }: { title: string; note: ReactNode; 
     try {
       await navigator.clipboard.writeText(source)
       setCopied(true)
+      track('code_copied')
       setTimeout(() => setCopied(false), 2000)
     } catch { setCopied(false) }
   }

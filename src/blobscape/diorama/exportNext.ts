@@ -29,14 +29,8 @@ export function pictureOf(stage: PixelStage, canvas: HTMLCanvasElement, side: nu
   return out
 }
 
-/** Hands a file to the visitor. */
-export function download(bytes: Uint8Array | Blob, name: string, type: string) {
-  const url = URL.createObjectURL(bytes instanceof Blob ? bytes : new Blob([bytes as BlobPart], { type }))
-  const a = document.createElement('a')
-  a.href = url; a.download = name
-  document.body.append(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
-}
+/** Hands a file to the visitor (and counts it by its type). */
+export { download } from '../files.ts'
 
 /** The frame on show as a PNG. */
 export async function frameOf(stage: PixelStage, canvas: HTMLCanvasElement, t: number, side: number): Promise<Blob> {

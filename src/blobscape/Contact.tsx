@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { CONTACT_INTRO, SITE } from './site.ts'
 import { LIMITS, checkContact } from './contact.ts'
+import { track } from '../shared/count.ts'
 
 const INPUT = 'w-full rounded-lg border border-rule bg-paper px-3 py-2.5 text-ink placeholder:text-ink-faint transition-colors hover:border-ink-faint focus:border-accent'
 const LABEL = 'text-sm font-semibold text-ink'
@@ -24,6 +25,7 @@ export function Contact() {
       if (r.ok) {
         form.reset()
         setMessage('')
+        track('contact_sent')
         return setState({ is: 'sent' })
       }
       const why = r.status === 429 ? 'That’s a lot of notes at once. Try again in a minute.'

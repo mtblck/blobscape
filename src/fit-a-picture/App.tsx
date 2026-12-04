@@ -6,6 +6,7 @@ import { Crumbs } from '../blobscape/Shell.tsx'
 import { CARD, CARD_SUB, CARD_TITLE } from '../blobscape/creature/card.ts'
 import { Button, Chip, Field, Slider, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
+import { track } from '../shared/count.ts'
 import { SAMPLES, drawSample, fitSize, type Sample } from './samples.ts'
 import { psnr } from './fit.ts'
 import { LossGraph } from './LossGraph.tsx'
@@ -263,6 +264,7 @@ export function App() {
       setSource({ kind: 'file', name: file.name.replace(/\.[^.]+$/, ''), bitmap })
       setError(null)
       setAnnounce(`Fitting ${file.name} from noise.`)
+      track('file_opened')
     } catch (err) {
       if (id !== pick.current) return
       console.warn(err)

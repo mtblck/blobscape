@@ -4,6 +4,7 @@ import type { BakedSheet } from '../../splat-engine/bakeSheet.ts'
 import { asepriteJson, planSheet, tinkerkitJson, type SheetMove } from '../../splat-engine/spriteSheet.ts'
 import { Button, Chip, Field, Toggle } from '../../shared/ui.tsx'
 import { download, kb } from '../files.ts'
+import { track } from '../../shared/count.ts'
 import { CARD, CARD_SUB, CARD_TITLE } from './card.ts'
 import type { CreatureStage } from './stage.ts'
 
@@ -127,17 +128,19 @@ export function Sprites({ stage, name, clips, labelOf, current }: { stage?: Crea
   const save = async (what: 'png' | 'tinkerkit' | 'aseprite' | 'normals' | 'depths') => {
     if (!made) return
     const image = `${made.file}.png`
-    if (what === 'png') download(new Uint8Array(await made.png.arrayBuffer()), image, 'image/png')
+    if (what === 'png') download(new Uint8Array(await made.png.arrayBuffer()), image, 'image/png', null)
     else if (what === 'normals' || what === 'depths') {
       const map = await made.sheet.mapPng?.(what)
-      if (map) download(new Uint8Array(await map.arrayBuffer()), `${made.file}-${what === 'normals' ? 'normal' : 'depth'}.png`, 'image/png')
+      if (map) download(new Uint8Array(await map.arrayBuffer()), `${made.file}-${what === 'normals' ? 'normal' : 'depth'}.png`, 'image/png', null)
     }
     else {
       const json = what === 'tinkerkit'
         ? tinkerkitJson(made.name, image, made.sheet.plan, made.sheet.size, made.sheet.anchorY)
         : asepriteJson(image, made.sheet.plan, made.sheet.size)
-      download(new TextEncoder().encode(JSON.stringify(json, null, 2)), `${made.file}${what === 'tinkerkit' ? '.sheet' : ''}.json`, 'application/json')
+      download(new TextEncoder().encode(JSON.stringify(json, null, 2)), `${made.file}${what === 'tinkerkit' ? '.sheet' : ''}.json`, 'application/json', null)
     }
+    // one sheet, however many of its files are saved
+    track('sprite_sheet', made.file)
   }
 
   const w = plan.cols * size, h = plan.rows.length * size

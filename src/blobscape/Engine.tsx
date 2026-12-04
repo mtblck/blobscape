@@ -9,6 +9,7 @@ import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Chip } from '../shared/ui.tsx'
 import { Cover } from './Experiments.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
+import { track } from '../shared/count.ts'
 import { ZoomBar, beginOrbitDrag, dragOrbit, orbitKey, useWheelZoom, type OrbitDrag } from './Viewport.tsx'
 import type { CreatureStage } from './creature/stage.ts'
 import { stageBreath } from './creature/breathStage.ts'
@@ -232,6 +233,7 @@ function OneTag() {
     try {
       await navigator.clipboard.writeText(ONE_TAG.code)
       setCopied(true)
+      track('code_copied')
       setTimeout(() => setCopied(false), 2000)
     } catch { setCopied(false) }
   }

@@ -10,6 +10,7 @@ import { PRESETS } from '../../splat-core/presets.ts'
 import { blobsFromPreset } from '../../splat-core/shapes.ts'
 import type { Orbit } from '../../splat-core/view.ts'
 import { Button, Chip, Slider } from '../../shared/ui.tsx'
+import { track } from '../../shared/count.ts'
 import { LessonShell } from '../Shell.tsx'
 import { LESSON_GOALS } from '../routes.ts'
 import { Viewport } from '../Viewport.tsx'
@@ -114,6 +115,7 @@ export function Formats() {
       sitOnFloor(blobs)
       setSource({ blobs, name: file.name + (step > 1 ? ` (1 blob in ${step} kept)` : ''), size: file.size })
       setOrbit((o) => ({ ...o, ...frame(blobs) }))
+      track('file_opened')
     } catch (err) {
       setError(err instanceof ImportError ? err.message : 'That file could not be opened.')
     } finally {
