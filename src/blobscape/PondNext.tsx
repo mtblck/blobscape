@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { byStrength, deviceStarts } from '../shared/device.ts'
 import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Slider, Toggle } from '../shared/ui.tsx'
@@ -8,8 +9,8 @@ import { href } from './routes.ts'
 import { Stick } from './Stick.tsx'
 import { detailAsked, labelNames, writeDetail } from '../shared/detail.ts'
 import { ZOOMS } from './diorama/viewGestures.tsx'
-import { DEFAULT_PIXEL_LOOK, PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, sunAngles, type LooseActor, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { DEFAULT_PIXEL_LOOK, PIXEL_STYLES, PixelStage, pixelStyleSettings, settingFromText, settingText, styleWith, sunAngles, type LooseActor, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { CHASE_FOV, CHASE_FOV_NARROW, chaseView, chased, followed, steerChase, type Chase, type Push } from './forest/pixelForest.ts'
 import { Pond, RIPPLE, WATER_LEVEL } from './pond/pond.ts'
 import { POND_SCENE } from './pond/scene.ts'
@@ -87,18 +88,20 @@ export function PondNext() {
   const offscreen = params.get('offscreen') === '1'
   const [look, setLook] = useState(() => LOOKS.find((l) => l.id === params.get('look'))?.id ?? 'forest')
   const [stepped, setStepped] = useState(false)
-  const [detail, setDetail] = useState<PondDetailId>(() => (detailAsked(POND_DETAIL as unknown as { id: string; label: string }[], labelNames)?.id as PondDetailId | undefined) ?? (coarse ? 'light' : 'full'))
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const [detail, setDetail] = useState<PondDetailId>(() => (detailAsked(POND_DETAIL as unknown as { id: string; label: string }[], labelNames)?.id as PondDetailId | undefined) ?? byStrength(starts.detail, { high: 'fine', mid: 'full', low: 'light' }))
   const [flicker, setFlicker] = useState(!calm)
   const [shadows, setShadows] = useState(true)
   const [rain, setRain] = useState(0)
   const [ripple, setRipple] = useState(RIPPLE)
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [size, setSize] = useState(2)
+  const [size, setSize] = useState(starts.px)
   const [motion, setMotion] = useState(0)
   const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
@@ -135,7 +138,7 @@ export function PondNext() {
     put('camera', camera === 'flat' ? undefined : camera)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [look, styleId, theme, styleValues, camera])
 
@@ -250,7 +253,7 @@ export function PondNext() {
     }
     // `?bench=1`: times a frame with one thing switched off at a time, for a device that draws slowly (pixelBench.ts)
     if (params.get('bench') === '1' && !offscreen) {
-      const light = { ...MOON, ...pixelStyle('pixel').light, lampShadow: 1, shadowSize: 2048, shadowEvery: 1 }, extras = [{ ...(p.flames as LooseActor), grow: FLAME_GROW }, p.falling.actor as LooseActor]
+      const light = { ...MOON, ...startingStyle('pixel').light, lampShadow: 1, shadowSize: 2048, shadowEvery: 1 }, extras = [{ ...(p.flames as LooseActor), grow: FLAME_GROW }, p.falling.actor as LooseActor]
       const lit = (name: string, l: Parameters<PixelStage['setLight']>[0]): BenchCase => ({ name, on: () => st.setLight(l), off: () => { st.setLight(null); st.setLight(light) } })
       const looked = (name: string, l: Partial<typeof DEFAULT_PIXEL_LOOK>): BenchCase => ({ name, on: () => st.setLook(l), off: () => st.setLook({ size: 2, paint: true, settle: DEFAULT_PIXEL_LOOK.settle, halo: DEFAULT_PIXEL_LOOK.halo, water: DEFAULT_PIXEL_LOOK.water }) })
       const cases: BenchCase[] = [
@@ -298,7 +301,7 @@ export function PondNext() {
   }, [height, zoom, ready, camera]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style and the finish, with the moon and the candles laid under the style's own light
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const style = useMemo(() => styleWith(plain, mine), [plain, mine])
   useEffect(() => {
     const st = stage.current

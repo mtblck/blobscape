@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { byStrength, deviceStarts } from '../shared/device.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
@@ -8,8 +9,8 @@ import { Stick } from './Stick.tsx'
 import { detailAsked, labelNames, writeDetail } from '../shared/detail.ts'
 import { ZOOMS } from './diorama/viewGestures.tsx'
 import { PHONE_DISCS } from './diorama/phoneBudget.ts'
-import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { PIXEL_STYLES, PixelStage, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { CHASE_FOV, CHASE_FOV_NARROW, chaseView, chased, followed, steerChase, steerForest, type Chase, type Push } from './forest/pixelForest.ts'
 import { Dungeon } from './dungeon/dungeon.ts'
 import { GOLD_HEAL, MAX_HP, MAX_MP, SPELL_COST, type Difficulty, type GameEvent, type Input } from './dungeon/game.ts'
@@ -90,16 +91,18 @@ export function DungeonNext() {
   const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, [])
   const offscreen = params.get('offscreen') === '1'
   const [look, setLook] = useState(() => LOOKS.find((l) => l.id === params.get('look'))?.id ?? 'forest')
-  const [detail, setDetail] = useState<DungeonDetailId>(() => (detailAsked(DUNGEON_DETAIL as unknown as { id: string; label: string }[], labelNames)?.id as DungeonDetailId | undefined) ?? (coarse ? 'light' : 'full'))
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const [detail, setDetail] = useState<DungeonDetailId>(() => (detailAsked(DUNGEON_DETAIL as unknown as { id: string; label: string }[], labelNames)?.id as DungeonDetailId | undefined) ?? byStrength(starts.detail, { high: 'fine', mid: 'full', low: 'light' }))
   const [difficulty, setDifficulty] = useState<Difficulty>('normal')
   const [shadows, setShadows] = useState(true)
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [size, setSize] = useState(2)
+  const [size, setSize] = useState(starts.px)
   const [motion, setMotion] = useState(0)
   const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
@@ -149,7 +152,7 @@ export function DungeonNext() {
     put('camera', camera === 'flat' ? undefined : camera)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [look, styleId, theme, styleValues, camera])
 
@@ -314,7 +317,7 @@ export function DungeonNext() {
   }, [height, zoom, ready, camera]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style and the finish, with the hall's lamps laid under the style's own light (and never a sun)
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const style = useMemo(() => styleWith(plain, mine), [plain, mine])
   useEffect(() => {
     const st = stage.current
