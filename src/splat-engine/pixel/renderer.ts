@@ -1,3 +1,4 @@
+import { keepWaiting } from './pace.ts'
 import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
 import { FLAG, KIND, MAX_IDS, MAX_PIXEL_MORPH_TARGETS, MAX_STAND_INS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
@@ -274,8 +275,6 @@ export interface WaterBody { x: number; z: number; r: number; over: number }
 /** A drop landing: where, its half width and its depth. */
 export interface WaterDrop { x: number; z: number; r: number; depth: number }
 
-/** The most frames a new frame waits for the card to finish the last. */
-const WAIT_MOST = 30
 /** How many frames may be with the graphics card, unfinished, when another is drawn. */
 const IN_FLIGHT = 2
 /** A card that takes longer than this (ms) over a frame is given one at a time, as before `IN_FLIGHT`. */
@@ -1908,6 +1907,8 @@ export class SurfelView {
   private baseData = new Float32Array(0)
   private baseSize = [0, 0]
   private waited = 0
+  /** Whether the card has ever said it finished a frame: one that has is waited for by the clock (pace.ts). */
+  private answered = false
   private looseRows = 0
   private readonly cut: WebGLProgram
   private readonly pane: { fbo: WebGLFramebuffer; paint: WebGLTexture; facing: WebGLTexture; ids: WebGLTexture; depth: WebGLTexture }
@@ -3266,22 +3267,24 @@ export class SurfelView {
   /**
    * Whether the graphics card can take another frame. A page can hand frames over faster than a phone's card draws
    * them, and each brings what it sent up with it; the backlog grows until the browser drops the context. So a mark is
-   * left after each frame, and a new one is drawn only while fewer than `IN_FLIGHT` are unfinished (never waiting more
-   * than `WAIT_MOST` frames, in case a card never says). Waiting for every frame cost a phone about every other frame:
-   * a mark is seldom signalled by the very next animation frame, even when the card took half a frame's time.
+   * left after each frame, and a new one is drawn only while fewer than `IN_FLIGHT` are unfinished. Waiting for every
+   * frame cost a phone about every other frame: a mark is seldom signalled by the very next animation frame, even when
+   * the card took half a frame's time. For how long it waits is pace.ts's `keepWaiting`: by the clock for a card that
+   * has answered before, a few frames for one that never says.
    */
   caughtUp(): boolean {
     const gl = this.gl
     while (this.marks.length && gl.clientWaitSync(this.marks[0].sync, 0, 0) !== gl.TIMEOUT_EXPIRED) {
       const m = this.marks.shift()!
       gl.deleteSync(m.sync)
+      this.answered = true
       const took = performance.now() - m.at
       this.lag = this.lag ? this.lag + (took - this.lag) * 0.3 : took
     }
     // a card far behind (a heavy scene on a phone) gets one frame at a time: two of its frames at once is twice the memory
     const room = this.lag > SLOW_FRAME ? 1 : IN_FLIGHT
     if (this.marks.length < room) { this.waited = 0; return true }
-    if (++this.waited < WAIT_MOST) return false
+    if (keepWaiting(this.answered, ++this.waited, performance.now() - this.marks[0].at)) return false
     for (const m of this.marks) gl.deleteSync(m.sync)
     this.marks = []
     this.waited = 0

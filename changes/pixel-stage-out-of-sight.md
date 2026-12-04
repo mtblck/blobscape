@@ -1,0 +1,1 @@
+The new pixel renderer draws nothing while its tab is out of sight, rests a moment when it comes back and goes on from where it was left, and waits for the graphics card by the clock, so returning to a heavy scene on a phone no longer piles frames up behind it.
