@@ -39,6 +39,54 @@ export interface WaxKnobs {
 
 export const WAX_KNOBS: WaxKnobs = { heat: 1, pace: 1 }
 
+/**
+ * How a lamp's wax is made to behave, beyond the sliders: each field left out is the old page's (the constants below).
+ * `LIVELY` is the pixel renderer's lamp: more wax in smaller buds, slower to cool, drawn out further and slower to round
+ * off again, so more blobs are up at once and their necks and teardrops show.
+ */
+export interface WaxTuning {
+  /** The share of the vessel's volume that is wax. */
+  share?: number
+  /** A bud's volume as a share of all the wax: between these. */
+  budLeast?: number
+  budMost?: number
+  /** How many buds may swell out of the pool at once. */
+  buds?: number
+  /** The share of all the wax the pool keeps. */
+  poolKeeps?: number
+  /** How fast the bulb heats the pool. */
+  poolHeat?: number
+  /** Upward pull a unit of temperature over neutral gives. */
+  lift?: number
+  /** How strongly the liquid holds a blob back. */
+  drag?: number
+  /** How fast the liquid takes a blob's heat. */
+  cool?: number
+  /** How quickly a blob comes back to its own shape, and how much its speed draws it out. */
+  shapeBack?: number
+  shapeSpeed?: number
+  /** How drawn out, and how big a share of the wax, a blob must be to neck in two. */
+  splitStretch?: number
+  splitShare?: number
+  /** A neck pinches off at this many times its bud's radius, plus up to `snapMore` more. */
+  snap?: number
+  snapMore?: number
+  /** How fast a neck slackens as it is drawn out. */
+  tieGive?: number
+  /** No blob grows past this share of the wax by running together. */
+  mergeMost?: number
+  /** Seconds the film between two blobs pressed together takes to drain, between these. */
+  drainLeast?: number
+  drainMost?: number
+}
+
+/** The pixel renderer's lamp (`LavaLampNext`): five to eight blobs up, of varied sizes, drawn out into teardrops and necks. */
+export const LIVELY: WaxTuning = {
+  share: 0.14, budLeast: 0.03, budMost: 0.11, buds: 2, poolKeeps: 0.3, poolHeat: 0.13,
+  lift: 0.75, drag: 2.6, cool: 0.05, shapeBack: 0.55, shapeSpeed: 16, splitStretch: 2.3, splitShare: 0.07,
+  snap: 2.6, snapMore: 1.6, tieGive: 0.22, drainLeast: 1.2, drainMost: 4, mergeMost: 0.2,
+}
+
 /** One blob of wax, free in the liquid. */
 export interface Blob {
   id: number
@@ -161,11 +209,18 @@ export class Wax {
   private carry = 0
   private next = 1
   private readonly random: () => number
+  /** The behaviour it was made with: the constants above, with what a `WaxTuning` changed. */
+  private readonly t: Required<WaxTuning>
 
-  /** `share` of the vessel's volume is wax. It starts all in the pool, a little under the heat it buds at. */
-  constructor(vessel: Vessel, share = 0.12, seed = 7) {
+  /** `share` of the vessel's volume is wax (a tuning's own `share` comes first). It starts all in the pool, a little under the heat it buds at. `tuning` changes how it behaves (left out, as the old page's). */
+  constructor(vessel: Vessel, share = 0.12, seed = 7, tuning: WaxTuning = {}) {
+    this.t = {
+      share: tuning.share ?? share, budLeast: BUD_LEAST, budMost: BUD_MOST, buds: 1, poolKeeps: POOL_KEEPS, poolHeat: POOL_HEAT, lift: LIFT, drag: DRAG, cool: COOL,
+      shapeBack: SHAPE_BACK, shapeSpeed: SHAPE_SPEED, splitStretch: SPLIT_STRETCH, splitShare: SPLIT_SHARE, snap: 2.2, snapMore: 1.2, tieGive: TIE_GIVE,
+      drainLeast: DRAIN_LEAST, drainMost: DRAIN_MOST, mergeMost: MERGE_MOST, ...tuning,
+    }
     this.vessel = vessel
-    this.total = volumeOf(vessel) * share
+    this.total = volumeOf(vessel) * (tuning.share ?? share)
     this.random = rng(seed)
     this.pool = { vol: this.total, temp: BUD_AT - 0.06, depth: 0 }
     this.pool.depth = this.depthOf(this.pool.vol)
@@ -201,16 +256,16 @@ export class Wax {
 
   /** One tick. */
   step() {
-    const dt = WAX_TICK, H = this.vessel.height, heat = this.knobs.heat, pool = this.pool, r = this.random
+    const dt = WAX_TICK, H = this.vessel.height, heat = this.knobs.heat, pool = this.pool, r = this.random, T = this.t
     // the pool: heated by the bulb, cooled a little through its top
-    pool.temp = Math.min(0.95, pool.temp + dt * (POOL_HEAT * heat * (1.2 - pool.temp) - POOL_COOL * (pool.temp - LIQUID_LOW)))
-    // a bud swells out of it once it is hot enough and has wax to spare (one at a time)
-    const spare = pool.vol - this.total * POOL_KEEPS
-    if (!this.blobs.some((b) => b.grow > 0) && pool.temp > BUD_AT && spare > this.total * BUD_LEAST) {
-      const full = Math.min(spare, this.total * (BUD_LEAST + (BUD_MOST - BUD_LEAST) * r()))
+    pool.temp = Math.min(0.95, pool.temp + dt * (T.poolHeat * heat * (1.2 - pool.temp) - POOL_COOL * (pool.temp - LIQUID_LOW)))
+    // a bud swells out of it once it is hot enough and has wax to spare (one at a time, or as many as the tuning allows)
+    const spare = pool.vol - this.total * T.poolKeeps
+    if (this.blobs.filter((b) => b.grow > 0).length < T.buds && pool.temp > BUD_AT && spare > this.total * T.budLeast) {
+      const full = Math.min(spare, this.total * (T.budLeast + (T.budMost - T.budLeast) * r()))
       const vol = full * BUD_START, rad = radiusOf(vol), off = this.vessel.radius(0) * 0.4 * r(), a = r() * Math.PI * 2
       const b = this.add({ x: Math.cos(a) * off, y: pool.depth - rad * 0.2, z: Math.sin(a) * off, vx: 0, vy: 0, vz: 0, vol, temp: pool.temp + 0.12, stretch: 1, wobble: r() * 1000, age: 0, grow: full })
-      this.ties.push({ a: b.id, b: -1, rest: 0, snap: radiusOf(full) * (2.2 + 1.2 * r()), age: 0 })
+      this.ties.push({ a: b.id, b: -1, rest: 0, snap: radiusOf(full) * (T.snap + T.snapMore * r()), age: 0 })
       pool.vol -= vol
       pool.temp -= 0.1 + 0.08 * r()
     }
@@ -218,7 +273,7 @@ export class Wax {
     for (const b of this.blobs) {
       if (b.grow <= 0) continue
       const joined = this.ties.some((t) => t.a === b.id && t.b === -1)
-      const want = Math.min(b.grow - b.vol, GROW * b.grow * dt, pool.vol - this.total * POOL_KEEPS * 0.8)
+      const want = Math.min(b.grow - b.vol, GROW * b.grow * dt, pool.vol - this.total * T.poolKeeps * 0.8)
       if (!joined || want <= 0) { b.grow = 0; continue }
       b.vol += want; pool.vol -= want
     }
@@ -226,11 +281,11 @@ export class Wax {
     for (const b of this.blobs) {
       const rad = radiusOf(b.vol)
       const small = DRAG_R / Math.max(rad, 0.006)
-      b.temp += dt * COOL * small * (this.liquidAt(b.y) - b.temp)
+      b.temp += dt * T.cool * small * (this.liquidAt(b.y) - b.temp)
       // lying on the pool it is warmed as the pool is
-      if (b.y - rad < pool.depth + rad * 0.3) b.temp += dt * POOL_HEAT * heat * (1.2 - b.temp)
-      const keep = Math.exp(-DRAG * Math.min(3, small) * dt)
-      if (b.into === undefined) b.vy += dt * LIFT * H * (b.temp - NEUTRAL)
+      if (b.y - rad < pool.depth + rad * 0.3) b.temp += dt * T.poolHeat * heat * (1.2 - b.temp)
+      const keep = Math.exp(-T.drag * Math.min(3, small) * dt)
+      if (b.into === undefined) b.vy += dt * T.lift * H * (b.temp - NEUTRAL)
       b.vx *= keep; b.vy *= keep; b.vz *= keep
       b.age += dt
     }
@@ -253,9 +308,9 @@ export class Wax {
       a.vx -= dx * f * wa; a.vy -= dy * f * wa; a.vz -= dz * f * wa
       c.vx += dx * f * wc; c.vy += dy * f * wc; c.vz += dz * f * wc
       // the film drains, at its own pace for each pair
-      const drain = DRAIN_LEAST + (DRAIN_MOST - DRAIN_LEAST) * (((a.id * 7919 + c.id * 104729) % 97) / 96)
+      const drain = T.drainLeast + (T.drainMost - T.drainLeast) * (((a.id * 7919 + c.id * 104729) % 97) / 96)
       const tied = this.ties.some((t) => (t.a === a.id && t.b === c.id) || (t.a === c.id && t.b === a.id))
-      if (held > drain && !tied && a.into === undefined && c.into === undefined && a.vol + c.vol <= this.total * MERGE_MOST) {
+      if (held > drain && !tied && a.into === undefined && c.into === undefined && a.vol + c.vol <= this.total * T.mergeMost) {
         const [small, big] = a.vol < c.vol ? [a, c] : [c, a]
         this.startRun(small, big.id)
       }
@@ -270,7 +325,7 @@ export class Wax {
       t.age += dt
       if (d > t.snap) { this.ties.splice(k, 1); this.pinch(a, c, to, d); continue }
       const over = Math.max(0, d - t.rest)
-      t.rest += dt * TIE_GIVE * over
+      t.rest += dt * T.tieGive * over
       const f = (TIE_PULL * dt * over) / Math.max(d, 1e-6)
       if (c) {
         const wa = c.vol / (a.vol + c.vol), wc = 1 - wa
@@ -315,8 +370,8 @@ export class Wax {
     for (const b of this.blobs) {
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt
       const rad = radiusOf(b.vol), speed = Math.hypot(b.vx, b.vy, b.vz) / H
-      const want = 1 + SHAPE_SPEED * speed + this.squeeze(b, rad)
-      b.stretch += dt * SHAPE_BACK * (want - b.stretch)
+      const want = 1 + T.shapeSpeed * speed + this.squeeze(b, rad)
+      b.stretch += dt * T.shapeBack * (want - b.stretch)
       const [along, across] = radiiOf(b)
       const top = H - along * 0.9, R = Math.max(across * 0.3, this.vessel.radius(Math.max(0, b.y)) - across * 0.9), out = Math.hypot(b.x, b.z)
       if (b.y > top) { b.y = top; b.vy = Math.min(0, b.vy) }
@@ -329,7 +384,7 @@ export class Wax {
     }
     // a long blob necks in two along its way: two halves still joined by a neck that thins until it pinches off
     for (const b of [...this.blobs]) {
-      if (b.stretch < SPLIT_STRETCH || b.vol < this.total * SPLIT_SHARE || b.age < 1.5 || b.into !== undefined || b.grow > 0) continue
+      if (b.stretch < T.splitStretch || b.vol < this.total * T.splitShare || b.age < 1.5 || b.into !== undefined || b.grow > 0) continue
       const way = Math.hypot(b.vx, b.vy, b.vz) || 1, ux = b.vx / way, uy = b.vy / way || 1, uz = b.vz / way
       const share = 0.45 + 0.15 * r(), rad = radiusOf(b.vol), off = rad * 0.4
       const back = this.add({ ...b, x: b.x - ux * off, y: b.y - uy * off, z: b.z - uz * off, vx: b.vx * 0.6, vy: b.vy * 0.6, vz: b.vz * 0.6, vol: b.vol * (1 - share), temp: b.temp - 0.08, stretch: 1.3, wobble: r() * 1000, age: 0, grow: 0 })

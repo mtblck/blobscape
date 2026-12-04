@@ -3,6 +3,7 @@ import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, ty
 import { FLAG, KIND, MAX_IDS, MAX_PIXEL_MORPH_TARGETS, MAX_STAND_INS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
+import { MELT_GLSL, MELT_FLOATS, MELT_RADII, MAX_MELT_SHAPES, type PixelMelt } from './melt.ts'
 import { CAUSTIC_LEAST, CAUSTIC_MOST, CAUSTIC_REFLECT } from '../caustics.ts'
 import { MAX_STRETCH } from '../rig.ts'
 import { RUSTLE_BEAT, RUSTLE_BEATS, RUSTLE_UP, RUSTLE_WAY } from '../rustle.ts'
@@ -71,6 +72,8 @@ export interface Finish {
   water?: PixelWaterLook
   /** How the scene's glass is drawn, where it has some; left out, glass is not drawn at all. */
   glass?: PixelGlassLook
+  /** A melt (melt.ts): soft shapes marched a pixel at a time and written into the picture's buffers beside the surfels. */
+  melt?: PixelMelt
   /**
    * The aurora behind the scene (aurora.ts): each curtain's foot and brightness a point round the sky, how many curtains
    * and points, how much of it is out (0 to 1), how far round the sky the view has turned (turns), the share of its loop
@@ -983,6 +986,86 @@ void main() {
   color = vec4(c.rgb * uDim, alpha);
 }`
 
+// A melt (melt.ts): each pixel's line of sight is marched through the melt's distance inside the upright container's
+// bounds, and where it meets the surface the pixel is written as a surfel's would be (paint and glow, facing, part,
+// depth), so the light, the glass and every style take it as they take any surface. How hot it is there sets its color
+// and its glow: the nearest shape's heat, more where the line runs through a thick core and low down over the bulb.
+const MELT_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 uRight, uUp, uFwd, uOrigin, uMeltAt, uCool, uHot;
+uniform float uUnit, uDepth, uMeltGlow, uCore, uFlatPaint, uMark, uMarkSize, uPart;
+uniform vec2 uHalf;
+${VIEW_GLSL}
+${MELT_GLSL}
+layout(location = 0) out vec4 oPaint;
+layout(location = 1) out vec4 oFacing;
+layout(location = 2) out vec4 oIds;
+float hashAt(ivec3 g) { uint h = uint(g.x) * 73856093u ^ uint(g.y) * 19349663u ^ uint(g.z) * 83492791u; h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return float(h & 65535u) / 65535.; }
+void main() {
+  vec2 s = gl_FragCoord.xy - uHalf;
+  vec3 eye = worldOf(s, 0., uUnit) - uMeltAt, way = sightOf(s);
+  // the container's bounds: an upright cylinder as wide as its widest, from its floor to its top
+  float R = 0.;
+  for (int i = 0; i < ${MELT_RADII}; i++) R = max(R, uRadii[i]);
+  float t0 = -1e6, t1 = 1e6;
+  vec2 o = eye.xz, d2 = way.xz;
+  float A = dot(d2, d2), B = dot(o, d2), C = dot(o, o) - R * R;
+  if (A < 1e-10) { if (C > 0.) discard; }
+  else { float disc = B * B - A * C; if (disc <= 0.) discard; float r = sqrt(disc); t0 = (-B - r) / A; t1 = (-B + r) / A; }
+  if (abs(way.y) < 1e-8) { if (eye.y < 0. || eye.y > uMeltHeight) discard; }
+  else { float ya = -eye.y / way.y, yb = (uMeltHeight - eye.y) / way.y; t0 = max(t0, min(ya, yb)); t1 = min(t1, max(ya, yb)); }
+  if (uPersp > 0.) t0 = max(t0, -uUnit / uPersp * 0.95);
+  if (t1 <= t0) discard;
+  float L = length(way);
+  vec3 dir = way / L;
+  float at = t0 * L, end = t1 * L, hit = 0.;
+  bool found = false;
+  for (int i = 0; i < 96; i++) {
+    float dist = meltAt(eye + dir * at);
+    float eps = 0.25 * pixelAt(at / L, uUnit);
+    if (dist < eps) { hit = at; found = true; break; }
+    at += max(dist * 0.8, eps * 0.5);
+    if (at > end) break;
+  }
+  if (!found) discard;
+  vec3 p = eye + dir * hit;
+  float heat = gHeat;
+  float e = 0.35 * pixelAt(hit / L, uUnit);
+  vec3 n = normalize(vec3(1, -1, -1) * meltAt(p + vec3(e, -e, -e)) + vec3(-1, -1, 1) * meltAt(p + vec3(-e, -e, e)) + vec3(-1, 1, -1) * meltAt(p + vec3(-e, e, -e)) + vec3(1) * meltAt(p + vec3(e)));
+  // how thick it is along the line of sight: marched on inside until it comes out (or far enough to count as all core)
+  float inner = e * 2.;
+  for (int i = 0; i < 20; i++) {
+    float dist = meltAt(p + dir * inner);
+    if (dist > 0. || inner > uCore * 1.5) break;
+    inner += max(-dist, e);
+  }
+  float core = clamp(inner / uCore, 0., 1.);
+  // hot where its own heat says, more through a thick core, low down over the bulb and on its underside
+  float hot = clamp(heat * (0.3 + 0.8 * core) + 0.16 * (1. - clamp(p.y / uMeltHeight, 0., 1.)) + 0.12 * max(-n.y, 0.), 0., 1.);
+  if (uFlatPaint > 0.5) hot = floor(hot * 3. + 0.5) / 3.;
+  vec3 c = mix(uCool, uHot, smoothstep(0., 1., hot));
+  c = mix(c, min(uHot * 1.12 + 0.1, vec3(1.)), 0.45 * core * core * hot * (1. - uFlatPaint));
+  // seen at a slant its skin is thin and cooler, so its edge darkens round the hot middle: it reads as round
+  c *= mix(1., mix(0.7, 1., sqrt(max(dot(n, -dir), 0.))), 1. - uFlatPaint);
+  float along = hit / L;
+  gl_FragDepth = along * uDepth * 0.5 + 0.5;
+  oPaint = vec4(c, clamp(uMeltGlow * hot * core * core, 0., 1.));
+  // an engraving's marks, laid on it as on any surface: level lines round it, or a dot a small cell
+  float m = 1.;
+  if (uMark > 0.5) {
+    vec3 w = p + uMeltAt;
+    if (uMark > 2.5 && uMark < 3.5) m = hashAt(ivec3(floor(w / uMarkSize)));
+    else {
+      m = 1. - abs(fract(w.y / uMarkSize) * 2. - 1.);
+      if (uMark > 1.5 && uMark < 2.5) m = max(m, (1. - abs(fract((w.x + w.z) * 0.7071 / uMarkSize) * 2. - 1.)) * 0.55);
+    }
+  }
+  oFacing = vec4(n * 0.5 + 0.5, m);
+  int part = int(uPart);
+  oIds = vec4(float(part & 255), float(part >> 8), 0., 1.) / vec4(255.);
+}`
+
 const FULL_VERT = `#version 300 es
 void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }`
 
@@ -1885,6 +1968,9 @@ export class SurfelView {
   private readonly still: WebGLTexture
   private looseCount = 0
   private readonly auroraPass: WebGLProgram
+  /** The melt's pass, made the first time a melt is drawn. */
+  private meltPass: WebGLProgram | undefined
+  private readonly meltShapes = new Float32Array(MAX_MELT_SHAPES * MELT_FLOATS)
   private readonly cloudPass: WebGLProgram
   private readonly cloudOver: WebGLProgram
   private readonly copy: WebGLProgram
@@ -2470,6 +2556,47 @@ export class SurfelView {
    * Draws the art: `width` × `height` art pixels about `origin` (the world grid's pixel `cell`), an art pixel `unit` of
    * the world across. With `lighting` the view lights it; without, the surfels' own colors are the picture.
    */
+  /** Marches a melt into the picture's buffers (bound already), its depth tested against the surfels'. */
+  private drawMelt(m: PixelMelt, width: number, height: number, origin: Vec3, b: Basis, unit: number, depth: number, persp: number, paintCell: number) {
+    const gl = this.gl
+    const p = this.meltPass ??= program(gl, FULL_VERT, MELT_FRAG)
+    gl.viewport(0, 0, width, height)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LESS)
+    gl.depthMask(true)
+    gl.disable(gl.BLEND)
+    gl.useProgram(p)
+    gl.uniform3fv(this.u(p, 'uRight'), b.right)
+    gl.uniform3fv(this.u(p, 'uUp'), b.up)
+    gl.uniform3fv(this.u(p, 'uFwd'), b.fwd)
+    gl.uniform3fv(this.u(p, 'uOrigin'), origin)
+    gl.uniform1f(this.u(p, 'uUnit'), unit)
+    gl.uniform1f(this.u(p, 'uPersp'), persp)
+    gl.uniform1f(this.u(p, 'uDepth'), depth)
+    gl.uniform2f(this.u(p, 'uHalf'), width / 2, height / 2)
+    gl.uniform3fv(this.u(p, 'uMeltAt'), m.at)
+    gl.uniform3fv(this.u(p, 'uCool'), m.cool)
+    gl.uniform3fv(this.u(p, 'uHot'), m.hot)
+    gl.uniform1f(this.u(p, 'uMeltGlow'), m.glow)
+    gl.uniform1f(this.u(p, 'uCore'), Math.max(1e-4, m.core))
+    gl.uniform1f(this.u(p, 'uFlatPaint'), this.flat ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uMark'), paintCell > 0 ? this.mark.kind : 0)
+    gl.uniform1f(this.u(p, 'uMarkSize'), Math.max(this.mark.size * paintCell, 1e-6))
+    gl.uniform1f(this.u(p, 'uPart'), m.part ?? MAX_IDS - 1)
+    const n = Math.min(MAX_MELT_SHAPES, m.count)
+    this.meltShapes.set(m.shapes.subarray(0, n * MELT_FLOATS))
+    gl.uniform4fv(this.u(p, 'uMelt'), this.meltShapes)
+    gl.uniform1i(this.u(p, 'uMeltCount'), n)
+    gl.uniform4f(this.u(p, 'uPool'), m.pool?.depth ?? 0, m.pool?.heat ?? 0, m.pool?.swell ?? 0, m.pool ? 1 : 0)
+    const radii = new Float32Array(MELT_RADII)
+    for (let i = 0; i < MELT_RADII; i++) radii[i] = m.container.radii[Math.min(i, m.container.radii.length - 1)] ?? 0
+    gl.uniform1fv(this.u(p, 'uRadii'), radii)
+    gl.uniform1f(this.u(p, 'uMeltHeight'), m.container.height)
+    gl.uniform1f(this.u(p, 'uMeltInset'), m.container.inset)
+    gl.uniform1f(this.u(p, 'uMeltTime'), m.time)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
   draw(width: number, height: number, origin: Vec3, b: Basis, unit: number, f: Finish, cell: readonly [number, number] = [0, 0], lighting?: Lighting) {
     const gl = this.gl, p = this.light
     // (soft clouds over pixel art want a canvas the size of the screen, as a screen style does)
@@ -2516,6 +2643,8 @@ export class SurfelView {
     this.thin = f.thin ?? [0, 0]
     this.surfels(width, height, origin, b, unit, depth, f.reach, { paintCell, persp })
     this.settle = 0
+    // a melt (melt.ts) is marched into the same buffers, behind what stands in front of it by the depth test
+    if (f.melt && f.melt.count + (f.melt.pool ? 1 : 0) > 0) this.drawMelt(f.melt, width, height, origin, b, unit, depth, persp, paintCell)
     const glass = f.glass && this.count > this.solid ? f.glass : undefined
     // the layers of glass drawn this frame, nearest first: each the nearest glass behind the one before
     const layers = [this.pane]

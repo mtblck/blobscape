@@ -455,6 +455,60 @@ export default [
     },
   },
   {
+    name: 'lava-lamp-next',
+    about: 'Lava Lamp on the new pixel renderer (?engine=new): the lamp and its wax drawn, one moment drawn twice alike, a later moment differs, blobs up after warming, another wax color changes the picture, axe',
+    entries: ['src/blobscape/LavaLampNext.tsx', 'src/blobscape/lavalamp/pixelLamp.ts', 'src/splat-engine/pixel/melt.ts'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      const c = await open('/experiments/lava-lamp/?engine=new&offscreen=1&detail=standard', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__lavaNext?.ready && !document.querySelector('[data-testid=lava-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`lava-lamp-next: never ready (status "${await p.getByTestId('lava-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      const look = (s) => p.evaluate((s) => {
+        const h = window.__lavaNext
+        h.frame(s)
+        const px = h.read(), colors = new Set()
+        let warm = 0
+        for (let i = 0; i < px.length; i += 4) {
+          if (px[i] > 150 && px[i] > px[i + 2] + 60) warm++
+          if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        }
+        const n = px.length / 4, w = h.wax()
+        window.__last = { w: n, h: 1, px }
+        return { colors: colors.size, warm: warm / n, blobs: w.blobs, events: w.events }
+      }, s)
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(20)
+      if (!(first.colors > 24 && first.warm > 0.01)) fails.push(`lava-lamp-next: the lamp looks blank ${JSON.stringify(first)}`)
+      else ok(`lava-lamp-next: the lamp and its wax drawn (${first.colors} colors, ${pct(first.warm)} warm pixels)`)
+      await keep('__once')
+      await look(20)
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`lava-lamp-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('lava-lamp-next: one moment drawn twice is the same picture')
+      const later = await look(35)
+      const moved = await differ('__once')
+      if (!(moved > 0.002)) fails.push(`lava-lamp-next: the wax did not move between 20 s and 35 s (${pct(moved)})`)
+      else ok(`lava-lamp-next: 15 s on the picture has moved (${pct(moved)} of pixels)`)
+      if (!(later.blobs >= 3)) fails.push(`lava-lamp-next: only ${later.blobs} blobs up after warming ${JSON.stringify(later.events)}`)
+      else ok(`lava-lamp-next: ${later.blobs} blobs up after warming (${later.events.buds} risen, ${later.events.merges} run together)`)
+      await p.screenshot({ path: join(shots, 'blobscape-lava-lamp-next.png') })
+      await keep('__red')
+      await p.evaluate(() => window.__lavaNext.color('acid'))
+      await p.waitForTimeout(300)
+      await look(35)
+      const recolored = await differ('__red')
+      if (!(recolored > 0.02)) fails.push(`lava-lamp-next: another wax color hardly changed the picture (${pct(recolored)})`)
+      else ok(`lava-lamp-next: acid green changes ${pct(recolored)} of pixels`)
+      if (await p.getByTestId('lava-next-failed').count()) fails.push(`lava-lamp-next: the failure line shows "${await p.getByTestId('lava-next-failed').innerText()}"`)
+      await axe(p, 'lava-lamp-next')
+      await c.ctx.close()
+    },
+  },
+  {
     name: 'creature-next',
     about: 'Splat Creatures on the new pixel renderer (?engine=new): the fox drawn as surfels, one moment twice is one picture, another moment of its move and another move change the picture, the frog bends its legs, axe',
     entries: ['src/blobscape/CreatureNext.tsx'],

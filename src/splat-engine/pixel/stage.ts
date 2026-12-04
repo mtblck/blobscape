@@ -6,6 +6,7 @@ import { basisOf, panned, perspectiveOf, projectView, sightOf, snapped, turnStep
 import type { Rgb } from '../../splat-core/pixel.ts'
 import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
+import type { PixelMelt } from './melt.ts'
 import type { ScreenLook } from './screens.ts'
 import { KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
@@ -379,6 +380,7 @@ export class PixelStage {
   private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
+  private melt: PixelMelt | undefined
   private clouds: PixelClouds | undefined
   private falling: PixelFalling | undefined
   private fallSim: { key: string; sim: Fall; rows: Float32Array; count: number; at: number | undefined } | undefined
@@ -620,6 +622,18 @@ export class PixelStage {
     // set every frame by what plays a scene: only a change asks for another frame
     if (was === haze || (was && haze && was.from === haze.from && was.to === haze.to && was.color.every((c, i) => c === haze.color[i]))) return
     this.haze = haze
+    this.dirty = true
+  }
+
+  /**
+   * A melt as it stands now (melt.ts: the wax of a lava lamp, any soft shapes joined smoothly), drawn by marching each
+   * art pixel's line of sight through its distance, so its surface is round to the pixel and changes every frame with
+   * nothing cut again. It is lit, tinted by glass in front of it and drawn in every style as any surface is, and its hot
+   * parts glow. Set it whenever it moves; kept until set again (`undefined` for none), whatever scene is on show.
+   */
+  setMelt(melt: PixelMelt | undefined) {
+    if (!melt && !this.melt) return
+    this.melt = melt
     this.dirty = true
   }
 
@@ -1085,7 +1099,7 @@ export class PixelStage {
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
-      persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      melt: this.melt, persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,
