@@ -1,3 +1,4 @@
+import { byStrength, deviceStarts } from '../shared/device.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
@@ -8,9 +9,9 @@ import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import { Swing } from '../splat-engine/swing.ts'
 import type { Skeleton } from '../splat-engine/rig.ts'
-import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PIXEL_STYLES, PixelStage, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { DEFAULT, ENTRIES, MAX_SEED, STILL, fromSpecies, monsterSpecies, newSeed, type CreatureCutJob, type Entry } from './creature/nextEntries.ts'
-import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 
 /**
  * Splat Creatures on the pixel renderer (`?engine=new`): the same creatures, cut into hard surfels that bend with all
@@ -43,20 +44,23 @@ export function CreatureNext() {
   const [look, setLook] = useState(() => entry.looks.find((l) => l.id === params.get('look'))?.id ?? entry.looks[0].id)
   // a phone starts on the lightest cut
   const [stepped, setStepped] = useState(false)
-  const [detail, setDetail] = useState(() => (coarse ? entry.details[0].value : entry.start))
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const startOf = (e: Entry) => byStrength(starts.detail, { high: e.details[e.details.length - 1].value, mid: e.start, low: e.details[0].value })
+  const [detail, setDetail] = useState(() => startOf(entry))
   const moves = useMemo(() => entry.moves(look), [entry, look])
   const [move, setMove] = useState(() => moves.find((m) => m.name === params.get('move'))?.name ?? moves[0]?.name ?? STILL)
   const [speed, setSpeed] = useState(1)
   const [loose, setLoose] = useState(true)
   // a still pufferfish's morphs, set by hand
   const [still, setStill] = useState<number[]>([0, 0, 0, 0])
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : 2 })
+  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : starts.px })
   const [motion, setMotion] = useState(0)
   const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
@@ -81,7 +85,7 @@ export function CreatureNext() {
     put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('palette', theme === 'none' ? undefined : theme)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [entry, look, move, moves, styleId, theme, styleValues])
 
@@ -166,7 +170,7 @@ export function CreatureNext() {
   useEffect(() => { if (offscreen) stage.current?.frame(stage.current.time); else stage.current?.invalidate() }, [still, offscreen])
 
   // the style and the finish: settings on the stage
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const style = useMemo(() => styleWith(plain, mine), [plain, mine])
   useEffect(() => {
     const st = stage.current
@@ -186,7 +190,7 @@ export function CreatureNext() {
     const ms = e.moves(e.looks[0].id)
     setMove(ms[0]?.name ?? STILL)
     // the detail kept nearest the one on show (by ratio)
-    setDetail((d) => (e.details.some((x) => x.value === d) ? d : coarse ? e.details[0].value : e.start))
+    setDetail((d) => (e.details.some((x) => x.value === d) ? d : startOf(e)))
     setPicked('')
   }
 

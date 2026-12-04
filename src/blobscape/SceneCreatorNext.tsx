@@ -1,3 +1,4 @@
+import { byStrength, deviceStarts, deviceSummary } from '../shared/device.ts'
 import type React from 'react'
 import { densityOf, heldSpacing, overPhone } from './diorama/phoneBudget.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -30,8 +31,8 @@ import { isLink, linkFor, readLink } from './creator/link.ts'
 import { PACKS, packAdded } from './creator/packs.ts'
 import { clock, lampAdded, lampChanged, lampLights, lampRemoved, lit, liveSkyColors, overheadPicked, rgbOf, sunNow, weatherPicked, windPicked } from './creator/lighting.ts'
 import { MAX_PROJECT_LAMPS, PlacedPoser, SIZE_RANGE, compileProject, projectDark, type ProjectLight, type SceneProject } from '../splat-engine/project.ts'
-import { PixelStage, eyeOf, joinPixelScenes, pixelStyle, placePixelScene, styleWith, type JoinedScene, type PixelPlayer, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { PixelStage, eyeOf, joinPixelScenes, placePixelScene, styleWith, type JoinedScene, type PixelPlayer, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { PALETTES } from './diorama/scene.ts'
 import { CARDS, added, cardsFound, groundOf, heightAt, joinedRoom, landSwapped, liftOn, spanOf, whyNot } from './creator/adding.ts'
 import { arrowWay, begin, copied, did, moved, onGround, redo, removed, sized, stepFor, turned, undo, wrapTurn, type History } from './creator/arrange.ts'
@@ -145,7 +146,10 @@ export function SceneCreatorNext() {
   const project = hist?.now
   const shown = useMemo(() => shownOf(opened.kind === 'project' && project ? { ...opened, project } : opened), [opened, project])
   const cp = shown.cp
-  const [detail, setDetail] = useState<string>(coarse ? 'standard' : 'fine')
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const deviceLine = useMemo(deviceSummary, [])
+  const [detail, setDetail] = useState<string>(() => byStrength(starts.detail, { high: 'fine', mid: 'fine', low: 'standard' }))
   // on a touchscreen a heavy scene is cut only as fine as the phone holds (diorama/phoneBudget.ts): once every piece's
   // cut is counted and they pass the budget together, all are cut again at a spacing that fits
   const [held, setHeld] = useState(0)
@@ -156,7 +160,7 @@ export function SceneCreatorNext() {
   const landKey = JSON.stringify(project?.land ?? null)
   useEffect(() => { setHeld(0) }, [landKey])
   // how it is drawn (the shared Style panel's values), kept with the scene on the shelf
-  const [look, setLook] = useState<KeptLook>(() => ({ ...KEPT_LOOK, style: pixelStyle(params.get('style')).id, palette: paletteAsked(params.get('palette')) }))
+  const [look, setLook] = useState<KeptLook>(() => ({ ...KEPT_LOOK, size: starts.px, style: startingStyle(params.get('style')).id, palette: paletteAsked(params.get('palette')) }))
   const style = look.style, size = look.size
   const lookWith = <K extends keyof KeptLook>(k: K) => (v: KeptLook[K]) => setLook((l) => ({ ...l, [k]: v }))
   const [zoom, setZoom] = useState(1)
@@ -456,7 +460,7 @@ export function SceneCreatorNext() {
   }, [hour, cp, project?.light, style, sunDraft])
 
   // the style, its settings, the pixel size and stop motion (held still where the device asks for less motion)
-  const styled = useMemo(() => styleWith(pixelStyle(look.style), look.values[look.style]), [look.style, look.values])
+  const styled = useMemo(() => styleWith(startingStyle(look.style), look.values[look.style]), [look.style, look.values])
   useEffect(() => {
     const st = stage.current
     if (!st) return
@@ -1359,6 +1363,7 @@ export function SceneCreatorNext() {
                     {held > 0 && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-next-detail-held">This scene is too heavy for a phone at this detail, so it is drawn as fine as a phone holds.</p>}
                     {coarse && !held && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="creator-next-detail-hint">Fine can be slow on a phone, or fail.</p>}
                   </Field>
+                  <p className="text-xs text-ink-faint" data-testid="creator-next-device">{deviceLine}</p>
                   <ViewButtons stage={stage} zoomBy={gestures.zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 </div>
               </div>

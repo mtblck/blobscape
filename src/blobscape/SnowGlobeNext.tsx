@@ -1,3 +1,4 @@
+import { byStrength, deviceStarts } from '../shared/device.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
 import { Button, Field, Select, Toggle } from '../shared/ui.tsx'
@@ -7,11 +8,11 @@ import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import { ResetViewButton, ViewButtons, useViewGestures, type DragKind } from './diorama/viewGestures.tsx'
 import { PHONE_STEPPED, densityOf, heldSpacing, overPhone } from './diorama/phoneBudget.ts'
-import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { TimeControls } from './styles/SceneControls.tsx'
 import { TIMES, type TimeId } from '../splat-engine/timeOfDay.ts'
 import { SkyEase } from '../splat-engine/skyRecipes.ts'
-import { PIXEL_STYLES, PixelStage, pixelPlayerFor, pixelStyle, pixelStyleSettings, playableScene, settingFromText, settingText, styleWith, type LooseActor, type PixelGlassLook, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PIXEL_STYLES, PixelStage, pixelPlayerFor, pixelStyleSettings, playableScene, settingFromText, settingText, styleWith, type LooseActor, type PixelGlassLook, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { GLOBE_SCENES } from './globe/globeScene.ts'
 import { GLOBE_DETAILS, type GlobeCutDone, type GlobeCutJob, type GlobeDetail } from './globe/pixelGlobe.ts'
 import { Flurry } from './globe/flurry.ts'
@@ -91,18 +92,20 @@ export function SnowGlobeNext() {
   const offscreen = params.get('offscreen') === '1'
   const [scene, setScene] = useState(() => one(GLOBE_SCENES, params.get('scene')) ?? GLOBE_SCENES[0].id)
   const [time, setTime] = useState<TimeId | undefined>(() => one(TIMES, params.get('time')))
-  const [detail, setDetail] = useState<GlobeDetail>(() => one(GLOBE_DETAILS, params.get('detail')) ?? (coarse ? 'standard' : 'fine'))
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const [detail, setDetail] = useState<GlobeDetail>(() => one(GLOBE_DETAILS, params.get('detail')) ?? byStrength(starts.detail, { high: 'finest', mid: 'fine', low: 'standard' }))
   const [stepped, setStepped] = useState(false)
   // a phone's picture has fewer art pixels for the same dome, so it starts with fewer flakes
   const [amount, setAmount] = useState(() => one(AMOUNTS, params.get('snow')) ?? (coarse ? 'flurry' : 'snow'))
   const [glass, setGlass] = useState(() => params.get('glass') !== '0')
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [size, setSize] = useState(2)
+  const [size, setSize] = useState(starts.px)
   const [motion, setMotion] = useState(0)
   const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
@@ -150,7 +153,7 @@ export function SnowGlobeNext() {
     put('style', styleId === PIXEL_STYLES[0].id ? undefined : styleId); put('palette', theme === 'none' ? undefined : theme)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [scene, time, amount, glass, styleId, theme, styleValues])
 
@@ -292,7 +295,7 @@ export function SnowGlobeNext() {
   }, [snowKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style, with the scene's own sun and shade laid under the style's light
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const style = useMemo(() => styleWith(plain, mine), [plain, mine])
   const layLight = useRef(() => {})
   layLight.current = () => {

@@ -1,3 +1,4 @@
+import { byStrength, deviceStarts } from '../shared/device.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
@@ -7,8 +8,8 @@ import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { href } from './routes.ts'
 import type { Orbit } from '../splat-core/view.ts'
-import { DEFAULT_PIXEL_LOOK, PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { DEFAULT_PIXEL_LOOK, PIXEL_STYLES, PixelStage, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { LAMP_STYLES, type WaxColor } from './lavalamp/lamp.ts'
 import { LAMP_COLORS, LampWax, glassPaint, glassRows, lampLamps, waxMelt, type LampCutJob, type WaxShapes } from './lavalamp/pixelLamp.ts'
 import type { FromLampWax, ToLampWax } from './lavalamp/pixelWax.worker.ts'
@@ -80,14 +81,16 @@ export function LavaLampNext() {
   const [on, setOn] = useState(params.get('bulb') !== '0')
   const [glass, setGlass] = useState(params.get('glass') !== '0')
   const [stepped, setStepped] = useState(false)
-  const [detail, setDetail] = useState<DetailId>(() => DETAILS.find((d) => d.id === params.get('detail'))?.id ?? (coarse ? 'standard' : 'fine'))
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const [detail, setDetail] = useState<DetailId>(() => DETAILS.find((d) => d.id === params.get('detail'))?.id ?? byStrength(starts.detail, { high: 'finest', mid: 'fine', low: 'standard' }))
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : 2 })
+  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : starts.px })
   const [motion, setMotion] = useState(0)
   const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
@@ -124,7 +127,7 @@ export function LavaLampNext() {
     put('px', size === 2 ? undefined : String(size))
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [colorId, baseId, knobs, on, glass, styleId, theme, styleValues, size])
 
@@ -234,7 +237,7 @@ export function LavaLampNext() {
   }, [colorId, on, knobs]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style and the finish, with the room's dim light laid under the style's own; the glass shown or not
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const style = useMemo(() => styleWith(plain, mine), [plain, mine])
   useEffect(() => {
     const st = stage.current

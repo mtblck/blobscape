@@ -1,3 +1,4 @@
+import { byStrength, deviceStarts } from '../shared/device.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PHONE_STEPPED, overPhone } from './diorama/phoneBudget.ts'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
@@ -8,8 +9,8 @@ import { href } from './routes.ts'
 import { Stick } from './Stick.tsx'
 import { detailAsked, labelNames, writeDetail } from '../shared/detail.ts'
 import { ZOOMS } from './diorama/viewGestures.tsx'
-import { PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { PIXEL_STYLES, PixelStage, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { Forest } from './forest/forest.ts'
 import { SEASONS, type Season } from './forest/plants.ts'
 import { AIR, MIST_FAR, MIST_NEAR, type Input } from './forest/world.ts'
@@ -79,18 +80,20 @@ export function ForestNext() {
   const [season, setSeason] = useState<Season>(() => SEASONS.find((s) => s.id === params.get('season'))?.id ?? 'summer')
   const [look, setLook] = useState(() => LOOKS.find((l) => l.id === params.get('look'))?.id ?? 'forest')
   const [stepped, setStepped] = useState(false)
-  const [detail, setDetail] = useState(() => detailAsked(DETAIL, labelNames)?.id ?? (coarse ? 0.35 : 1))
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const [detail, setDetail] = useState(() => detailAsked(DETAIL, labelNames)?.id ?? byStrength(starts.detail, { high: 2, mid: 1, low: 0.35 }))
   // under reduced motion the forest stands grown and still; both can be turned back on
   const [sprout, setSprout] = useState(!calm)
   const [wind, setWind] = useState(calm ? 0 : 1)
   const [seed, setSeed] = useState(1)
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [size, setSize] = useState(2)
+  const [size, setSize] = useState(starts.px)
   const [motion, setMotion] = useState(0)
   const [theme, setTheme] = useState(() => paletteAsked(params.get('palette')))
   const [themeBy, setThemeBy] = useState(1)
@@ -128,7 +131,7 @@ export function ForestNext() {
     put('camera', camera === 'flat' ? undefined : camera)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [season, look, styleId, theme, styleValues, camera])
 
@@ -251,7 +254,7 @@ export function ForestNext() {
   }, [height, zoom, ready, camera]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // the style and the finish: settings on the stage
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const style = useMemo(() => styleWith(plain, mine), [plain, mine])
   useEffect(() => {
     const st = stage.current

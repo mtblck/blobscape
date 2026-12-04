@@ -1,5 +1,6 @@
 import { Button, Field, Select, Slider, Toggle } from '../../shared/ui.tsx'
 import { PALETTES } from '../diorama/scene.ts'
+import { deviceStarts } from '../../shared/device.ts'
 import { pixelSettingStart, pixelStyle, pixelStyleSettings, type PixelSetting, type PixelSettingValue, type PixelStyle, type PixelStyleValues } from '../../splat-engine/pixel/index.ts'
 
 /**
@@ -22,6 +23,21 @@ export const PIXEL_STYLE_GROUPS: { label: string; ids: string[] }[] = [
 export const MOTIONS = [0, 12, 8, 6]
 /** The pixel sizes offered. */
 export const PIXEL_SIZES = [1, 2, 3, 4]
+
+const started = new Map<string, PixelStyle>()
+/**
+ * A style as it starts on this device: the engine's style (`pixelStyle`) with Blocks' block size the device's own
+ * (device.ts `deviceStarts`), so the pages, Back to how it starts and the address all agree on where it starts. The
+ * same object each time for one id, so a page's memos hold.
+ */
+export function startingStyle(id: string | null | undefined): PixelStyle {
+  const s = pixelStyle(id), had = started.get(s.id)
+  if (had) return had
+  const blocks = s.look?.blocks
+  const out = blocks ? { ...s, look: { ...s.look, blocks: { ...blocks, size: deviceStarts().blocks } } } : s
+  started.set(s.id, out)
+  return out
+}
 
 /** A palette's colors by its id, for `PixelStage.setPalette` (nothing for Full color or an id not known). */
 export const paletteColors = (id: string): [number, number, number][] | undefined => PALETTES.find((x) => x.id === id)?.colors as [number, number, number][] | undefined
@@ -59,7 +75,7 @@ export interface PixelStyleControlsProps {
 const pct = (v: number) => `${Math.round(v * 100)}%`
 
 export function PixelStyleControls(p: PixelStyleControlsProps) {
-  const plain = pixelStyle(p.styleId), mine = p.values[p.styleId]
+  const plain = startingStyle(p.styleId), mine = p.values[p.styleId]
   const setOne = (at: string, v: PixelSettingValue) => p.onValues({ ...p.values, [p.styleId]: { ...p.values[p.styleId], [at]: v } })
   const groups = PIXEL_STYLE_GROUPS.map((g) => ({
     label: g.label,

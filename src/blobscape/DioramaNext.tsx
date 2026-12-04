@@ -1,3 +1,4 @@
+import { byStrength, deviceStarts, deviceSummary } from '../shared/device.ts'
 import { OPEN } from '../splat-engine/setting.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LoadingMark } from '../shared/BlobLoader.tsx'
@@ -26,8 +27,8 @@ import type { Skeleton } from '../splat-engine/rig.ts'
 import type { ScenePlayer } from '../splat-engine/scenePlayer.ts'
 import { SKY_EFFECTS, skyEffectAsked, type SkyEffectId } from '../splat-engine/skyEffects.ts'
 import { CLOUD_COVERS, SkyEase, WEATHERS, WINDS, gloomy, isClear, skyState, type CloudId, type WeatherId, type WindId } from '../splat-engine/skyRecipes.ts'
-import { DEFAULT_PIXEL_LIGHT, PIXEL_STYLES, PixelStage, backdropOf, pixelPlayerFor, pixelStyle, pixelView, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
-import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
+import { DEFAULT_PIXEL_LIGHT, PIXEL_STYLES, PixelStage, backdropOf, pixelPlayerFor, pixelView, pixelStyleSettings, settingFromText, settingText, styleWith, type PixelPlayer, type PixelStyle, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
+import { MOTIONS, PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors, startingStyle } from './styles/PixelStyleControls.tsx'
 import { FRAMES_TO_FORGET, crashRemembered, forgetCrash, graphicsOff, lighterAddress, rememberCrash, sessionStore } from '../shared/crashMemory.ts'
 
 declare global {
@@ -89,15 +90,18 @@ export function DioramaNext() {
   // How it's made: the step on show (undefined when the tour is shut)
   const [tour, setTour] = useState<number>()
   const [model, setModel] = useState<{ shape: 'blocks' | 'smooth'; busy: boolean; note: string }>({ shape: 'blocks', busy: false, note: '' })
-  const [styleId, setStyleId] = useState(() => pixelStyle(params.get('style')).id)
+  const [styleId, setStyleId] = useState(() => startingStyle(params.get('style')).id)
   // what the visitor has changed in each style, by style and then by the setting's place in it (the address holds the style on show's)
   const [styleValues, setStyleValues] = useState<Record<string, PixelStyleValues>>(() => {
-    const of = pixelStyle(params.get('style')), got: PixelStyleValues = {}
+    const of = startingStyle(params.get('style')), got: PixelStyleValues = {}
     for (const s of pixelStyleSettings(of)) { const text = params.get(s.at), v = text === null ? undefined : settingFromText(s, text); if (v !== undefined) got[s.at] = v }
     return { [of.id]: got }
   })
-  const [detail, setDetail] = useState(() => one(DETAILS, params.get('detail')) ?? (coarse ? 'standard' : 'fine'))
-  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : 2 })
+  // where this device opens: its detail, pixel size and block size (shared/device.ts)
+  const starts = useMemo(deviceStarts, [])
+  const deviceLine = useMemo(deviceSummary, [])
+  const [detail, setDetail] = useState(() => one(DETAILS, params.get('detail')) ?? byStrength(starts.detail, { high: 'finest', mid: 'fine', low: 'standard' }))
+  const [size, setSize] = useState(() => { const v = Number(params.get('px')); return PIXEL_SIZES.includes(v) ? v : starts.px })
   // stop motion: the scene held on this many frames a second in any style (0 plays it smoothly)
   const [motion, setMotion] = useState(() => { const v = Number(params.get('motion')); return MOTIONS.includes(v) ? v : 0 })
   const [time, setTime] = useState<TimeId | undefined>(() => one(TIMES, params.get('time')))
@@ -180,7 +184,7 @@ export function DioramaNext() {
     put('sky', skyEffect ?? (diorama.skyEffect ? 'none' : undefined)); put('palette', theme === 'none' ? undefined : theme)
     for (const k of [...url.searchParams.keys()]) if (k.startsWith('look.') || k.startsWith('light.')) url.searchParams.delete(k)
     const mine = styleValues[styleId] ?? {}
-    for (const s of pixelStyleSettings(pixelStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
+    for (const s of pixelStyleSettings(startingStyle(styleId))) if (mine[s.at] !== undefined) url.searchParams.set(s.at, settingText(s, mine[s.at]))
     history.replaceState(null, '', url)
   }, [which, styleId, timeNow, motion, weather, clouds, wind, skyEffect, theme, styleValues, transition])
 
@@ -287,7 +291,7 @@ export function DioramaNext() {
   }, [shownId, weathered, overhead, skyEffect, space])
 
   // the style, the light and the finish: settings on the stage
-  const plain = pixelStyle(styleId), mine = styleValues[styleId]
+  const plain = startingStyle(styleId), mine = styleValues[styleId]
   const styled = useMemo(() => styleWith(plain, mine), [plain, mine])
   // How it's made lays a step's own settings over the stage in place of the style, and hands the style back at the end
   const style = useMemo(() => (tour === undefined ? styled : MADE[tour].style(styled)), [styled, tour])
@@ -672,6 +676,7 @@ export function DioramaNext() {
                   {coarse && held && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-held">This scene is too heavy for a phone at this detail, so it is drawn as fine as a phone holds.</p>}
                   {coarse && !held && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-hint">Fine and Finest can be slow on a phone, or fail.</p>}
                 </Field>
+                <p className="text-xs text-ink-faint" data-testid="diorama-next-device">{deviceLine}</p>
                 <ViewButtons stage={stage} zoomBy={zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
                 <Toggle label="Play" checked={playing} onChange={setPlaying} />
                 <div className="grid gap-1.5">

@@ -4,6 +4,8 @@
  * is handed in; every read and write is wrapped, since storage can be missing or refused.
  */
 
+import { stepDown } from './device.ts'
+
 /** Where the failure happened, and what was on show then. */
 export interface Crash {
   page: string
@@ -26,6 +28,8 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined
 
 export function rememberCrash(store: Store, crash: Crash) {
   try { store?.setItem(CRASH_KEY, JSON.stringify(crash)) } catch { /* nothing kept */ }
+  // and the device starts a class lighter from now on (device.ts)
+  stepDown()
 }
 
 /** The failure remembered for `page`, if there is one. */
