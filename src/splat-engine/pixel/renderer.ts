@@ -3,7 +3,7 @@ import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, ty
 import { FLAG, KIND, MAX_IDS, MAX_PIXEL_MORPH_TARGETS, MAX_STAND_INS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
 import { PAINT_GLSL, PAINT_WIDTH, type PaintTable } from './paint.ts'
-import { MELT_GLSL, MELT_FLOATS, MELT_RADII, MAX_MELT_SHAPES, type PixelMelt } from './melt.ts'
+import { MELT_GLSL, MELT_FLOATS, MELT_RADII, MELT_WOBBLE, MAX_MELT_SHAPES, type PixelMelt } from './melt.ts'
 import { CAUSTIC_LEAST, CAUSTIC_MOST, CAUSTIC_REFLECT } from '../caustics.ts'
 import { MAX_STRETCH } from '../rig.ts'
 import { RUSTLE_BEAT, RUSTLE_BEATS, RUSTLE_UP, RUSTLE_WAY } from '../rustle.ts'
@@ -994,7 +994,7 @@ const MELT_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
 uniform vec3 uRight, uUp, uFwd, uOrigin, uMeltAt, uCool, uHot;
-uniform float uUnit, uDepth, uMeltGlow, uCore, uFlatPaint, uMark, uMarkSize, uPart;
+uniform float uUnit, uDepth, uMeltGlow, uCore, uShine, uRim, uFlatPaint, uMark, uMarkSize, uPart;
 uniform vec2 uHalf;
 ${VIEW_GLSL}
 ${MELT_GLSL}
@@ -1045,9 +1045,9 @@ void main() {
   float hot = clamp(heat * (0.3 + 0.8 * core) + 0.16 * (1. - clamp(p.y / uMeltHeight, 0., 1.)) + 0.12 * max(-n.y, 0.), 0., 1.);
   if (uFlatPaint > 0.5) hot = floor(hot * 3. + 0.5) / 3.;
   vec3 c = mix(uCool, uHot, smoothstep(0., 1., hot));
-  c = mix(c, min(uHot * 1.12 + 0.1, vec3(1.)), 0.45 * core * core * hot * (1. - uFlatPaint));
+  c = mix(c, min(uHot * 1.12 + 0.1, vec3(1.)), uShine * core * core * hot * (1. - uFlatPaint));
   // seen at a slant its skin is thin and cooler, so its edge darkens round the hot middle: it reads as round
-  c *= mix(1., mix(0.7, 1., sqrt(max(dot(n, -dir), 0.))), 1. - uFlatPaint);
+  c *= mix(1., mix(1. - uRim, 1., sqrt(max(dot(n, -dir), 0.))), 1. - uFlatPaint);
   float along = hit / L;
   gl_FragDepth = along * uDepth * 0.5 + 0.5;
   oPaint = vec4(c, clamp(uMeltGlow * hot * core * core, 0., 1.));
@@ -2579,6 +2579,9 @@ export class SurfelView {
     gl.uniform3fv(this.u(p, 'uHot'), m.hot)
     gl.uniform1f(this.u(p, 'uMeltGlow'), m.glow)
     gl.uniform1f(this.u(p, 'uCore'), Math.max(1e-4, m.core))
+    gl.uniform1f(this.u(p, 'uShine'), m.shine ?? 0.45)
+    gl.uniform1f(this.u(p, 'uRim'), m.rim ?? 0.3)
+    gl.uniform1f(this.u(p, 'uWobble'), m.wobble ?? MELT_WOBBLE)
     gl.uniform1f(this.u(p, 'uFlatPaint'), this.flat ? 1 : 0)
     gl.uniform1f(this.u(p, 'uMark'), paintCell > 0 ? this.mark.kind : 0)
     gl.uniform1f(this.u(p, 'uMarkSize'), Math.max(this.mark.size * paintCell, 1e-6))

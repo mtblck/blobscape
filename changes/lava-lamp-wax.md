@@ -1,0 +1,1 @@
+Lava Lamp's new version moves like a real lamp: a pool on the bottom sends up thick columns that pinch off into big blobs, which rise, rest under the cap, sink as pears and fuse with whatever they meet.

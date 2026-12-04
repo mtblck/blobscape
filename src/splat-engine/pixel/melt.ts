@@ -12,8 +12,9 @@
  *   tube (kind 1):      one end xyz, kind | the other end xyz, its radius at the first |
  *                       its radius at the second, how far its join reaches, its heat, 0
  *
- * Every shape is joined to those before it by a smooth minimum over its own reach (the pool first), and the whole is
- * kept inside an upright container (a radius a height, `container`).
+ * Every shape is joined to those before it by a smooth minimum over its own reach (the pool first; a cubic one, so the
+ * surface's curvature runs on smoothly across a join and no band of light shows where the join starts), and the whole
+ * is kept inside an upright container (a radius a height, `container`).
  */
 
 type Vec3 = [number, number, number]
@@ -51,12 +52,18 @@ export interface PixelMelt {
   time: number
   /** The part number its pixels carry, for the lines drawn between things. Left out, one no scene uses. */
   part?: number
+  /** How deep its skin's wobble runs, as a share of a shape's radius across. Left out, `MELT_WOBBLE`. */
+  wobble?: number
+  /** How far its hot core whitens it where a line of sight runs through it thickly, 0 to 1. Left out, 0.45. */
+  shine?: number
+  /** How much darker it is where its skin is seen at a slant, 0 to 1. Left out, 0.3. */
+  rim?: number
 }
 
 const smin = (a: number, b: number, k: number) => {
   if (k <= 0) return Math.min(a, b)
   const h = Math.max(k - Math.abs(a - b), 0) / k
-  return Math.min(a, b) - h * h * k * 0.25
+  return Math.min(a, b) - h * h * h * k * (1 / 6)
 }
 
 /** The container's radius at a height over its floor. */
@@ -88,7 +95,7 @@ export function meltDistance(m: PixelMelt, x: number, y: number, z: number): { d
       const k0 = Math.hypot(l / ra, q / rc), k1 = Math.hypot(l / (ra * ra), q / (rc * rc))
       e = k1 > 1e-12 ? (k0 * (k0 - 1)) / k1 : -Math.min(ra, rc)
       const w = s[o + 11]
-      e += rc * MELT_WOBBLE * Math.sin(px * 40 + w) * Math.sin(py * 33 - w * 0.7) * Math.sin(pz * 37 + w * 1.3)
+      e += rc * (m.wobble ?? MELT_WOBBLE) * Math.sin(px * 40 + w) * Math.sin(py * 33 - w * 0.7) * Math.sin(pz * 37 + w * 1.3)
     } else {
       const bx = s[o + 4] - s[o], by = s[o + 5] - s[o + 1], bz = s[o + 6] - s[o + 2], len2 = bx * bx + by * by + bz * bz
       const t = len2 > 0 ? Math.max(0, Math.min(1, (px * bx + py * by + pz * bz) / len2)) : 0
@@ -107,7 +114,7 @@ uniform vec4 uMelt[${MAX_MELT_SHAPES * 3}];
 uniform int uMeltCount;
 uniform vec4 uPool;
 uniform float uRadii[${MELT_RADII}];
-uniform float uMeltHeight, uMeltInset, uMeltTime;
+uniform float uMeltHeight, uMeltInset, uMeltTime, uWobble;
 float gHeat;
 float meltRadius(float y) {
   float u = clamp(y / uMeltHeight, 0., 1.) * ${(MELT_RADII - 1).toFixed(1)};
@@ -119,7 +126,7 @@ float meltRadius(float y) {
 float smin(float a, float b, float k) {
   if (k <= 0.) return min(a, b);
   float h = max(k - abs(a - b), 0.) / k;
-  return min(a, b) - h * h * k * 0.25;
+  return min(a, b) - h * h * h * k * (1. / 6.);
 }
 float meltAt(vec3 p) {
   float d = 1e9, best = 1e9;
@@ -141,7 +148,7 @@ float meltAt(vec3 p) {
       float s = length(q - l * b.xyz);
       float k0 = length(vec2(l / b.w, s / c.x)), k1 = length(vec2(l / (b.w * b.w), s / (c.x * c.x)));
       e = k1 > 1e-12 ? k0 * (k0 - 1.) / k1 : -min(b.w, c.x);
-      e += c.x * ${MELT_WOBBLE} * sin(q.x * 40. + c.w) * sin(q.y * 33. - c.w * 0.7) * sin(q.z * 37. + c.w * 1.3);
+      e += c.x * uWobble * sin(q.x * 40. + c.w) * sin(q.y * 33. - c.w * 0.7) * sin(q.z * 37. + c.w * 1.3);
     } else {
       vec3 ba = b.xyz - a.xyz;
       float len2 = dot(ba, ba), t = len2 > 0. ? clamp(dot(q, ba) / len2, 0., 1.) : 0.;

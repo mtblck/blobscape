@@ -1,32 +1,38 @@
 /**
  * The lava lamp on the pixel renderer (pure, tested): the base and cap cut crisp with the glass as a hollow shell of
- * real glass tinted by the liquid (`cutLamp`), and the wax as a melt (`waxShapes`, `waxMelt`): the same shapes
- * surface.ts asks distances of, handed to the stage as ellipsoids and tubes it marches a pixel at a time, so the wax is
- * round to the pixel, hot at its core and glowing, with nothing cut again as it moves.
+ * real glass tinted by the liquid (`cutLamp`), and the wax as a melt (`waxShapes`, `waxMelt`): waxFlow.ts's masses,
+ * columns and waists handed to the stage as ellipsoids and tubes it marches a pixel at a time, so the wax is round to
+ * the pixel, opaque and lit, with nothing cut again as it moves.
  */
 import { buildVoxels, lathe, type VoxelPart } from '../../splat-engine/voxel.ts'
 import type { CompiledScene } from '../../splat-engine/sceneDoc.ts'
-import { MAX_MELT_SHAPES, MELT_FLOATS, MELT_RADII, cutPixelScene, type PixelLamp, type PixelMelt, type PixelScene } from '../../splat-engine/pixel/index.ts'
-import { GLASS_FLOOR, GLASS_HEIGHT, GLASS_THICK, LAMP_STYLES, VESSEL, glassRadius, type LampStyle, type WaxColor } from './lamp.ts'
-import { waxParts } from './surface.ts'
-import { VISCOUS, Wax, radiiOf, type WaxKnobs } from './wax.ts'
+import { MELT_RADII, cutPixelScene, type PixelLamp, type PixelMelt, type PixelScene } from '../../splat-engine/pixel/index.ts'
+import { GLASS_FLOOR, GLASS_HEIGHT, GLASS_THICK, LAMP_STYLES, VESSEL, WAX_COLORS, glassRadius, type LampStyle, type WaxColor } from './lamp.ts'
+import type { WaxKnobs } from './wax.ts'
+import { WaxFlow } from './waxFlow.ts'
 
 type Vec3 = [number, number, number]
 
 /** How far in from the glass the wax stops, and how wide its joins between touching blobs are (the surface's cell). */
 export const WAX_INSET = 0.004, WAX_CELL = 0.006
-/** A blob drawn out past `TEAR_FROM` trails a tail, this many of its lengths longer for each unit it is drawn out further. */
-const TEAR_FROM = 1.15, TEAR_LONG = 1.6
-/** How much of its own light the hottest wax gives. */
-export const WAX_GLOW = 0.62
-/** How thick a line of sight through the wax must be to see its hot core. */
-export const WAX_CORE = 0.07
+/** How much of its own light the hottest wax gives: a little, over the bulb. Opaque wax is lit, it does not shine. */
+export const WAX_GLOW = 0.16
+/** How much the warmest masses light the liquid round them: a little, they are lit wax, not lamps. */
+const WAX_LIGHT = 0.35
+/** How thick a line of sight through the wax must be to see its core, how far that core whitens it, and how much darker its skin is at a slant. */
+export const WAX_CORE = 0.12, WAX_SHINE = 0.08, WAX_RIM = 0.22
+/** How deep the wax's skin wobbles (a share of a shape's radius): barely, its shapes are smooth. */
+export const WAX_WOBBLE = 0.018
+/** How hot the pool is drawn (brightest, over the bulb), and how much its top swells. */
+const POOL_HEAT_SHOWN = 0.75, POOL_SWELL = 0.04
 /** How far the glass reaches in from its inside radius, so the shell is two or more cells thick. */
 const GLASS_IN = 0.004
 /** How much of what is behind the glass shows through it, and how much it mirrors. */
 export const GLASS_SEE = 0.82, GLASS_MIRROR = 0.2
 /** How much the liquid glows, at the bottom (over the bulb) and the top, as a share at full heat. */
 const LIQUID_LOW = 0.12, LIQUID_TOP = 0.025
+/** How much darker the liquid is at the top of the glass than at the bottom, where the bulb lights it. */
+const LIQUID_DARKER = 0.35
 
 /** The glass: a hollow shell round the inside of the glass, closed at the bottom, as one lathe. */
 export function glassShell(): VoxelPart['shape'] {
@@ -67,12 +73,12 @@ export function glassRows(scene: PixelScene): { rows: Int32Array; height: Float3
   return { rows, height }
 }
 
-/** The glass's colors and glow: the liquid's tint, glowing low down over the bulb and less up the glass, by the bulb's heat (0 off). */
+/** The glass's colors and glow: the liquid's tint, darker toward the top, glowing low down over the bulb and less up the glass, by the bulb's heat (0 off). */
 export function glassPaint(height: Float32Array, liquid: Vec3, bulb: number): { colors: Float32Array; glow: Float32Array } {
   const colors = new Float32Array(height.length * 3), glow = new Float32Array(height.length)
   for (let k = 0; k < height.length; k++) {
-    colors.set(liquid, k * 3)
-    const u = height[k]
+    const u = height[k], dark = 1 - LIQUID_DARKER * u
+    colors.set([liquid[0] * dark, liquid[1] * dark, liquid[2] * dark], k * 3)
     glow[k] = bulb * (LIQUID_TOP + (LIQUID_LOW - LIQUID_TOP) * Math.exp(-u * 3.2))
   }
   return { colors, glow }
@@ -83,10 +89,11 @@ export interface WaxShapes {
   shapes: Float32Array
   count: number
   pool: { depth: number; heat: number; swell: number }
-  /** Where the hottest big blobs are and how hot, for lamps that follow them (x, y, z, heat, size), up to two. */
+  /** Where the hottest big masses are and how hot, for lamps that follow them (x, y, z, heat, size), up to two. */
   hot: Float32Array
+  /** How many masses are up in the liquid (not counting a column still joined to the pool). */
   blobs: number
-  events: Wax['events']
+  events: WaxFlow['events']
   time: number
 }
 
@@ -94,32 +101,12 @@ export interface WaxShapes {
 export const heatOf = (temp: number) => Math.max(0, Math.min(1, (temp - 0.3) / 0.6))
 
 /** The wax as shapes for the stage's melt, at a moment of the page's clock (the skin's wobble). */
-export function waxShapes(wax: Wax, seconds: number, cell = WAX_CELL): WaxShapes {
-  const parts = waxParts(wax, seconds, cell)
-  const shapes = new Float32Array(MAX_MELT_SHAPES * MELT_FLOATS)
-  let count = 0
-  // blobs first (each is its own body), then the necks and tails that join them, as many as there is room for
-  const order = [...parts.filter((p) => p.kind === 'blob'), ...parts.filter((p) => p.kind !== 'blob')]
-  for (const p of order) {
-    if (count >= MAX_MELT_SHAPES) break
-    const o = count++ * MELT_FLOATS
-    if (p.kind === 'blob') shapes.set([p.c[0], p.c[1], p.c[2], 0, p.u[0], p.u[1], p.u[2], p.along, p.across, p.k, heatOf(p.temp), p.seed], o)
-    else shapes.set([p.a[0], p.a[1], p.a[2], 1, p.b[0], p.b[1], p.b[2], p.ra, p.rb, p.k, heatOf(p.temp), 0], o)
-  }
-  // a blob drawn out by its speed trails a tail behind it, narrowing away from its body: a teardrop, not an egg
-  for (const b of wax.blobs) {
-    if (count >= MAX_MELT_SHAPES) break
-    const speed = Math.hypot(b.vx, b.vy, b.vz)
-    if (b.into !== undefined || b.grow > 0 || b.stretch < TEAR_FROM || speed < 1e-4) continue
-    const [along, across] = radiiOf(b), ux = b.vx / speed, uy = b.vy / speed, uz = b.vz / speed
-    const reach = along * (0.4 + TEAR_LONG * (b.stretch - TEAR_FROM)), from = along * 0.3
-    const a: Vec3 = [b.x - ux * from, b.y - uy * from, b.z - uz * from], e: Vec3 = [b.x - ux * (from + reach), b.y - uy * (from + reach), b.z - uz * (from + reach)]
-    shapes.set([a[0], a[1], a[2], 1, e[0], e[1], e[2], across * 0.72, across * 0.16, across * 0.7, heatOf(b.temp) * 0.9, 0], count++ * MELT_FLOATS)
-  }
+export function waxShapes(wax: WaxFlow, seconds: number): WaxShapes {
+  const { shapes, count } = wax.shapes(seconds)
   const hot = new Float32Array(10)
-  const big = wax.blobs.filter((b) => b.into === undefined).sort((a, b) => b.vol * heatOf(b.temp) - a.vol * heatOf(a.temp)).slice(0, 2)
+  const big = wax.masses.filter((b) => b.into === undefined).sort((a, b) => b.vol * heatOf(b.temp) - a.vol * heatOf(a.temp)).slice(0, 2)
   big.forEach((b, i) => hot.set([b.x, b.y, b.z, heatOf(b.temp), Math.cbrt(b.vol)], i * 5))
-  return { shapes, count, pool: { depth: wax.pool.depth, heat: heatOf(wax.pool.temp), swell: 0.08 }, hot, blobs: wax.blobs.length, events: { ...wax.events }, time: wax.time }
+  return { shapes, count, pool: { depth: wax.pool.depth, heat: POOL_HEAT_SHOWN, swell: POOL_SWELL }, hot, blobs: wax.afloat(), events: { ...wax.events }, time: wax.time }
 }
 
 const RADII = Float32Array.from({ length: MELT_RADII }, (_, i) => glassRadius((i / (MELT_RADII - 1)) * GLASS_HEIGHT))
@@ -129,7 +116,7 @@ export function waxMelt(f: WaxShapes, color: WaxColor, seconds: number): PixelMe
   return {
     at: [0, GLASS_FLOOR, 0], shapes: f.shapes, count: f.count, pool: f.pool,
     container: { height: GLASS_HEIGHT, radii: RADII, inset: WAX_INSET },
-    cool: color.cool, hot: color.hot, glow: WAX_GLOW, core: WAX_CORE, time: seconds, part: 4000,
+    cool: color.cool, hot: color.hot, glow: WAX_GLOW, core: WAX_CORE, shine: WAX_SHINE, rim: WAX_RIM, wobble: WAX_WOBBLE, time: seconds, part: 4000,
   }
 }
 
@@ -142,21 +129,23 @@ export function lampLamps(style: LampStyle, heat: number, on: boolean, f: WaxSha
   const lin = (c: Vec3, s: number): Vec3 => [c[0] ** 2.2 * s, c[1] ** 2.2 * s, c[2] ** 2.2 * s]
   const out: PixelLamp[] = [
     { position: [0, GLASS_FLOOR + 0.012, 0], color: lin(b, k * 1.4), range: 0.32 },
-    { position: [0, GLASS_FLOOR + GLASS_HEIGHT * 0.45, 0], color: lin(b, k * 0.35), range: 0.4 },
+    // the liquid carries the bulb's light up the glass, so wax high up is lit nearly as well as wax low down
+    { position: [0, GLASS_FLOOR + GLASS_HEIGHT * 0.45, 0], color: lin(b, k * 0.8), range: 0.55 },
+    { position: [0, GLASS_FLOOR + GLASS_HEIGHT * 0.82, 0], color: lin(b, k * 0.45), range: 0.4 },
   ]
   if (f) for (let i = 0; i < 2; i++) {
     const o = i * 5, h = f.hot[o + 3], size = f.hot[o + 4]
     if (size <= 0 || h <= 0.05) continue
-    out.push({ position: [f.hot[o], f.hot[o + 1] + GLASS_FLOOR, f.hot[o + 2]], color: lin(color.hot, (0.4 + 0.6 * (on ? 1 : 0.5)) * h * Math.min(1.5, size * 14)), range: 0.08 + size * 0.6 })
+    out.push({ position: [f.hot[o], f.hot[o + 1] + GLASS_FLOOR, f.hot[o + 2]], color: lin(color.hot, WAX_LIGHT * (0.4 + 0.6 * (on ? 1 : 0.5)) * h * Math.min(1.5, size * 14)), range: 0.08 + size * 0.6 })
   }
   return out
 }
 
-/** The lamp's wax as the pixel renderer's page runs it: the creeping tuning (`VISCOUS`), already `warm` seconds on, moved by the page's seconds. */
+/** The lamp's wax as the pixel renderer's page runs it (waxFlow.ts), already `warm` seconds on, moved by the page's seconds. */
 export class LampWax {
-  readonly wax: Wax
+  readonly wax: WaxFlow
   constructor(seed: number, knobs: WaxKnobs, warm: number) {
-    this.wax = new Wax(VESSEL, 0.12, seed, VISCOUS)
+    this.wax = new WaxFlow(VESSEL, seed)
     this.wax.knobs = { ...knobs }
     this.wax.run(warm)
   }
@@ -168,5 +157,14 @@ export class LampWax {
 
 /** Asks the lamp's cut worker (pixelLamp.worker.ts) for a base, a liquid and a spacing. */
 export interface LampCutJob { id: number; base: string; liquid: Vec3; spacing: number }
+/**
+ * The colors the pixel renderer's lamp offers: green wax in clear blue first (the classic lamp's, and the reference's),
+ * then the blob page's.
+ */
+export const LAMP_COLORS: WaxColor[] = [
+  { id: 'classic', label: 'Green in blue', cool: [0.12, 0.78, 0.04], hot: [0.6, 1, 0.12], liquid: [0.14, 0.5, 0.98] },
+  ...WAX_COLORS,
+]
+
 /** A base by id (the first if none is). */
 export const lampStyle = (id: string) => LAMP_STYLES.find((s) => s.id === id) ?? LAMP_STYLES[0]

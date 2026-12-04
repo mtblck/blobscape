@@ -1,85 +1,84 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { meltDistance } from '../../splat-engine/pixel/index.ts'
-import { LAMP_STYLES, WAX_COLORS, glassRadius, GLASS_HEIGHT, VESSEL } from './lamp.ts'
-import { waxDistance, waxParts } from './surface.ts'
-import { VISCOUS, WAX_TICK, Wax, radiiOf } from './wax.ts'
-import { cutLamp, glassRows, waxMelt, waxShapes, WAX_CELL } from './pixelLamp.ts'
+import { LAMP_STYLES, VESSEL } from './lamp.ts'
+import { WaxFlow, FLOW_TICK } from './waxFlow.ts'
+import { measureFlow, type FlowMeasures } from './flowMeasure.ts'
+import { LAMP_COLORS, cutLamp, glassRows, waxMelt, waxShapes } from './pixelLamp.ts'
 
-// one creeping lamp run two minutes past a warm start, shared by the tests that look at it: how many blobs are up,
-// how they move (no speed turned about quickly, no jolt), and how long any two touch without running together
-const wax = new Wax(VESSEL, 0.12, 7, VISCOUS)
-wax.run(30)
-const H = VESSEL.height
-const seen = { up: 0, looks: 0, drawn: 0, stretched: 0, most: 0, reversals: 0, jolt: 0, touch: 0 }
-const was = new Map<number, number[]>()
-const history = new Map<number, number[][]>()
-const touching = new Map<string, number>()
-for (let k = 0; k < 120 / WAX_TICK; k++) {
-  wax.step()
-  const t = wax.time
-  for (const b of wax.blobs) {
-    const p = was.get(b.id)
-    if (p && b.into === undefined) seen.jolt = Math.max(seen.jolt, Math.hypot(b.vx - p[0], b.vy - p[1], b.vz - p[2]) / WAX_TICK / H)
-    was.set(b.id, [b.vx, b.vy, b.vz])
-    // a quick turn about: going one way over a sixtieth of the glass a second, and the other way within half a second
-    const h = history.get(b.id) ?? []
-    h.push([t, b.vx, b.vy, b.vz])
-    while (h[0][0] < t - 0.5) h.shift()
-    history.set(b.id, h)
-    const quick = 0.015 * H
-    if (b.into === undefined && h.some((o) => (o[2] > quick && b.vy < -quick) || (o[2] < -quick && b.vy > quick) || o[1] * b.vx + o[3] * b.vz < -quick * quick)) seen.reversals++
-  }
-  const free = wax.blobs.filter((b) => b.into === undefined && b.grow <= 0), now = new Set<string>()
-  for (const a of free) for (const c of free) {
-    if (a.id >= c.id || Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) > (radiiOf(a)[1] + radiiOf(c)[1]) * 1.02) continue
-    const key = `${a.id}:${c.id}`, held = (touching.get(key) ?? 0) + WAX_TICK
-    now.add(key); touching.set(key, held); seen.touch = Math.max(seen.touch, held)
-  }
-  for (const key of [...touching.keys()]) if (!now.has(key)) touching.delete(key)
-  if (k % 30) continue
-  const up = wax.blobs.filter((b) => b.y > wax.pool.depth + radiiOf(b)[1] * 0.5)
-  seen.up += up.length; seen.looks++; seen.most = Math.max(seen.most, up.length)
-  for (const b of up) { seen.drawn++; if (b.stretch > 1.4) seen.stretched++ }
-}
+// three lamps run three minutes each past a warm start, shared by the tests that look at them
+const SEEDS = [3, 7, 11]
+const runs: { wax: WaxFlow; seen: FlowMeasures }[] = SEEDS.map((seed) => {
+  const wax = new WaxFlow(VESSEL, seed)
+  wax.run(30)
+  return { wax, seen: measureFlow(wax, 180) }
+})
+const say = (f: (s: FlowMeasures) => number) => runs.map((r) => f(r.seen).toFixed(2)).join(', ')
 
-test('the creeping wax keeps three to six blobs up, buds, splits, runs together and lands', () => {
-  const mean = seen.up / seen.looks
-  assert.ok(mean >= 3 && mean <= 6.5 && seen.most <= 10, `${mean.toFixed(2)} blobs up on average, at most ${seen.most}`)
-  assert.ok(seen.stretched / seen.drawn > 0.3, `${((seen.stretched / seen.drawn) * 100).toFixed(0)}% drawn out`)
-  const e = wax.events
-  assert.ok(e.buds > 10 && e.merges > 10 && e.landed > 3 && e.splits > 2, JSON.stringify(e))
-  assert.ok(Math.abs(wax.volume() - wax.total) < wax.total * 1e-9, 'the wax keeps its volume')
+test('a few big masses are up, over a pool that always lies on the bottom', () => {
+  for (const { seen } of runs) {
+    if (!(seen.afloat >= 0.7 && seen.afloat <= 2.2 && seen.most <= 4)) assert.fail(`masses up on average ${say((s) => s.afloat)}, at most ${say((s) => s.most)}`)
+    if (!(seen.pool > 0.35 && seen.pool < 0.75)) assert.fail(`the pool's share ${say((s) => s.pool)}`)
+    if (!(seen.empty < 0.2)) assert.fail(`nothing up ${say((s) => s.empty)} of the time`)
+    if (!(seen.biggest > 0.2 && seen.biggest < 0.62)) assert.fail(`the biggest mass held ${say((s) => s.biggest)} of the wax`)
+  }
 })
 
-test('the creeping wax never turns about quickly or jolts, and nothing stays pressed against another', () => {
-  assert.equal(seen.reversals, 0, 'a blob turned about within half a second')
-  assert.ok(seen.jolt < 0.5, `a blob's speed changed by ${seen.jolt.toFixed(2)} glass heights a second squared`)
-  assert.ok(seen.touch < 8, `two blobs touched for ${seen.touch.toFixed(1)} s without running together or parting`)
+test('columns pinch off, masses join, run together, part again and sink back', () => {
+  for (const { wax } of runs) {
+    const e = wax.events
+    if (!(e.buds >= 8 && e.joins >= 8 && e.merges >= 4 && e.parts >= 2 && e.landed >= 6)) assert.fail(JSON.stringify(e))
+  }
 })
 
-test('the same seed gives the same creeping lamp', () => {
-  const a = new Wax(VESSEL, 0.12, 3, VISCOUS), b = new Wax(VESSEL, 0.12, 3, VISCOUS)
-  a.run(20); b.run(20)
+test('masses that touch are joined at once, nothing turns about quickly or jolts, and the volume holds', () => {
+  for (const { seen } of runs) {
+    if (!(seen.unjoined <= 1.1)) assert.fail(`two masses touched unjoined for ${say((s) => s.unjoined)} s`)
+    if (seen.reversals !== 0) assert.fail(`quick turns about ${say((s) => s.reversals)}`)
+    if (!(seen.jolt <= 0.101)) assert.fail(`a speed changed by ${say((s) => s.jolt)} glass heights a second squared`)
+    if (!(seen.volume < 1e-9)) assert.fail(`the volume strayed by ${say((s) => s.volume)}`)
+  }
+})
+
+test('a column rises, necks only near the end and pinches; its head rises and rests under the cap', () => {
+  const wax = new WaxFlow(VESSEL, 5)
+  const H = VESSEL.height
+  let column: number | undefined, thickAtHalf = 0, rose = 0, top = 0
+  for (let k = 0; k < 60 / FLOW_TICK; k++) {
+    wax.step()
+    const c = column === undefined ? wax.masses.find((m) => m.foot) : wax.byId(column)
+    if (!c) continue
+    column = c.id
+    if (c.foot) {
+      const share = (c.y - wax.pool.depth) / c.foot.pinch
+      if (share > 0.45 && share < 0.55) thickAtHalf = wax.neckRadius(c) / wax.radii(c)[1]
+      rose = wax.time
+    } else top = Math.max(top, c.y / H)
+  }
+  assert.ok(thickAtHalf > 0.6, `the neck halfway up was ${thickAtHalf.toFixed(2)} of the head's width`)
+  assert.ok(rose > 0 && top > 0.82, `the head reached ${top.toFixed(2)} of the glass`)
+})
+
+test('the same seed gives the same lamp', () => {
+  const a = new WaxFlow(VESSEL, 3), b = new WaxFlow(VESSEL, 3)
+  a.run(40); b.run(40)
   assert.deepEqual(a.events, b.events)
-  assert.deepEqual(a.blobs.map((x) => [x.x, x.y, x.z]), b.blobs.map((x) => [x.x, x.y, x.z]))
+  assert.deepEqual(a.masses.map((x) => [x.x, x.y, x.z, x.vol]), b.masses.map((x) => [x.x, x.y, x.z, x.vol]))
 })
 
-test("the melt's distance is the surface's, away from the skin", () => {
-  const t = 3.2, f = waxShapes(wax, t), m = waxMelt(f, WAX_COLORS[0], t), parts = waxParts(wax, t, WAX_CELL)
-  let asked = 0, agree = 0
-  for (let y = 0.01; y < GLASS_HEIGHT; y += 0.017) for (let x = -0.15; x <= 0.15; x += 0.019) for (let z = -0.15; z <= 0.15; z += 0.023) {
-    if (Math.hypot(x, z) > glassRadius(y) - 0.012) continue
-    const a = waxDistance(wax, parts, x, y, z, t, WAX_CELL), b = meltDistance(m, x, y, z).distance
-    if (Math.abs(a) < 0.006) continue
-    asked++
-    if (Math.sign(a) === Math.sign(b)) agree++
+test("the melt holds every mass's middle and nothing far outside", () => {
+  const { wax } = runs[0], t = 3.2, m = waxMelt(waxShapes(wax, t), LAMP_COLORS[0], t)
+  for (const q of wax.masses) {
+    if (q.into !== undefined || q.vol < wax.total * 0.02) continue
+    const d = meltDistance(m, q.x, q.y, q.z).distance
+    if (!(d < 0)) assert.fail(`mass ${q.id} at ${q.y.toFixed(3)} is outside the melt (${d})`)
   }
-  assert.ok(asked > 1000 && agree / asked > 0.99, `${agree} of ${asked} agree`)
+  assert.ok(meltDistance(m, 0, VESSEL.height * 0.999, 0).distance > -0.001 || wax.masses.some((q) => q.y > VESSEL.height * 0.7))
+  assert.ok(meltDistance(m, 0, wax.pool.depth * 0.5, 0).distance < 0, 'the pool is in the melt')
 })
 
 test('the lamp is cut with its glass after the solid surfels', () => {
-  const scene = cutLamp(LAMP_STYLES[0], WAX_COLORS[0].liquid, 0.012)
+  const scene = cutLamp(LAMP_STYLES[0], LAMP_COLORS[0].liquid, 0.012)
   assert.ok(scene.solid > 1000 && scene.count > scene.solid + 500, `${scene.solid} solid, ${scene.count - scene.solid} glass`)
   const g = glassRows(scene)
   for (const h of g.height) if (!(h >= 0 && h <= 1)) assert.fail(`glass at ${h}`)

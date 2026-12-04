@@ -9,18 +9,18 @@ import { href } from './routes.ts'
 import type { Orbit } from '../splat-core/view.ts'
 import { DEFAULT_PIXEL_LOOK, PIXEL_STYLES, PixelStage, pixelStyle, pixelStyleSettings, pixelView, settingFromText, settingText, styleWith, type PixelPlayer, type PixelScene, type PixelStyleValues, type Vec3 } from '../splat-engine/pixel/index.ts'
 import { PIXEL_SIZES, PixelStyleControls, calmScreen, paletteAsked, paletteColors } from './styles/PixelStyleControls.tsx'
-import { LAMP_STYLES, WAX_COLORS, type WaxColor } from './lavalamp/lamp.ts'
-import { LampWax, glassPaint, glassRows, lampLamps, waxMelt, type LampCutJob, type WaxShapes } from './lavalamp/pixelLamp.ts'
+import { LAMP_STYLES, type WaxColor } from './lavalamp/lamp.ts'
+import { LAMP_COLORS, LampWax, glassPaint, glassRows, lampLamps, waxMelt, type LampCutJob, type WaxShapes } from './lavalamp/pixelLamp.ts'
 import type { FromLampWax, ToLampWax } from './lavalamp/pixelWax.worker.ts'
 import type { WaxKnobs } from './lavalamp/wax.ts'
 
 /**
  * Lava Lamp on the pixel renderer (`?engine=new`): the base and cap cut crisp, the glass a hollow shell of real glass
  * tinted by the liquid and glowing low over the bulb, and the wax as a melt the stage marches a pixel at a time
- * (pixel/melt.ts): round to the pixel, hot at its core, glowing and lighting the liquid round it, with nothing cut again
- * as it moves. The wax is the same simulation as the page on the blob engine (LavaLamp.tsx, still the default), made
- * to creep (wax.ts `VISCOUS`): slow and heavy, rising up the middle and coming down the glass, running together where
- * blobs meet, drawn out into teardrops and necks.
+ * (pixel/melt.ts): round to the pixel, opaque and lit, warmest in the pool over the bulb, with nothing cut again
+ * as it moves. The wax is its own (lavalamp/waxFlow.ts): a few big masses that creep, born as columns out of the pool
+ * that neck and pinch off, rising as eggs, resting under the cap and coming down the middle as pears, joining at once
+ * where they meet.
  */
 
 declare global {
@@ -52,7 +52,7 @@ const ROOM: [Vec3, Vec3] = [[0.075, 0.07, 0.12], [0.2, 0.15, 0.2]]
 /** The room's light: dim, from the upper left, so the lamp's own light counts. */
 const ROOM_LIGHT = { sunTurn: 315, sunHeight: 40, sunPower: 0.32, skyLight: 0.32, lamps: 1.2, lampShadow: 1, corners: 0.45 }
 /** How much the glass shines: the bulb inside it glints off the far wall, which at full shine read as stripes. */
-const GLASS_SHINE = 0.45
+const GLASS_SHINE = 0.06
 /** How long the wax has been warming when the page opens, so blobs are already on their way. */
 const WARM = 40
 const START: Orbit = { target: [0, 0.74, 0], distance: 2.35, azimuth: 0, elevation: 8 }
@@ -67,7 +67,7 @@ export function LavaLampNext() {
   const calm = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
   const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, [])
   const offscreen = params.get('offscreen') === '1'
-  const [colorId, setColorId] = useState(() => WAX_COLORS.find((c) => c.id === params.get('wax'))?.id ?? WAX_COLORS[0].id)
+  const [colorId, setColorId] = useState(() => LAMP_COLORS.find((c) => c.id === params.get('wax'))?.id ?? LAMP_COLORS[0].id)
   const [baseId, setBaseId] = useState(() => LAMP_STYLES.find((s) => s.id === params.get('base'))?.id ?? LAMP_STYLES[0].id)
   const [knobs, setKnobs] = useState<WaxKnobs>(() => {
     const h = Number(params.get('heat')), p = Number(params.get('pace'))
@@ -96,7 +96,7 @@ export function LavaLampNext() {
   const [note, setNote] = useState('')
   const [line, setLine] = useState('')
   const [seconds, setSeconds] = useState(0)
-  const color = WAX_COLORS.find((c) => c.id === colorId)!
+  const color = LAMP_COLORS.find((c) => c.id === colorId)!
   const base = LAMP_STYLES.find((s) => s.id === baseId)!
 
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -201,7 +201,7 @@ export function LavaLampNext() {
     if (offscreen) st.frame(0)
     window.__lavaNext = {
       ready: true, stage: st, read: () => st.read(), wax: () => latest.current,
-      color: (id) => { if (WAX_COLORS.some((c) => c.id === id)) setColorId(id) },
+      color: (id) => { if (LAMP_COLORS.some((c) => c.id === id)) setColorId(id) },
       frame: (s) => {
         const run = local.current
         if (run) {
@@ -251,7 +251,7 @@ export function LavaLampNext() {
     const say = () => {
       const f = latest.current
       if (!f) return
-      setLine(`${f.blobs === 0 ? 'All the wax lies in the pool' : f.blobs === 1 ? 'One blob is up' : `${f.blobs} blobs are up`}; ${f.events.buds} risen, ${f.events.merges} run together, ${f.events.landed} sunk back so far.`)
+      setLine(`${f.blobs === 0 ? 'No wax is up' : f.blobs === 1 ? 'One blob is up' : `${f.blobs} blobs are up`}; ${f.events.buds} risen, ${f.events.joins} joined (${f.events.parts} parted again), ${f.events.landed} sunk back so far.`)
     }
     say()
     const id = setInterval(say, 1000)
@@ -267,8 +267,8 @@ export function LavaLampNext() {
       <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-2 pt-4 pb-6">
         <h1 ref={h1} tabIndex={-1} className="font-display text-4xl outline-none sm:text-5xl">Lava Lamp</h1>
         <p className="max-w-xl text-lg text-ink-muted">
-          Wax warms on the bottom of the glass until a bud of it swells up, stretches away from the pool and rises. At the
-          top it cools, sinks and runs back in. This is the new renderer, still being built; the page you know is{' '}
+          Wax warms on the bottom of the glass until a column of it swells up, necks and pinches off, and the head rises.
+          Under the cap it cools, then comes down the middle and runs back in, joining whatever it meets on the way. This is the new renderer, still being built; the page you know is{' '}
           <a href="/experiments/lava-lamp/" className="underline decoration-rule underline-offset-2 hover:text-accent">here</a>.
         </p>
       </header>
@@ -294,7 +294,7 @@ export function LavaLampNext() {
               <div className={TAB_SECTIONS}>
                 <div className="grid gap-3">
                   <Field label="Wax and liquid">
-                    <Select testId="lava-next-colors" value={colorId} onChange={setColorId} options={WAX_COLORS.map((c) => ({ id: c.id, label: c.label }))} />
+                    <Select testId="lava-next-colors" value={colorId} onChange={setColorId} options={LAMP_COLORS.map((c) => ({ id: c.id, label: c.label }))} />
                   </Field>
                   <Field label="Base and cap">
                     <Select testId="lava-next-bases" value={baseId} onChange={setBaseId} options={LAMP_STYLES.map((s) => ({ id: s.id, label: s.label }))} />

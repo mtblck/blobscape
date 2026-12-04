@@ -25204,7 +25204,7 @@
    "id": "pixel-melt",
    "title": "Melted shapes drawn by marching",
    "group": "pixel",
-   "doc": "A melt (pure): soft shapes joined smoothly into one surface that changes every frame, such as the wax of a lava lamp,\ndrawn by the pixel renderer by marching each art pixel's line of sight through its distance (renderer.ts\n`MELT_FRAG`), so it is round to the pixel with no surfels to cut again. It is written into the picture's buffers\nbefore the light, as any surface is: lit a pixel at a time, behind glass and tinted by it, and glowing where it is\nhot. `meltDistance` is the CPU twin of the shader's distance (change both).\n\nShapes are `MELT_FLOATS` numbers each, in the melt's own frame (`PixelMelt.at` is its origin in the scene):\n\n  ellipsoid (kind 0): middle xyz, kind | the way it is drawn out xyz (unit), its radius that way |\n                      its radius across, how far its join reaches, its heat (0 to 1), its wobble's phase\n  tube (kind 1):      one end xyz, kind | the other end xyz, its radius at the first |\n                      its radius at the second, how far its join reaches, its heat, 0\n\nEvery shape is joined to those before it by a smooth minimum over its own reach (the pool first), and the whole is\nkept inside an upright container (a radius a height, `container`).",
+   "doc": "A melt (pure): soft shapes joined smoothly into one surface that changes every frame, such as the wax of a lava lamp,\ndrawn by the pixel renderer by marching each art pixel's line of sight through its distance (renderer.ts\n`MELT_FRAG`), so it is round to the pixel with no surfels to cut again. It is written into the picture's buffers\nbefore the light, as any surface is: lit a pixel at a time, behind glass and tinted by it, and glowing where it is\nhot. `meltDistance` is the CPU twin of the shader's distance (change both).\n\nShapes are `MELT_FLOATS` numbers each, in the melt's own frame (`PixelMelt.at` is its origin in the scene):\n\n  ellipsoid (kind 0): middle xyz, kind | the way it is drawn out xyz (unit), its radius that way |\n                      its radius across, how far its join reaches, its heat (0 to 1), its wobble's phase\n  tube (kind 1):      one end xyz, kind | the other end xyz, its radius at the first |\n                      its radius at the second, how far its join reaches, its heat, 0\n\nEvery shape is joined to those before it by a smooth minimum over its own reach (the pool first; a cubic one, so the\nsurface's curvature runs on smoothly across a join and no band of light shows where the join starts), and the whole\nis kept inside an upright container (a radius a height, `container`).",
    "entries": [
     {
      "name": "MAX_MELT_SHAPES",
@@ -25291,6 +25291,24 @@
        "optional": true,
        "type": "number",
        "doc": "The part number its pixels carry, for the lines drawn between things. Left out, one no scene uses."
+      },
+      {
+       "name": "wobble",
+       "optional": true,
+       "type": "number",
+       "doc": "How deep its skin's wobble runs, as a share of a shape's radius across. Left out, `MELT_WOBBLE`."
+      },
+      {
+       "name": "shine",
+       "optional": true,
+       "type": "number",
+       "doc": "How far its hot core whitens it where a line of sight runs through it thickly, 0 to 1. Left out, 0.45."
+      },
+      {
+       "name": "rim",
+       "optional": true,
+       "type": "number",
+       "doc": "How much darker it is where its skin is seen at a slant, 0 to 1. Left out, 0.3."
       }
      ]
     },

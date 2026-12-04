@@ -456,10 +456,10 @@ export default [
   },
   {
     name: 'lava-lamp-next',
-    about: 'Lava Lamp on the new pixel renderer (?engine=new): the lamp and its wax drawn, one moment drawn twice alike, a later moment differs, blobs up after warming, another wax color changes the picture, axe',
-    entries: ['src/blobscape/LavaLampNext.tsx', 'src/blobscape/lavalamp/pixelLamp.ts', 'src/splat-engine/pixel/melt.ts'],
+    about: 'Lava Lamp on the new pixel renderer (?engine=new): the lamp and its wax drawn, one moment drawn twice alike, a later moment differs, columns risen and masses up after warming, another wax color changes the picture, axe',
+    entries: ['src/blobscape/LavaLampNext.tsx', 'src/blobscape/lavalamp/pixelLamp.ts', 'src/blobscape/lavalamp/waxFlow.ts', 'src/splat-engine/pixel/melt.ts'],
     async run({ shots, join, fails, ok, open, axe }) {
-      const c = await open('/experiments/lava-lamp/?engine=new&offscreen=1&detail=standard', { viewport: { width: 1280, height: 900 } })
+      const c = await open('/experiments/lava-lamp/?engine=new&offscreen=1&detail=standard&wax=lava', { viewport: { width: 1280, height: 900 } })
       const p = c.page
       const up = await p.waitForFunction(() => window.__lavaNext?.ready && !document.querySelector('[data-testid=lava-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
       if (!up) {
@@ -493,8 +493,8 @@ export default [
       const moved = await differ('__once')
       if (!(moved > 0.002)) fails.push(`lava-lamp-next: the wax did not move between 20 s and 35 s (${pct(moved)})`)
       else ok(`lava-lamp-next: 15 s on the picture has moved (${pct(moved)} of pixels)`)
-      if (!(later.blobs >= 3)) fails.push(`lava-lamp-next: only ${later.blobs} blobs up after warming ${JSON.stringify(later.events)}`)
-      else ok(`lava-lamp-next: ${later.blobs} blobs up after warming (${later.events.buds} risen, ${later.events.merges} run together)`)
+      if (!(later.blobs >= 1 && later.events.buds >= 3 && later.events.joins >= 1)) fails.push(`lava-lamp-next: ${later.blobs} masses up after warming ${JSON.stringify(later.events)}`)
+      else ok(`lava-lamp-next: ${later.blobs} masses up after warming (${later.events.buds} columns pinched off, ${later.events.joins} joins)`)
       await p.screenshot({ path: join(shots, 'blobscape-lava-lamp-next.png') })
       await keep('__red')
       await p.evaluate(() => window.__lavaNext.color('acid'))
