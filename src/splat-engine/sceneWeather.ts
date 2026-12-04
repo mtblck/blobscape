@@ -161,10 +161,13 @@ export class SceneWeather {
     this.square = { at: [tx, tz], half: radius }
     // on what moves too, riding the bone it lies on, where the scene says which that is
     const carried = d.lying && d.bones ? d.lying : undefined
+    const molten = !!pond && !!(pond.plan.lava || pond.plan.potion)
     this.cover = makeSnowCover(carried ?? ground, {
       bones: carried && d.bones,
       x: tx, z: tz, radius, top, bottom: ty - view.distance, spacing: Math.max(COVER_SPACING, radius / COVER_ACROSS), sun: d.sun,
-      dry: pond && ((x, y, z) => y <= pond.plan.level + 1e-3 && pond.plan.wet(x, z)),
+      // snow that falls on lava or a potion is gone; on water it lies once the water has frozen under it (`ice.ts`)
+      dry: pond && molten ? (x, y, z) => y <= pond.plan.level + 1e-3 && pond.water.wetAt(x, z) : undefined,
+      water: pond && !molten ? (x, y, z) => { const k = y <= pond.plan.level + 1e-3 ? pond.water.index(x, z) : -1; return k >= 0 && pond.water.wet[k] ? k : -1 } : undefined,
       // a fire melts the snow round it as it lands
       warm: warmthOf(d.lights ?? []),
     })
@@ -180,14 +183,18 @@ export class SceneWeather {
     if (this.cover.blobs.count) followSnow(this.cover, sk)
   }
 
-  /** Sets how deep the snow lying is, 0 to 1. Returns whether it changed by enough to send up again (`Stage.reshape(cover)`). */
-  pile(depth: number): boolean {
+  /**
+   * Sets how deep the snow lying is, 0 to 1, with the scene's ice where its water has any (`SceneWater.iceNow`): snow
+   * lies on water only where it has frozen. Returns whether it changed by enough to send up again (`Stage.reshape(cover)`).
+   */
+  pile(depth: number, ice?: { ice: ArrayLike<number>; version: number } | null): boolean {
     // a scene with nothing still to lie on (the sky islands all drift) has no cover on the stage to send up: handing
     // the stage one froze the isles a moment after they loaded (Matt, 2026-11-22)
     if (!this.cover.blobs.count) return false
     const was = this.cover.depth
-    if (Math.abs(depth - (Number.isNaN(was) ? -1 : was)) < PILE_STEP && depth !== 0 && depth !== 1) return false
-    return pileSnow(this.cover, depth)
+    const refrozen = !!this.cover.over && (ice ? ice.version : -1) !== this.cover.iced
+    if (!refrozen && Math.abs(depth - (Number.isNaN(was) ? -1 : was)) < PILE_STEP && depth !== 0 && depth !== 1) return false
+    return pileSnow(this.cover, depth, ice)
   }
 
   /**

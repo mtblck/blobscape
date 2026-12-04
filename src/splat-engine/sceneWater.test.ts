@@ -267,3 +267,47 @@ test('wind raises waves by levels, worked out a slice at a time as at once, and 
   const start = rough(w, 3, 0), end = rough(w, 3, scene.loop - 1e-6)
   assert.ok(start.every((x, k) => Math.abs(x - end[k]) < 1e-4))
 })
+
+test('water freezes under snow: waves and foam die on the ice, a float lies still, and it thaws back to the same water', () => {
+  const scene = compileScene(swell())
+  const w = new SceneWater(scene, { fps: 12, warm: 1 })
+  const most = () => { let m = 0; for (let t = 0; t < scene.loop; t += 0.5) { w.set(t); for (const h of w.water.h) m = Math.max(m, Math.abs(h)) } return m }
+  const open = most()
+  assert.equal(w.iceNow, null, 'no ice is made until snow falls')
+  assert.ok(!w.freeze(0, 5), 'and none with no snow')
+  assert.equal(w.iceNow, null)
+  w.set(1.5)
+  const before = Float32Array.from(w.water.h)
+  // a little while of heavy snow: ice at the banks, open water in the middle, waves smaller but there
+  w.freeze(1, 6)
+  const ice = w.iceNow!
+  assert.ok(ice.share > 0.02 && ice.share < 0.9, `after 6 s ${ice.share} of it is ice`)
+  let rim = 0, mid = 0
+  for (let k = 0; k < ice.ice.length; k++) if (ice.shore[k]) rim = Math.max(rim, ice.ice[k])
+  mid = w.iceAt(0, 0)
+  assert.ok(rim > 0.9 && mid < 0.1, `rim ${rim}, middle ${mid}`)
+  // frozen for good (all at once, as off screen): the water lies still and the boat with it
+  w.freeze(1, Infinity)
+  assert.ok(ice.share > 0.95, `${ice.share} frozen`)
+  const iced = most()
+  assert.ok(iced < open * 0.05, `waves of ${open} are ${iced} under ice`)
+  const sk = new Skeleton(scene.bones), boat = scene.bones.findIndex((b) => b.name === 'boat')
+  let lo = Infinity, hi = -Infinity
+  for (let t = 0; t < scene.loop; t += 0.25) { scene.pose(sk, t); w.ride(sk, t); const y = sk.offset[boat * 3 + 1]; lo = Math.min(lo, y); hi = Math.max(hi, y) }
+  assert.ok(hi - lo < 0.0005, `the boat still rides ${(hi - lo) * 1000} mm`)
+  // the snow stops: it thaws, and the water is what it was
+  for (let i = 0; i < 400 && w.freeze(0, 1); i++);
+  assert.equal(ice.share, 0)
+  w.set(1.5)
+  for (let k = 0; k < before.length; k++) if (Math.abs(w.water.h[k] - before[k]) > 1e-9) assert.fail(`cell ${k} is not as it was`)
+})
+
+test('lava never freezes', () => {
+  const doc = pond()
+  const lava: SceneDoc = { ...doc, air: undefined, water: undefined, lava: { from: doc.water!.from, to: doc.water!.to, level: doc.water!.level, cell: 0.06 } }
+  assert.deepEqual(checkScene(lava), [])
+  const w = new SceneWater(compileScene(lava), { fps: 6, warm: 0 })
+  assert.equal(w.ice, null)
+  assert.ok(!w.freeze(1, Infinity))
+  assert.equal(w.iceNow, null)
+})

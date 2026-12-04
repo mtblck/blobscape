@@ -236,6 +236,10 @@ export interface WaterInfo {
   bodies: { bone: number; at: [number, number, number]; r: number }[]
   /** The lamps' light thrown back off the ripples onto what stands round the water (`WaterDoc.caustics`): how strong, and how far from the water it reaches. Left out, none. */
   glints?: { strength: number; reach: number }
+  /** How deep the water is where foam lies along its banks (`WaterDoc.shore`), in place of the look's own. Left out, the look's. */
+  shore?: number
+  /** How many times the look's mirror the surface mirrors, and how many times as far it looks along the mirrored line (`WaterDoc.mirror`). Left out, 1 and 1. */
+  mirror?: { strength: number; reach: number }
   /**
    * Where the pool is not water but lava or a potion (`WaterPlan.lava`, `WaterPlan.potion`): its surface is drawn opaque,
    * a pixel at a time, from the field handed in each frame (a lava's glow a cell, or a potion's dye, froth and swell),
@@ -273,47 +277,78 @@ export const LOOSE_FROM = 0.03
  * them is given back; `out` must have room for every blob.
  */
 export function looseSurfels(a: LooseActor, out: Float32Array, at = 0): number {
-  const { center, scale, quat, color, opacity } = a.blobs, m = a.skeleton.matrix, { joints, weights } = a.skin
-  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))), grow = a.grow ?? 1
-  for (let i = 0; i < a.blobs.count; i++) {
-    if (opacity[i] < LOOSE_FROM) continue
+  for (let i = 0; i < a.blobs.count; i++) if (looseOne(a, i, out, at * SURFEL_FLOATS)) at++
+  return at
+}
+
+/**
+ * Loose blobs `from` to `to` of an actor, each in a record of its own: blob `i` is always record `at + i`, hidden (on
+ * the bone sized to nothing) where it is not drawn just now. So the blobs one bone carries can be written again by
+ * themselves when that bone moves (snow lying on something that drives by), without reading the whole actor afresh.
+ * `only` picks the blobs written (their numbers); left out, every one from `from` to `to`. Gives back how many are drawn.
+ */
+export function looseSlots(a: LooseActor, out: Float32Array, at = 0, only?: ArrayLike<number>): number {
+  let shown = 0
+  const n = only ? only.length : a.blobs.count
+  for (let k = 0; k < n; k++) {
+    const i = only ? only[k] : k, o = (at + i) * SURFEL_FLOATS
+    if (looseOne(a, i, out, o)) shown++
+    else out[o + 3] = packBones(1, 1, 1)
+  }
+  return shown
+}
+
+/** Each blob's heaviest bone: the one that carries it as a loose thing. */
+export function looseBones(a: LooseActor): Uint16Array {
+  const { joints, weights } = a.skin, out = new Uint16Array(a.blobs.count)
+  for (let i = 0; i < out.length; i++) {
     let first = 0
     for (let k = 1; k < 4; k++) if (weights[i * 4 + k] > weights[i * 4 + first]) first = k
-    const b = joints[i * 4 + first] * 16
-    // a bone sized to nothing hides what it carries
-    if (m[b] * m[b] + m[b + 1] * m[b + 1] + m[b + 2] * m[b + 2] < 1e-10) continue
-    const x = quat[i * 4], y = quat[i * 4 + 1], z = quat[i * 4 + 2], w = quat[i * 4 + 3]
-    const cols = [
-      [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
-      [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
-      [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
-    ]
-    const s = [scale[i * 3] * grow, scale[i * 3 + 1] * grow, scale[i * 3 + 2] * grow]
-    // sized to nothing (snow not lying yet): the renderer would draw anything under a pixel as one whole pixel
-    if (Math.max(s[0], s[1], s[2]) < 1e-6 * grow) continue
-    const thin = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
-    let u = (thin + 1) % 3, v = (thin + 2) % 3
-    if (s[v] > s[u]) [u, v] = [v, u]
-    const o = at * SURFEL_FLOATS, cx = center[i * 3], cy = center[i * 3 + 1], cz = center[i * 3 + 2]
-    for (let k = 0; k < 3; k++) {
-      out[o + k] = m[b + k] * cx + m[b + 4 + k] * cy + m[b + 8 + k] * cz + m[b + 12 + k]
-      out[o + 4 + k] = (m[b + k] * cols[u][0] + m[b + 4 + k] * cols[u][1] + m[b + 8 + k] * cols[u][2]) * s[u]
-      out[o + 8 + k] = (m[b + k] * cols[v][0] + m[b + 4 + k] * cols[v][1] + m[b + 8 + k] * cols[v][2]) * s[v]
-    }
-    out[o + 3] = packBones(0, 0, 1)
-    out[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
-    out[o + 11] = 0
-    out[o + 12] = packKind(KIND.surface, 0)
-    const glow = (a.glow?.[i] ?? 0) / 255
-    // the light it gives goes by how bright it is itself: a lava pool's dark crust glows to keep its color and lights
-    // nothing, while the cracks in it shine (all of it shining alike, the pool read as bright red water: Matt, 2026-12-02)
-    const bright = Math.min(1, Math.max(color[i * 3], color[i * 3 + 1], color[i * 3 + 2]))
-    out[o + 13] = a.weather || a.lies ? 0 : glow * bright * bright
-    out[o + 14] = Math.min(1, opacity[i])
-    out[o + 15] = glow
-    at++
+    out[i] = joints[i * 4 + first]
   }
-  return at
+  return out
+}
+
+/** Writes blob `i` of a loose actor as the record at float `o` of `out`, where its bone stands now. False, and nothing written, where it is not drawn. */
+function looseOne(a: LooseActor, i: number, out: Float32Array, o: number): boolean {
+  const { center, scale, quat, color, opacity } = a.blobs, m = a.skeleton.matrix, { joints, weights } = a.skin
+  const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))), grow = a.grow ?? 1
+  if (opacity[i] < LOOSE_FROM) return false
+  let first = 0
+  for (let k = 1; k < 4; k++) if (weights[i * 4 + k] > weights[i * 4 + first]) first = k
+  const b = joints[i * 4 + first] * 16
+  // a bone sized to nothing hides what it carries
+  if (m[b] * m[b] + m[b + 1] * m[b + 1] + m[b + 2] * m[b + 2] < 1e-10) return false
+  const x = quat[i * 4], y = quat[i * 4 + 1], z = quat[i * 4 + 2], w = quat[i * 4 + 3]
+  const cols = [
+    [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+    [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+    [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
+  ]
+  const s = [scale[i * 3] * grow, scale[i * 3 + 1] * grow, scale[i * 3 + 2] * grow]
+  // sized to nothing (snow not lying yet): the renderer would draw anything under a pixel as one whole pixel
+  if (Math.max(s[0], s[1], s[2]) < 1e-6 * grow) return false
+  const thin = s[0] <= s[1] && s[0] <= s[2] ? 0 : s[1] <= s[2] ? 1 : 2
+  let u = (thin + 1) % 3, v = (thin + 2) % 3
+  if (s[v] > s[u]) [u, v] = [v, u]
+  const cx = center[i * 3], cy = center[i * 3 + 1], cz = center[i * 3 + 2]
+  for (let k = 0; k < 3; k++) {
+    out[o + k] = m[b + k] * cx + m[b + 4 + k] * cy + m[b + 8 + k] * cz + m[b + 12 + k]
+    out[o + 4 + k] = (m[b + k] * cols[u][0] + m[b + 4 + k] * cols[u][1] + m[b + 8 + k] * cols[u][2]) * s[u]
+    out[o + 8 + k] = (m[b + k] * cols[v][0] + m[b + 4 + k] * cols[v][1] + m[b + 8 + k] * cols[v][2]) * s[v]
+  }
+  out[o + 3] = packBones(0, 0, 1)
+  out[o + 7] = packColor(byte(color[i * 3]), byte(color[i * 3 + 1]), byte(color[i * 3 + 2]))
+  out[o + 11] = 0
+  out[o + 12] = packKind(KIND.surface, 0)
+  const glow = (a.glow?.[i] ?? 0) / 255
+  // the light it gives goes by how bright it is itself: a lava pool's dark crust glows to keep its color and lights
+  // nothing, while the cracks in it shine (all of it shining alike, the pool read as bright red water: Matt, 2026-12-02)
+  const bright = Math.min(1, Math.max(color[i * 3], color[i * 3 + 1], color[i * 3 + 2]))
+  out[o + 13] = a.weather || a.lies ? 0 : glow * bright * bright
+  out[o + 14] = Math.min(1, opacity[i])
+  out[o + 15] = glow
+  return true
 }
 
 /** The most stand-ins a scene keeps for its moving things (`fitStandIns`). */

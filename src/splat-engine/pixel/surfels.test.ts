@@ -4,7 +4,7 @@ import { Blobs } from '../../splat-core/blobs.ts'
 import { Skeleton } from '../rig.ts'
 import type { Built } from '../body.ts'
 import { FLAG, KIND, SURFEL_FLOATS, distanceField, packBones, packColor, packIds, packKind, surfelsOf } from './surfels.ts'
-import { looseSurfels as loose_ } from './surfels.ts'
+import { looseBones, looseSlots, looseSurfels as loose_ } from './surfels.ts'
 
 function built(list: { center: number[]; scale: number[]; quat: number[]; color: number[]; opacity: number; joints: number[]; weights: number[] }[]): Built {
   const blobs = new Blobs(list.length)
@@ -101,4 +101,27 @@ test('loose things are written where their bones stand, and what a bone has size
   // weather glows only to keep its color
   loose_({ blobs, skin, skeleton: { matrix }, glow: [255, 0, 0], weather: true }, out)
   assert.equal(out[13], 0); assert.equal(out[15], 1)
+})
+
+test('what lies has a record a blob, so the blobs of one bone can be written again alone', () => {
+  const blobs = { count: 3, center: [1, 0, 0, 0, 2, 0, 0, 0, 3], scale: [0.1, 0.2, 0.01, 0.1, 0.1, 0.01, 0.1, 0.1, 0.01], quat: [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1], color: [1, 0, 0, 0, 1, 0, 0, 0, 1], opacity: [1, 1, 1] }
+  const skin = { joints: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], weights: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0] }
+  const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+  // bone 1 sized to nothing
+  const matrix = [...id, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+  const a = { blobs, skin, skeleton: { matrix }, lies: true }
+  assert.deepEqual([...looseBones(a)], [0, 1, 0])
+  const out = new Float32Array(5 * SURFEL_FLOATS)
+  // from the second record on: each blob keeps its own, shown or not
+  assert.equal(looseSlots(a, out, 1), 2)
+  assert.deepEqual([out[16], out[17], out[18]], [1, 0, 0])
+  assert.equal(out[2 * 16 + 3], packBones(1, 1, 1))
+  assert.deepEqual([out[3 * 16], out[3 * 16 + 1], out[3 * 16 + 2]], [0, 0, 3])
+  // bone 1 comes out and moves: only its blob is written again, in its own record
+  matrix.splice(16, 16, ...id, 5, 0, 0, 1)
+  const before = out.slice()
+  looseSlots(a, out, 1, [1])
+  assert.deepEqual([out[2 * 16], out[2 * 16 + 1], out[2 * 16 + 2]], [5, 2, 0])
+  assert.notEqual(out[2 * 16 + 3], packBones(1, 1, 1))
+  for (const r of [0, 1, 3, 4]) assert.deepEqual(out.subarray(r * 16, r * 16 + 16), before.subarray(r * 16, r * 16 + 16))
 })

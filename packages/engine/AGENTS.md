@@ -266,7 +266,11 @@ const moves: MoveDoc[] = [
 `flicker` (`by` a share, a whole number of `times`), go round a `circle`, ride a `bone`, shine only `during` part of
 the loop, or follow a fire (`fire: 0` names the first of `fires`). A light that stays put can cast baked
 `shadows: true`; `clear` is the open room round it that never shades it (0.15 left out; smaller inside a lantern's
-box). A light a bone carries cannot have `shadows`.
+box). A light a bone carries cannot have `shadows`. A light with `cone: { toward, angle, soft?, air? }` shines one way only (a
+street lamp, a headlight): `toward` is the way its middle points, `angle` the degrees from its middle to its edge (5 to
+85), `soft` the outer share the light fades over (0.35 left out), `air` how much the air in the cone shows of it (1
+left out, 0 for none). The pixel renderer draws the cone, on surfaces and in the air; the blob renderer lights all
+round.
 
 Say when everything that gives light is lit, with `lit`:
 
@@ -321,6 +325,8 @@ most one pool: `water`, `lava` or `potion`.
   must be at least 4 cells each way and at most 40,000 cells. `bodies` (at most 12) push water aside as their bone
   moves, `floats` (at most 12) ride the surface on their bone, `swells` (at most 4) roll in from the open sea, `foam`
   (0 to 4) gathers where waves strike. Rain specks with `land` ring it where they come down.
+  Water freezes by itself under snow (ice grows in from the banks, shallow water first; snow then lies on it;
+  a warm light keeps a hole open), so write nothing for it.
 - `lava`: the same box as water, run slow and thick: rock wells up at `vents` (1 to 6), cools to a crust and bubbles.
 - `potion`: a round pool `{ at: [x, z], r, level }` that is stirred and bubbles. A prop may carry one.
 - `fires` (at most 10): `{ at, r }`, the middle and radius of the bed of fuel; `height` (from `r` to 12 `r`), `sparks`

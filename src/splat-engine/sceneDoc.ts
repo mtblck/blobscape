@@ -3,7 +3,7 @@ import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
 import { MAX_PALETTE_SIZE, darkest, heatPace, type PixelLook, type Rgb } from '../splat-core/pixel.ts'
-import type { PointLight } from './engine.ts'
+import type { LightCone, PointLight } from './engine.ts'
 import { axisAngle, mulQ, Skeleton, type Bone } from './rig.ts'
 import { INK_MARKS, LETTERS, MAX_LAMPS, PAINTED, blend, box, many, lathe, letterGrid, pixelText, sweep, cone, cut, cylinder, displace, ellipsoid, roof, sphere, torus, union, type LooseBlob, type Shape, type VoxelPart, type VoxelSpec } from './voxel.ts'
 import { PUFFS } from './poke.ts'
@@ -222,6 +222,17 @@ export interface WaterDoc {
    * own colors, so every style but Blocks shows it.
    */
   caustics?: true | { strength?: number; reach?: number }
+  /**
+   * How deep the water is where the pixel renderer lays pale foam along its banks, in the scene's units: 0 to 0.2. Left
+   * out, the stage's own (a pond's shore). 0 for a puddle, which is shallow all over and would be all foam.
+   */
+  shore?: number
+  /**
+   * How the pixel renderer mirrors what stands over the water: `strength` times as much as a pond does (0.2 to 8, 1
+   * when left out; a film of rain on a road mirrors a sign far more than a pond seen from above), and looking `reach`
+   * times as far along the mirrored line for something to mirror (1 to 4, 1 when left out; further costs more looks a pixel).
+   */
+  mirror?: { strength?: number; reach?: number }
 }
 
 /**
@@ -847,6 +858,14 @@ export interface LightDoc {
    * right round it is taken for part of the lamp and lets the light through.
    */
   clear?: number
+  /**
+   * It shines one way only: a cone with its tip at the light, down the way `toward` points (any length), `angle`
+   * degrees (5 to 85) from its middle to its edge, fading over the outer `soft` share of that (0.35 where left out).
+   * `air` is how much the air in the cone shows of it (1 where left out, 0 for none): a street lamp's cone on a damp
+   * night, a headlight's beam. With `bone`, the cone turns with the bone. The pixel renderer draws it; the older blob
+   * pages and Blocks light all round as if it were not said.
+   */
+  cone?: { toward: Vec3; angle: number; soft?: number; air?: number }
 }
 
 // --- Checking
@@ -1479,6 +1498,13 @@ export function checkScene(doc: unknown): string[] {
       litWhen(l.lit, `${at}.lit`)
       during(l.during, `${at}.during`)
       if (l.clear !== undefined) num(l.clear, `${at}.clear`, 0.01, 1)
+      if (l.cone !== undefined) {
+        if (!obj(l.cone)) bad(`${at}.cone`, 'must be an object')
+        else {
+          if (vec(l.cone.toward, `${at}.cone.toward`) && Math.hypot(...(l.cone.toward as number[])) < 1e-6) bad(`${at}.cone.toward`, 'must point some way')
+          num(l.cone.angle, `${at}.cone.angle`, 5, 85); opt(l.cone.soft, `${at}.cone.soft`, 0, 1); opt(l.cone.air, `${at}.cone.air`, 0, 4)
+        }
+      }
       if (l.fire !== undefined && (typeof l.fire !== 'number' || !Number.isInteger(l.fire) || l.fire < 0 || !Array.isArray(doc.fires) || l.fire >= doc.fires.length)) bad(`${at}.fire`, 'must be the number of one of the scene\'s fires (0 is the first)')
       if (l.bone !== undefined) {
         if (typeof l.bone !== 'string' || !(Array.isArray(doc.bones) && (doc.bones as BoneDoc[]).some((b) => b.name === l.bone))) bad(`${at}.bone`, `${show(l.bone)} is not one of the scene's bones`)
@@ -1596,6 +1622,11 @@ export function checkScene(doc: unknown): string[] {
       if (w.caustics !== undefined && w.caustics !== true) {
         if (!obj(w.caustics)) bad('water.caustics', 'must be true or an object')
         else { opt(w.caustics.strength, 'water.caustics.strength', 0, 3); opt(w.caustics.reach, 'water.caustics.reach', 0.1, 2) }
+      }
+      opt(w.shore, 'water.shore', 0, 0.2)
+      if (w.mirror !== undefined) {
+        if (!obj(w.mirror)) bad('water.mirror', 'must be an object')
+        else { opt(w.mirror.strength, 'water.mirror.strength', 0.2, 8); opt(w.mirror.reach, 'water.mirror.reach', 1, 4) }
       }
       if (w.swells !== undefined) {
         if (!Array.isArray(w.swells) || w.swells.length > 4) bad('water.swells', 'must be a list of at most 4')
@@ -2034,7 +2065,7 @@ export interface CompiledScene {
    * sail, a boat on the water, a walker), with the index of the bone that carries it (0 for the land or the water), so
    * the snow lying there can ride that bone (snowCover.ts `followSnow`). In the rest pose.
    */
-  lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number }
+  lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number; under?: number }
   /** The scene's water, if it has any, with its defaults filled in: what `SceneWater` plays. */
   water?: WaterPlan
   /** The scene's fires, with their defaults filled in: what `SceneFire` plays. */
@@ -2099,6 +2130,8 @@ export interface WaterPlan {
   wet(x: number, z: number): boolean
   /** Whether something stands out of the water at a dry point (a rock, a bank, a post), rather than there being no ground at all (past the edge of a scene's sea). Measured each time, as `wet` is. */
   stands(x: number, z: number): boolean
+  /** How deep the water is at a point, in scene units (0 where there is none). Measured each time, as `wet` is: ice asks it (`ice.ts`). */
+  depth?(x: number, z: number): number
   /** Every raindrop that lands on the water in one loop: where, and how many seconds into the loop. */
   drops: WaterDrop[]
   /** What moves through the surface: a ball of radius `r` round the rest point `at`, riding the bone at index `bone`, moving water `draft` deep where it crosses. */
@@ -2111,6 +2144,10 @@ export interface WaterPlan {
   foam: number
   /** How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is. */
   caustics?: { strength?: number; reach?: number }
+  /** How deep the water is where the pixel renderer lays foam along its banks (`WaterDoc.shore`), when the scene says. */
+  shore?: number
+  /** How much more than a pond the pixel renderer mirrors, and how much further it looks (`WaterDoc.mirror`), when the scene says. */
+  mirror?: { strength: number; reach: number }
   /** Where the pool is molten rock (`SceneDoc.lava`): how it turns over, cools and bubbles. */
   lava?: LavaPlan
   /** Where the pool is a potion (`SceneDoc.potion`): how it is stirred, marbles and bubbles. */
@@ -2308,6 +2345,8 @@ function planWater(w: WaterDoc, box: { x0: number; x1: number; z0: number; z1: n
     floats: (w.floats ?? []).map((f) => ({ bone: bones.findIndex((k) => k.name === f.bone), at: f.at, size: f.size })),
     foam: w.foam ?? 0,
     ...(w.caustics ? { caustics: w.caustics === true ? {} : { ...w.caustics } } : {}),
+    ...(w.shore !== undefined ? { shore: w.shore } : {}),
+    ...(w.mirror ? { mirror: { strength: w.mirror.strength ?? 1, reach: w.mirror.reach ?? 1 } } : {}),
   }
 }
 
@@ -2512,7 +2551,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   for (const m of moves) if (m.kind === 'pulse' || (m.kind === 'drift' && m.grow)) swelling.add(m.bone)
   // what floats rides the water, so it is no ground under it
   for (const f of doc.water?.floats ?? []) moved.add(f.bone)
-  for (const b of doc.bones ?? []) if (b.parent && moved.has(b.parent)) moved.add(b.name)
+  // what only visits (a `pass` kept to part of the loop: a car that drives through) gathers no snow: it is not there to
+  // be snowed on for most of the loop, and where it waits at rest the ground under it is as white as the rest
+  const visiting = new Set<string>()
+  for (const m of moves) if (m.kind === 'pass' && m.during) visiting.add(m.bone)
+  for (const b of doc.bones ?? []) {
+    if (b.parent && moved.has(b.parent)) moved.add(b.name)
+    if (b.parent && visiting.has(b.parent)) visiting.add(b.name)
+  }
   // a part written somewhere else and set down here (PartDoc.placed): its shape and paint are read where it was written
   const placers = doc.parts.map((p) => (p.placed ? placer(p.placed.foot, p.placed) : undefined))
   const solidShapes = (thin: number) => {
@@ -2524,7 +2570,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const sh = t ? placedShape(toShape(p.shape, thin / t.size), t) : toShape(p.shape, thin, (x, z) => groundUnder(still, x, z, 4, -1))
       out.push(sh)
       if (!p.glow && !(p.bone && moved.has(p.bone))) still.push(sh)
-      if (!p.glow && !p.bone?.startsWith('~') && !(p.bone && swelling.has(p.bone))) { lie.push(sh); lieBone.push(p.bone ? bones.findIndex((b) => b.name === p.bone) : 0) }
+      if (!p.glow && !p.bone?.startsWith('~') && !(p.bone && (swelling.has(p.bone) || visiting.has(p.bone)))) { lie.push(sh); lieBone.push(p.bone ? bones.findIndex((b) => b.name === p.bone) : 0) }
     }
     return { out, still, lie, lieBone }
   }
@@ -2548,6 +2594,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     // nothing between the sky and the water there: the water is what it lands on
     return pond && g < pond.level && wetAt(x, z) ? pond.level : g
   }
+  const movedBone = bones.map((b) => moved.has(b.name))
   /** Like `groundAt`, but over moving parts too, and with the bone that carries what is met (0 for the land or water). */
   const lyingAt = (x: number, z: number, top: number, bottom: number) => {
     const { lie, lieBone } = (solid ??= solidShapes(0.02))
@@ -2561,10 +2608,17 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const d = sh.sdf(x, y, z)
       if (d < best) { best = d; bone = lieBone[k] }
     }
-    return { y, bone: Math.max(0, bone) }
+    bone = Math.max(0, bone)
+    // on something that moves about, the still ground under it takes snow too (it is bare there once the thing has gone)
+    if (bone > 0 && movedBone[bone]) {
+      const under = groundAt(x, z, top, bottom)
+      if (under > bottom && under < y - 1e-6) return { y, bone, under }
+    }
+    return { y, bone }
   }
   const specks = planSpecks(doc.air, doc.loop, under ?? groundAt, under ? level : pond?.level)
   const water = pond && pondBox ? planWater(pond, pondBox, doc, specks, bones, wetAt, standsAt) : undefined
+  if (water && pond) water.depth = (x, z) => { const bed = bedAt(x, z); return bed > -SMALL_REACH * 2 + 1e-6 ? Math.max(0, pond.level - bed) : 0 }
   if (water && doc.lava) water.lava = planLava(doc.lava, pondBox!)
   else if (water && doc.potion && !doc.water) water.potion = planPotion(doc.potion)
   const banks = doc.air?.mist ?? []
@@ -2798,7 +2852,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       if (!carriers.some((k) => k >= 0)) return out
       carrier ??= new Skeleton(bones)
       compiled.pose(carrier, t)
-      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position) }))
+      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position), ...(l.cone ? { cone: { ...l.cone, toward: turnedBy(carrier!.matrix, carriers[i], l.cone.toward) } } : {}) }))
     },
   }
   return compiled
@@ -2808,6 +2862,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
 export function carried(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
   const o = b * 16
   return [m[o] * x + m[o + 4] * y + m[o + 8] * z + m[o + 12], m[o + 1] * x + m[o + 5] * y + m[o + 9] * z + m[o + 13], m[o + 2] * x + m[o + 6] * y + m[o + 10] * z + m[o + 14]]
+}
+
+/** A direction in the rest pose as bone `b`'s skin matrix turns it, of length 1 (a cone of light a bone carries). */
+export function turnedBy(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
+  const o = b * 16
+  const v: Vec3 = [m[o] * x + m[o + 4] * y + m[o + 8] * z, m[o + 1] * x + m[o + 5] * y + m[o + 9] * z, m[o + 2] * x + m[o + 6] * y + m[o + 10] * z]
+  const l = Math.hypot(v[0], v[1], v[2])
+  return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : [x, y, z]
 }
 
 /** How bright a flickering light is `u` of the way through the loop, beside its own strength: two flickers out of step, so it doesn't beat like a clock, but still loops. */
@@ -2820,8 +2882,17 @@ export function lightsAt(lights: readonly LightDoc[], u: number): PointLight[] {
     const on = l.during ? sprouted(duringAt(u, l.during) % 1, 0.2, 0.2) : 1
     const k = on * l.strength * flickerAt(l.flicker, u)
     const a = l.circle ? (u * l.circle.times + (l.circle.phase ?? 0)) * TAU : 0, r = l.circle?.r ?? 0
-    return { position: [l.at[0] + Math.cos(a) * r, l.at[1], l.at[2] - Math.sin(a) * r], color: [linear(c[0]) * k, linear(c[1]) * k, linear(c[2]) * k], range: l.range }
+    return { position: [l.at[0] + Math.cos(a) * r, l.at[1], l.at[2] - Math.sin(a) * r], color: [linear(c[0]) * k, linear(c[1]) * k, linear(c[2]) * k], range: l.range, ...(l.cone ? { cone: coneOf(l.cone) } : {}) }
   })
+}
+
+/** How much of a cone's angle its light fades over, and how much of it the air shows, where a description leaves them out. */
+export const CONE_SOFT = 0.35, CONE_AIR = 1
+
+/** A description's cone as a light carries it: its way made of length 1, and what was left out filled in. */
+export function coneOf(c: NonNullable<LightDoc['cone']>): LightCone {
+  const l = Math.hypot(c.toward[0], c.toward[1], c.toward[2]) || 1
+  return { toward: [c.toward[0] / l, c.toward[1] / l, c.toward[2] / l], angle: c.angle, soft: c.soft ?? CONE_SOFT, air: c.air ?? CONE_AIR }
 }
 
 // --- Lamps that come on when it is dark

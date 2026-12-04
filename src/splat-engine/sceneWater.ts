@@ -1,4 +1,6 @@
 import type { PointLight } from './engine.ts'
+import { IceField, ICE_SETTLED } from './ice.ts'
+import { warmthOf } from './snowCover.ts'
 import type { MirrorImage } from './reflect.ts'
 import { Blobs } from '../splat-core/blobs.ts'
 import type { Actor } from './engine.ts'
@@ -211,6 +213,7 @@ export class SceneWater {
         }
       }
       // xx is Σx², the same as Σz² for points spread evenly round each ring
+      // (the heights are stilled by the ice already: a float frozen in sits level)
       const sx = xx > 0 ? (hx / xx) * steep : 0, sz = xx > 0 ? (hz / xx) * steep : 0
       sk.offset[f.bone * 3 + 1] += (h0 / n) * steep
       // up turned onto the surface's normal (−sx, 1, −sz): about up × normal, by the angle between them
@@ -333,11 +336,45 @@ export class SceneWater {
   private shownRain = NaN
   private rained = false
 
+  private frozen: IceField | null = null
+  private shownIce = -1
+
+  /**
+   * The pond's ice (`ice.ts`): how frozen each cell is. None over lava or a potion, which never freeze. It is made the
+   * first time it is asked for (it measures the water's depth), with no ice on it.
+   */
+  get ice(): IceField | null {
+    const p = this.plan
+    if (p.lava || p.potion) return null
+    return (this.frozen ??= new IceField({ nx: p.nx, nz: p.nz, x0: p.x0, z0: p.z0, cell: p.cell, wet: this.water.wet }, { depth: p.depth, stands: p.stands, warm: warmthOf(this.scene.lights(0)), level: p.level }))
+  }
+
+  /** The pond's ice where it has been made (snow has fallen on it), without making it. */
+  get iceNow(): IceField | null { return this.frozen }
+
+  /** How frozen the water is at a point, 0 to 1: 0 where it never froze, and without making the ice to find out. */
+  iceAt(x: number, z: number): number { return this.frozen ? this.frozen.at(x, z) : 0 }
+
+  /**
+   * Freezes the water under a snowfall of `snow` (0 to 1) for `dt` seconds more, or thaws it when none falls; with
+   * `dt` Infinity it is set at once as `seconds` of that snowfall leave it (off screen, where no clock runs). Ice
+   * stills the waves under it (`set`), and what floats rides them less. Returns whether the ice changed.
+   */
+  freeze(snow: number, dt: number, seconds = ICE_SETTLED): boolean {
+    // open water under a clear sky has no ice to keep: none is made until snow falls
+    if (!this.frozen && !(snow > 0.01)) return false
+    const ice = this.ice
+    if (!ice) return false
+    return dt === Infinity ? ice.settle(snow, seconds) : ice.step(snow, dt)
+  }
+
   /** Lays the water as it stands `t` seconds into the loop back on the pond (`water.h`), blended between the two kept moments round it. */
   set(t: number) {
     const u = ((((t / this.loop) % 1) + 1) % 1) * this.count
-    if (u === this.shown && this.rain === this.shownRain && this.waves === this.shownWaves) return
+    const iced = this.frozen ? this.frozen.version : -1
+    if (u === this.shown && this.rain === this.shownRain && this.waves === this.shownWaves && iced === this.shownIce) return
     this.shown = u
+    this.shownIce = iced
     this.shownRain = this.rain
     this.shownWaves = this.waves
     const n = this.water.h.length, a = Math.floor(u) % this.count, b = (a + 1) % this.count, w = u - Math.floor(u)
@@ -361,6 +398,12 @@ export class SceneWater {
     if (this.wind && this.waves > 0) {
       const g = this.wind.frames, s = STEP * this.wind.scale * this.waves
       for (let k = 0; k < n; k++) h[k] += (g[a * n + k] * (1 - w) + g[b * n + k] * w) * s
+    }
+    // ice holds the water under it still: rings and wakes die where it has frozen, and no foam gathers there
+    const ice = this.frozen
+    if (ice && ice.share > 0) {
+      const q = ice.ice
+      for (let k = 0; k < n; k++) if (q[k] > 0) { h[k] *= 1 - q[k]; foam[k] *= 1 - q[k] }
     }
     this.water.version++
   }
@@ -397,7 +440,7 @@ export class SceneWater {
    */
   at(t: number) {
     this.set(t)
-    if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, this.plan.level)
+    if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, this.plan.level, this.frozen)
   }
 
   /** Shapes and colors the surface for `t` seconds as seen from `eye`, mirroring `mirror` where there is one and glinting by `lights`, and throws the spray. */
@@ -409,7 +452,8 @@ export class SceneWater {
     if (p.potion && this.glowNow && this.swell) { shadePotion(this.surface, this.glowNow, this.swell, p.potion); return }
     shadeSurface(this.surface, { body: p.body, sky: p.sky, horizon: p.horizon, clear: p.clear, steep: p.ripple, deep: p.deep, mirror }, eye, lights)
     if (this.foamFrames) whiten(this.surface, this.foam)
-    if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, p.level)
+    if (this.frozen && this.frozen.share > 0) frost(this.surface, this.frozen.ice)
+    if (this.spray) throwSpray(this.spray, this.bursts, t, this.loop, p.level, this.frozen)
   }
 }
 
@@ -498,13 +542,15 @@ const hashOf = (n: number) => ((Math.imul(n ^ (n >>> 15), 2246822507) >>> 0) % 1
  * they come back down to the water, shrinking as they fall. A burst near the end of the loop goes on into its start,
  * so the loop joins. Droplets past the pool are left out.
  */
-function throwSpray(spray: Actor, bursts: Burst[], t: number, loop: number, level: number) {
+function throwSpray(spray: Actor, bursts: Burst[], t: number, loop: number, level: number, frozen?: IceField | null) {
   const { center, scale, opacity } = spray.blobs
   let n = 0
   const life = (2 * SPRAY_UP) / SPRAY_FALL
   for (let b = 0; b < bursts.length && n < SPRAY_POOL; b++) {
     const burst = bursts[b], age = (((t - burst.at) % loop) + loop) % loop
     if (age > life) continue
+    // no wave breaks on ice
+    if (frozen && frozen.at(burst.x, burst.z) > 0.5) continue
     for (let d = 0; d < SPRAY_DROPS && n < SPRAY_POOL; d++) {
       const seed = b * 131 + d * 17
       const up = SPRAY_UP * burst.strength * (0.45 + 0.55 * hashOf(seed))
@@ -655,6 +701,23 @@ function whiten(s: WaterSurface, foam: Float32Array) {
     const lace = 0.4 + 1.2 * (((Math.imul(k, 2654435761) >>> 0) % 1000) / 1000)
     const a = Math.min(1, f * lace)
     for (let c = 0; c < 3; c++) color[k * 3 + c] += (FOAM_COLOR[c] - color[k * 3 + c]) * a
+    opacity[k] = Math.max(opacity[k], a)
+  }
+}
+
+/** Ice as the blob pages draw it: pale, and solid where the water has frozen. */
+const ICE_COLOR = [0.78, 0.86, 0.92]
+
+/** Turns the surface's blobs to ice by how frozen the cells under them are: paler, and solid where it has frozen through. */
+function frost(s: WaterSurface, ice: Float32Array) {
+  const { blobs, taps, shares } = s, { color, opacity } = blobs, n = shares.length / 4
+  for (let k = 0; k < n; k++) {
+    let f = 0
+    for (let q = 0; q < 4; q++) { const c = taps[k * 8 + q]; if (c >= 0) f += ice[c] * shares[k * 4 + q] }
+    if (f < 0.02) continue
+    // a little different blob to blob, so it is not one flat sheet
+    const a = Math.min(1, f) * (0.72 + 0.2 * (((Math.imul(k, 2654435761) >>> 0) % 1000) / 1000))
+    for (let c = 0; c < 3; c++) color[k * 3 + c] += (ICE_COLOR[c] - color[k * 3 + c]) * a
     opacity[k] = Math.max(opacity[k], a)
   }
 }
