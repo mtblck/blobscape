@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { DIORAMAS } from './scenes.ts'
 import { DETAIL } from './scene.ts'
+import { PHONE_DISCS } from './phoneBudget.ts'
 import { LIGHTHOUSE } from './scenes/lighthouse.ts'
 import { MAX_PALETTE_SIZE } from '../../splat-core/pixel.ts'
 import { MAX_MUD, MIN_VALUE_RANGE, loopSnaps, partClashes, valuesOf } from '../../splat-engine/sceneChecks.ts'
@@ -20,7 +21,8 @@ export function buildShare(share: number) {
       let last = 0, first: ReturnType<typeof d.make> | undefined
       for (const level of DETAIL) {
         const b = d.make(level.spacing)
-        assert.ok(b.blobs.count > last && b.blobs.count < 240000, `${d.id} ${level.id}: ${b.blobs.count}`)
+        // (no cap of its own: the last of these levels is the pixel pages' Standard, which a phone must hold whole)
+        assert.ok(b.blobs.count > last && b.blobs.count <= PHONE_DISCS, `${d.id} ${level.id}: ${b.blobs.count}`)
         assert.equal(new Set(b.partOf).size, b.partOf.reduce((m, p) => Math.max(m, p), 0) + 1, `${d.id} ${level.id}: a part caught no grid cell`)
         last = b.blobs.count
         first ??= b

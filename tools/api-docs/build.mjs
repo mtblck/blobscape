@@ -136,6 +136,7 @@ export const TITLES = {
   'splat-engine/pixel/cut': 'Cutting a scene into surfels',
   'splat-engine/pixel/creature': 'Cutting a creature into surfels',
   'splat-engine/pixel/melt': 'Melted shapes drawn by marching',
+  'splat-engine/pixel/bake': 'Cuts kept as files',
   'splat-engine/pixel/join': 'Joining cut scenes',
   'splat-engine/pixel/place': 'Setting a cut scene down elsewhere',
   'splat-engine/pixel/styles': 'Pixel styles',
@@ -166,7 +167,7 @@ export const GROUPS = [
   {
     id: 'pixel', title: 'Pixel renderer', entry: '@blobscape/engine/pixel', prefix: 'pixel.',
     doc: 'A second renderer, its own entry: a scene cut into hard surfels, drawn on a bare WebGL 2 context (no three.js) through a camera snapped to the art\'s pixels, lit and painted a pixel at a time, with its styles, and the scene player that brings a scene\'s water, fires, weather and sky to it. New, and likely to change.',
-    modules: ['splat-engine/pixel/stage', 'splat-engine/pixel/play', 'splat-engine/scenePlayer', 'splat-engine/playedScene', 'splat-engine/skyEffects', 'splat-engine/pixel/cut', 'splat-engine/pixel/creature', 'splat-engine/pixel/melt', 'splat-engine/pixel/join', 'splat-engine/pixel/place', 'splat-engine/pixel/styles', 'splat-engine/pixel/styleSettings', 'splat-engine/pixel/renderer', 'splat-engine/pixel/screens', 'splat-engine/pixel/camera', 'splat-engine/pixel/surfels', 'pixel/shared', 'splat-engine/pixel/index'],
+    modules: ['splat-engine/pixel/stage', 'splat-engine/pixel/play', 'splat-engine/scenePlayer', 'splat-engine/playedScene', 'splat-engine/skyEffects', 'splat-engine/pixel/cut', 'splat-engine/pixel/creature', 'splat-engine/pixel/bake', 'splat-engine/pixel/melt', 'splat-engine/pixel/join', 'splat-engine/pixel/place', 'splat-engine/pixel/styles', 'splat-engine/pixel/styleSettings', 'splat-engine/pixel/renderer', 'splat-engine/pixel/screens', 'splat-engine/pixel/camera', 'splat-engine/pixel/surfels', 'pixel/shared', 'splat-engine/pixel/index'],
   },
 ]
 /** The package's entries, in the order the page shows them: the main one, then the pixel renderer (the part it fills). */

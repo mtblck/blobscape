@@ -1,0 +1,27 @@
+[
+ {
+  "scene": "canal",
+  "by": 3,
+  "key": "8741cb490507e0a4",
+  "file": "canal-3x.bpix",
+  "count": 1369194,
+  "bytes": 1486473
+ },
+ {
+  "scene": "lighthouse",
+  "time": "night",
+  "by": 3,
+  "key": "0db2cb670fad55b3",
+  "file": "lighthouse-night-3x.bpix",
+  "count": 1432084,
+  "bytes": 6936468
+ },
+ {
+  "scene": "windmill",
+  "by": 3,
+  "key": "10b49de55c786d01",
+  "file": "windmill-3x.bpix",
+  "count": 677853,
+  "bytes": 4794210
+ }
+]

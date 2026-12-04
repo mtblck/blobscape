@@ -3,6 +3,7 @@ import { MAX_MUD, MIN_VALUE_RANGE, loopSnaps, partClashes, valuesOf } from '../.
 import { buildVoxels } from '../../splat-engine/voxel.ts'
 import { outsideProps } from '../../splat-engine/project.ts'
 import { DETAIL } from './scene.ts'
+import { PHONE_DISCS, budgetLine, budgetOf } from './phoneBudget.ts'
 
 /**
  * A scene description looked over before anyone looks at it: everything that can be told without a picture, as lines
@@ -15,11 +16,8 @@ export interface Review {
   /** What will probably look wrong, but still draws. */
   warnings: string[]
   /** What was measured, when the description was sound enough to cut. */
-  facts?: { name: string; parts: number; bones: number; blobs: number; loop: number; colors: number; dark: number; light: number; mud: number; seconds: number }
+  facts?: { name: string; parts: number; bones: number; blobs: number; /** Its size against what draws it (diorama/phoneBudget.ts `budgetLine`). */ budget: string; loop: number; colors: number; dark: number; light: number; mud: number; seconds: number }
 }
-
-/** The most blobs a scene should cut to at the coarsest detail: more and the finest detail is too heavy for a phone. */
-export const MOST_BLOBS = 60000
 
 /** The largest description read, in bytes: the site's biggest is under a tenth of this. */
 export const MOST_BYTES = 1_000_000
@@ -69,7 +67,10 @@ export function reviewScene(doc: unknown, spacing: number = DETAIL[0].spacing, {
   for (const k of partClashes(built, c.pose, c.loop, spacing)) if (!c.touching.includes(k.part) && !c.touching.includes(k.into)) problems.push(`${where(scene, k.part)}: passes through ${where(scene, k.into)} at ${k.at.toFixed(2)} s (${k.blobs} blobs inside). Move it clear, shorten it, make its swing smaller, or mark it touches if they are meant to meet`)
   const [l0, l1] = [c.lights(0.9), c.lights(0.9 + c.loop)]
   if (l0.some((l, i) => [...l.position, ...l.color].some((x, j) => Math.abs(x - [...l1[i].position, ...l1[i].color][j]) > 1e-6))) problems.push('lights: a light is not where it started when the loop comes round')
-  if (built.blobs.count > MOST_BLOBS) warnings.push(`size: ${built.blobs.count.toLocaleString('en-US')} blobs at the coarsest detail (the site's scenes stay under ${MOST_BLOBS.toLocaleString('en-US')}). Open ground or water only spends blobs: make the subject fill the scene, or give it a focus`)
+  // size is a budget a target, not a cap: a scene may be as dense as its subject wants, and a device is handed it only as
+  // fine as it holds. Only a scene a phone cannot hold even at Standard is worth a word
+  const budget = budgetOf(built.blobs.count, spacing)
+  if (budget.holds.phone < 1) warnings.push(`size: ${budget.discs[0].toLocaleString('en-US')} discs at Standard detail, more than a phone is handed (${PHONE_DISCS.toLocaleString('en-US')}), so a phone draws it coarser than Standard. That is fine for a scene meant for big screens; for one meant for phones, spend the detail on the subject rather than on open ground or water`)
   if (seconds > 20) warnings.push(`build: took ${seconds.toFixed(0)} s. Mark small parts noShadow, and keep far-apart shapes in separate parts rather than one join`)
   // what the site's own new scenes must have (rules 13 and 14 of the guide), as advice for one from outside
   ;(scene.lights ?? []).forEach((l, i) => { if (!l.lit) warnings.push(`lights[${i}].lit: say when it shines: 'dark' for a lamp, a candle, a lit window or a campfire, 'always' for magic, lava or a crystal, 'night' for moonlight, 'day' for a sun. Give the lamp's glowing parts the same lit, and unlit: 'gone' to a flame`) })
@@ -79,7 +80,7 @@ export function reviewScene(doc: unknown, spacing: number = DETAIL[0].spacing, {
   return {
     problems, warnings,
     facts: {
-      name: c.name, parts: scene.parts.length, bones: scene.bones?.length ?? 0, blobs: built.blobs.count, loop: c.loop, colors: c.palette.length,
+      name: c.name, parts: scene.parts.length, bones: scene.bones?.length ?? 0, blobs: built.blobs.count, budget: budgetLine(built.blobs.count, spacing), loop: c.loop, colors: c.palette.length,
       dark: v.dark, light: v.light, mud: v.mud, seconds,
     },
   }

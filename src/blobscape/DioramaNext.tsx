@@ -14,7 +14,7 @@ import { PathControls } from './diorama/PathControls.tsx'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
 import { OPENED, meshScene, type OpenedMesh, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
-import { densityOf, heldSpacing } from './diorama/phoneBudget.ts'
+import { LAPTOP_DISCS, PHONE_DISCS, densityOf, heldSpacing } from './diorama/phoneBudget.ts'
 import { TransitionOverlay } from './diorama/transitionOverlay.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
 import type { SceneDoc } from '../splat-engine/sceneDoc.ts'
@@ -47,6 +47,8 @@ const FINEST = SCENE_DETAIL[SCENE_DETAIL.length - 1].spacing
 // each scene's discs times spacing squared, as its cuts have shown (diorama/phoneBudget.ts)
 const densities = new Map<string, number>()
 const DETAILS = [{ id: 'standard', label: 'Standard', by: 1 }, { id: 'fine', label: 'Fine', by: 2 }, { id: 'finest', label: 'Finest', by: 3 }] as const
+/** The finest `?detailx=` cuts: 8 times the old Finest each way is tens of millions of discs on a big scene. */
+const DETAIL_MOST = 8
 /** What a transition closes onto on its way through: near black, a little to the blue. */
 const COVER: [number, number, number] = [0.04, 0.06, 0.15]
 
@@ -152,7 +154,9 @@ export function DioramaNext() {
   const weathered = !isClear(sky)
   // a gloomy sky by day lights the lamps that wait for the dark: the one thing weather cuts the scene again for
   const lampsOn = timeNow && !timeOf(timeNow).dark && gloomy(weather) ? 'always' as const : undefined
-  const by = DETAILS.find((d) => d.id === detail)!.by
+  // `?detailx=` (1 to 8, the address only) cuts that many times finer than the old Finest whatever Detail says: for
+  // `npm run scene --shots --detail`, which looks at a scene finer than the page offers
+  const by = useMemo(() => { const x = Number(params.get('detailx')); return x >= 1 && x <= DETAIL_MOST ? x : DETAILS.find((d) => d.id === detail)!.by }, [params, detail])
   const [held, setHeld] = useState(false)
 
   useEffect(() => {
@@ -209,9 +213,13 @@ export function DioramaNext() {
     if (!checked) return
     const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
     // on a touchscreen a heavy scene is cut only as fine as the phone holds (diorama/phoneBudget.ts)
-    const known = coarse && which !== OPENED ? densities.get(which) : undefined
-    let spacing = coarse ? heldSpacing(FINEST / by, known) : FINEST / by
-    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing, time: timeNow, lamps: lampsOn }
+    // (and on anything else only as fine as a laptop holds, unless the address asks for a detail by number, as the
+    // scene shots and baked cuts do)
+    const most = coarse ? PHONE_DISCS : params.get('detailx') ? undefined : LAPTOP_DISCS
+    const known = most && which !== OPENED ? densities.get(which) : undefined
+    let spacing = most ? heldSpacing(FINEST / by, known, most) : FINEST / by
+    // (a cut baked ahead of time stands only for the detail asked, never for one held back for a phone)
+    const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing, time: timeNow, lamps: lampsOn, by: spacing === FINEST / by ? by : undefined }
     setHeld(spacing > FINEST / by)
     const began = performance.now()
     setFailed(undefined)
@@ -224,17 +232,17 @@ export function DioramaNext() {
       stop()
       if ('error' in m) { setFailed(m.error); return }
       if (!st) return
-      if (coarse) {
+      if (most && !m.baked) {
         const density = densityOf(m.scene.count, spacing)
         if (which !== OPENED) densities.set(which, density)
         // more than a phone is handed: it is never sent to the card, and the scene is cut again within the budget
-        const lighter = heldSpacing(spacing, density)
+        const lighter = heldSpacing(spacing, density, most)
         if (lighter > spacing * 1.01) {
           spacing = lighter
           setHeld(true)
           setCutting({ seconds: Math.round((performance.now() - began) / 1000) })
           clock = setInterval(() => setCutting({ seconds: Math.round((performance.now() - began) / 1000) }), 1000)
-          worker.postMessage({ ...job, spacing })
+          worker.postMessage({ ...job, spacing, by: undefined })
           return
         }
       }
@@ -258,7 +266,7 @@ export function DioramaNext() {
       else if (!same) setZoom(1)
       cutOf.current = { scene, bones: m.scene.bones }
       setShownId(`${scene.id} ${timeNow ?? ''} ${performance.now()}`)
-      if (window.__dioramaNext) Object.assign(window.__dioramaNext, { surfels: st.info.surfels })
+      if (window.__dioramaNext) Object.assign(window.__dioramaNext, { surfels: st.info.surfels, baked: !!m.baked })
     }
     worker.postMessage(job)
     return () => { clearInterval(clock); worker.terminate() }
@@ -671,7 +679,7 @@ export function DioramaNext() {
               <div className={TAB_SECTIONS}>
                 <Field label="Detail">
                   <Select testId="diorama-next-detail" value={detail} onChange={(id) => setDetail(id as typeof detail)} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
-                  {coarse && held && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-held">This scene is too heavy for a phone at this detail, so it is drawn as fine as a phone holds.</p>}
+                  {held && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-held">This scene is too heavy for {coarse ? 'a phone' : 'this page'} at this detail, so it is drawn as fine as {coarse ? 'a phone' : 'it'} holds.</p>}
                   {coarse && !held && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-hint">Fine and Finest can be slow on a phone, or fail.</p>}
                 </Field>
                 <ViewButtons stage={stage} zoomBy={zoomBy} reset={reset} drag={drag} onDrag={setDrag} />
