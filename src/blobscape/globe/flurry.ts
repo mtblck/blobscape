@@ -33,6 +33,8 @@ export const FLURRY_LIFT = 0.16
 export const FLUTTER = 0.7
 /** Steps a second the snow is moved in. */
 export const TICKS = 40
+/** Snow lies only while the way down is within about 20 degrees of straight down (the cosine of that). */
+export const TIPPED = 0.94
 
 /** One eddy: a wave of the vector potential `e sin(k·q + ωt + φ)` in the dome's own units (q = (x − center) / radius). */
 interface Eddy { k: Vec3; e: Vec3; kxe: Vec3; w: number; phi: number; a: number }
@@ -229,6 +231,12 @@ export class Flurry {
     return n
   }
 
+  /**
+   * The way down, as the globe sees it (a unit vector): straight down while it stands, leaning while it is tilted in the
+   * hand. While it leans past `TIPPED`, snow that lies slides off and nothing settles.
+   */
+  down: Vec3 = [0, -1, 0]
+
   /** Moves the snow on `dt` seconds, in steps of at most 1 / `TICKS`. */
   step(dt: number) {
     const steps = Math.max(1, Math.ceil(dt * TICKS))
@@ -244,20 +252,22 @@ export class Flurry {
     const u: Vec3 = [0, 0, 0]
     const { pos, vel } = this
     const jostle = this.stir * 0.12 * R * Math.sqrt(dt), t = this.time
+    const down = this.down, tipped = down[1] > -TIPPED
     for (let i = 0; i < this.count; i++) {
       const o = i * 3
       this.water(pos[o], pos[o + 1], pos[o + 2], u)
       const speed = Math.hypot(u[0], u[1], u[2])
       if (this.lying[i]) {
-        if (speed < lift) continue
+        if (speed < lift && !tipped) continue
         this.lying[i] = 0
       }
       const take = 1 - Math.exp(-dt * this.take[i])
       // a flake flutters from side to side at its own beat as it falls
       const f = this.fall[i] * FLUTTER, a = this.beat[i * 2] * t + this.beat[i * 2 + 1]
-      vel[o] += (u[0] + f * Math.cos(a) - vel[o]) * take
-      vel[o + 1] += (u[1] - this.fall[i] - vel[o + 1]) * take
-      vel[o + 2] += (u[2] + f * Math.sin(a * 1.3) - vel[o + 2]) * take
+      const fall = this.fall[i]
+      vel[o] += (u[0] + fall * down[0] + f * Math.cos(a) - vel[o]) * take
+      vel[o + 1] += (u[1] + fall * down[1] - vel[o + 1]) * take
+      vel[o + 2] += (u[2] + fall * down[2] + f * Math.sin(a * 1.3) - vel[o + 2]) * take
       if (jostle > 0) {
         vel[o] += (this.random() - 0.5) * jostle * 3.4
         vel[o + 1] += (this.random() - 0.5) * jostle * 3.4
@@ -268,7 +278,7 @@ export class Flurry {
       const g = this.groundAt(pos[o], pos[o + 2]) + this.size
       if (pos[o + 1] < g) {
         pos[o + 1] = g
-        if (speed < lift) { this.lying[i] = 1; vel.fill(0, o, o + 3) }
+        if (speed < lift && !tipped) { this.lying[i] = 1; vel.fill(0, o, o + 3) }
         else if (vel[o + 1] < 0) vel[o + 1] = 0
       }
     }

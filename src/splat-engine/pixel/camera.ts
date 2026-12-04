@@ -21,6 +21,8 @@ export interface IsoView {
   elevation: number
   /** World units one art pixel covers. */
   unit: number
+  /** Degrees the picture is tipped about the way the view looks, clockwise as seen; left out, upright. */
+  roll?: number
 }
 
 /** The view's three ways: across the picture, up it, and into it (away from the eye). */
@@ -35,8 +37,11 @@ export interface Basis {
 
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
-/** The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees. */
-export function basisOf(azimuth: number, elevation: number): Basis {
+/**
+ * The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees, and tipped `roll`
+ * degrees about the way it looks (what it shows leans clockwise).
+ */
+export function basisOf(azimuth: number, elevation: number, roll = 0): Basis {
   const a = (azimuth * Math.PI) / 180, e = (Math.max(-89, Math.min(89, elevation)) * Math.PI) / 180
   const fwd: Vec3 = [-Math.sin(a) * Math.cos(e), -Math.sin(e), -Math.cos(a) * Math.cos(e)]
   const right: Vec3 = [Math.cos(a), 0, -Math.sin(a)]
@@ -46,7 +51,10 @@ export function basisOf(azimuth: number, elevation: number): Basis {
     right[2] * fwd[0] - right[0] * fwd[2],
     right[0] * fwd[1] - right[1] * fwd[0],
   ]
-  return { right, up, fwd }
+  if (!roll) return { right, up, fwd }
+  // the picture's own right and up turn the other way from what it shows
+  const r = (roll * Math.PI) / 180, c = Math.cos(r), n = Math.sin(r)
+  return { right: [0, 1, 2].map((i) => right[i] * c + up[i] * n) as Vec3, up: [0, 1, 2].map((i) => up[i] * c - right[i] * n) as Vec3, fwd }
 }
 
 /**
@@ -55,7 +63,7 @@ export function basisOf(azimuth: number, elevation: number): Basis {
  * a pixel). The page slides the picture by `shift` the other way. `cell` is which pixel of the world's grid the origin
  * is: a pattern laid by pixel (the dither) is laid from it, so the pattern stays on the surfaces as the view slides.
  */
-export function snapped(v: IsoView, b: Basis = basisOf(v.azimuth, v.elevation)): { origin: Vec3; shift: [number, number]; cell: [number, number] } {
+export function snapped(v: IsoView, b: Basis = basisOf(v.azimuth, v.elevation, v.roll)): { origin: Vec3; shift: [number, number]; cell: [number, number] } {
   const tx = dot(v.target, b.right) / v.unit, ty = dot(v.target, b.up) / v.unit
   const sx = tx - Math.round(tx), sy = ty - Math.round(ty)
   return {
@@ -73,13 +81,13 @@ export function pixelOf(p: readonly number[], origin: readonly number[], b: Basi
 
 /** The view slid by art pixels across and up the picture. */
 export function panned(v: IsoView, across: number, up: number): IsoView {
-  const b = basisOf(v.azimuth, v.elevation)
+  const b = basisOf(v.azimuth, v.elevation, v.roll)
   return { ...v, target: [0, 1, 2].map((i) => v.target[i] + (b.right[i] * across + b.up[i] * up) * v.unit) as Vec3 }
 }
 
 /** The eye of a view `distance` back from its target: what a room's cutaway walls are judged from. */
 export function eyeOf(v: IsoView, distance: number): Vec3 {
-  const b = basisOf(v.azimuth, v.elevation)
+  const b = basisOf(v.azimuth, v.elevation, v.roll)
   return [0, 1, 2].map((i) => v.target[i] - b.fwd[i] * distance) as Vec3
 }
 

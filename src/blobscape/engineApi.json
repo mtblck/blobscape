@@ -23103,6 +23103,12 @@
        "doc": "How far it is zoomed in: 1 as the scene starts, 2 for twice as close."
       },
       {
+       "name": "roll",
+       "optional": true,
+       "type": "number",
+       "doc": "Degrees the picture is tipped about the way the view looks, so what it shows leans clockwise: a thing picked up and\ntilted in the hand. Left out or 0, upright. While tipped, the grid of art pixels is tipped with it, so fine detail\nshimmers until the view is upright again."
+      },
+      {
        "name": "fov",
        "optional": true,
        "type": "number",
@@ -26473,6 +26479,12 @@
        "name": "unit",
        "type": "number",
        "doc": "World units one art pixel covers."
+      },
+      {
+       "name": "roll",
+       "optional": true,
+       "type": "number",
+       "doc": "Degrees the picture is tipped about the way the view looks, clockwise as seen; left out, upright."
       }
      ]
     },
@@ -26501,10 +26513,10 @@
     {
      "name": "basisOf",
      "kind": "function",
-     "doc": "The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees.",
+     "doc": "The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees, and tipped `roll`\ndegrees about the way it looks (what it shows leans clockwise).",
      "signatures": [
       {
-       "code": "basisOf(azimuth: number, elevation: number): Basis"
+       "code": "basisOf(azimuth: number, elevation: number, roll?: number): Basis"
       }
      ]
     },

@@ -174,6 +174,12 @@ export interface PixelView {
   /** How far it is zoomed in: 1 as the scene starts, 2 for twice as close. */
   zoom: number
   /**
+   * Degrees the picture is tipped about the way the view looks, so what it shows leans clockwise: a thing picked up and
+   * tilted in the hand. Left out or 0, upright. While tipped, the grid of art pixels is tipped with it, so fine detail
+   * shimmers until the view is upright again.
+   */
+  roll?: number
+  /**
    * Perspective: the field of view up the picture, in degrees; left out or 0, the view is flat (every line of sight runs
    * the same way, and the picture is snapped to whole art pixels so still things never shimmer). With perspective nothing
    * is snapped (it cannot hold still under an eye that moves), so fine detail shimmers as the view moves; a pattern laid
@@ -816,7 +822,7 @@ export class PixelStage {
       const way = sightOf([across, up], dv.b, dv.persp), l = Math.hypot(way[0], way[1], way[2])
       return { origin: unprojectView([across, up], -dv.distance, dv.origin, dv.b, dv.unit, dv.persp), dir: way.map((c) => c / l) as Vec3 }
     }
-    const b = basisOf(this.at.azimuth, this.at.elevation)
+    const b = basisOf(this.at.azimuth, this.at.elevation, this.at.roll)
     return { origin: [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit) as Vec3, dir: [...b.fwd] as Vec3 }
   }
 
@@ -831,7 +837,7 @@ export class PixelStage {
       if (along <= -dv.distance * 0.99) return undefined
       return { x: r.left + r.width / 2 + x * px, y: r.top + r.height / 2 - y * px }
     }
-    const b = basisOf(this.at.azimuth, this.at.elevation)
+    const b = basisOf(this.at.azimuth, this.at.elevation, this.at.roll)
     const d = [0, 1, 2].map((i) => p[i] - this.at.target[i])
     const dot = (v: readonly number[]) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
     return { x: r.left + r.width / 2 + (dot(b.right) / this.state.unit) * px, y: r.top + r.height / 2 - (dot(b.up) / this.state.unit) * px }
@@ -996,8 +1002,8 @@ export class PixelStage {
     const unit = view ? view.unit : p.view.height / (el.clientHeight / px) / this.at.zoom
     // the view rocks to either side once a loop, where it is asked to: by the scene's own time, so a loop still joins
     const rocked = this.at.azimuth + (this.swing ? Math.sin((live / p.loop) * Math.PI * 2) * this.swing : 0)
-    const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit }
-    const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
+    const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit, roll: this.at.roll }
+    const b = basisOf(iso.azimuth, iso.elevation, iso.roll), s = snapped(iso, b)
     // a followed view is moved onto whole art pixels: the picture is never slid by part of one. With perspective nothing
     // is snapped: the picture is drawn about the target itself, and the dither is laid on the picture
     if (follow || view) s.shift = [0, 0]

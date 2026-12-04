@@ -20,7 +20,7 @@ import type { Blobs } from '../splat-core/blobs.ts'
 
 declare global {
   interface Window {
-    __globeNext?: { ready: boolean; stage: PixelStage; snow: Flurry; globe: Globe; surfels: number; shake: (strength?: number) => void; frame: (seconds?: number) => void; read: () => Uint8Array; onScreen: (p: readonly number[]) => [number, number] | undefined }
+    __globeNext?: { ready: boolean; stage: PixelStage; snow: Flurry; globe: Globe; surfels: number; shake: (strength?: number) => void; tilt: (degrees: number) => void; frame: (seconds?: number) => void; read: () => Uint8Array; onScreen: (p: readonly number[]) => [number, number] | undefined }
   }
 }
 
@@ -36,8 +36,37 @@ const AMOUNTS = [{ id: 'flurry', label: 'A flurry', count: 1500 }, { id: 'snow',
 const FLAKE = 0.0055
 /** How much of its own white a flake keeps whatever the light (a byte): enough to read as snow at night. */
 const FLAKE_KEEP = 90
-/** How far the globe rocks when shaken, as a share of its radius, and how fast that dies away (a third every this many seconds). */
-const ROCK = 0.035, ROCK_LIFE = 0.35
+/** How far the globe is tipped to each side when it is shaken by hand, in degrees. */
+const TILT = 45
+/**
+ * How the globe is moved in the hand, as moments (seconds) and how far it is tipped then (shares of `TILT`, toward the
+ * side the shake goes first): a hard shake goes to one side, the other, and both again; a tap once each way; a gentle
+ * tilt goes over slowly, waits and comes back.
+ */
+const MOVES = {
+  hard: [[0, 0], [0.24, 1], [0.62, -1], [1, 1], [1.38, -1], [1.74, 0]],
+  tap: [[0, 0], [0.24, 0.8], [0.62, -0.8], [0.95, 0]],
+  gentle: [[0, 0], [0.9, 1], [1.5, 1], [2.5, 0]],
+} as const
+type Move = keyof typeof MOVES
+/** How far a move has the globe tipped `since` seconds after it began (eased between its moments), and which stretch it is in; undefined once it is over. */
+function tippedAt(move: Move, since: number): { share: number; stretch: number } | undefined {
+  const keys = MOVES[move]
+  for (let i = 1; i < keys.length; i++) {
+    if (since >= keys[i][0]) continue
+    const u = (since - keys[i - 1][0]) / (keys[i][0] - keys[i - 1][0]), e = u * u * (3 - 2 * u)
+    return { share: keys[i - 1][1] + (keys[i][1] - keys[i - 1][1]) * e, stretch: i }
+  }
+  return undefined
+}
+/** The ways across, up and into a picture seen from `azimuth` and `elevation` and tipped `roll` (degrees): the stage's own. */
+function waysOf(azimuth: number, elevation: number, roll: number): [Vec3, Vec3, Vec3] {
+  const a = (azimuth * Math.PI) / 180, e = (elevation * Math.PI) / 180, r = (roll * Math.PI) / 180
+  const fwd: Vec3 = [-Math.sin(a) * Math.cos(e), -Math.sin(e), -Math.cos(a) * Math.cos(e)], right: Vec3 = [Math.cos(a), 0, -Math.sin(a)]
+  const up: Vec3 = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]]
+  const c = Math.cos(r), n = Math.sin(r)
+  return [[0, 1, 2].map((i) => right[i] * c + up[i] * n) as Vec3, [0, 1, 2].map((i) => up[i] * c - right[i] * n) as Vec3, fwd]
+}
 /** A phone's shake, in meters a second squared, past which it counts, and how much more makes the hardest shake. */
 const MOTION_FROM = 13, MOTION_SPAN = 22
 /** The room the globe stands in, behind it: top and bottom, sRGB 0 to 1. */
@@ -97,8 +126,10 @@ export function SnowGlobeNext() {
   const snow = useRef<Flurry | undefined>(undefined)
   /** The flakes as a loose actor on the stage: their blobs follow the snow each frame. */
   const flakeActor = useRef<(LooseActor & { blobs: Blobs }) | undefined>(undefined)
-  /** The last shake, for the globe's rocking: when (on the wall clock, seconds) and which way across the view. */
-  const rocked = useRef<{ at: number; way: [number, number]; strength: number } | null>(null)
+  /** The move the globe is going through in the hand: which, when it began (on the wall clock, seconds), which side first and how hard. */
+  const moved = useRef<{ move: Move; at: number; side: number; strength: number; stretch: number } | null>(null)
+  /** For a check or a still: the globe held tipped this many degrees. */
+  const held = useRef(0)
   const drawn = useRef(0)
   const onShow = useRef({ detail })
   onShow.current = { detail }
@@ -195,7 +226,9 @@ export function SnowGlobeNext() {
     const { player, scenePlayer } = pixelPlayerFor(st, played, cut.scene.bones, { sky: ease, weather: false, overhead: false, calm, offscreen })
     Object.assign(player.view, { height: R * VIEW_SPAN })
     const base = player.pose
-    let last = NaN, rock: Vec3 = [0, 0, 0]
+    let last = NaN, roll = 0
+    // where the globe is tipped about: a little over its floor, so it stays in the picture as a hand turns it
+    const foot: Vec3 = [globe.center[0], globe.floor + R * 0.15, globe.center[2]]
     const advance = (dt: number) => {
       const before = s.moving > 0 || s.settled < s.count
       if (dt > 0) s.step(dt)
@@ -210,15 +243,27 @@ export function SnowGlobeNext() {
         advance(Math.min(dt, 0.1))
       }
       last = t
-      // a shake rocks the globe a little on its base, which dies away: the view's target slides, and back
-      const r = rocked.current
-      if (r && !calm) {
-        const since = performance.now() / 1000 - r.at, k = since < 3 ? ROCK * R * r.strength * Math.exp(-since / ROCK_LIFE) * Math.sin(since * 26) : 0
-        const a = (st.view.azimuth * Math.PI) / 180, now: Vec3 = [-Math.cos(a) * r.way[0] * k, r.way[1] * k * 0.5, Math.sin(a) * r.way[0] * k]
-        const v = st.view.target
-        st.setView({ target: [v[0] + now[0] - rock[0], v[1] + now[1] - rock[1], v[2] + now[2] - rock[2]] })
-        rock = now
-        if (k === 0) rocked.current = null
+      // shaken by hand, the globe is tipped to one side and the other about a point low in it: the view is tipped, that point kept
+      // where it is in the picture, and the snow feels which way is down
+      const m = moved.current
+      let next = held.current
+      if (m && !calm && !offscreen) {
+        const now = tippedAt(m.move, performance.now() / 1000 - m.at)
+        if (!now) moved.current = null
+        else {
+          next = now.share * TILT * m.side
+          // each time the hand turns back the other way, the snow is thrown again
+          if (now.stretch !== m.stretch && now.stretch < MOVES[m.move].length - 1) { s.shake(m.strength, [now.stretch % 2 ? m.side : -m.side, 0]); m.stretch = now.stretch }
+        }
+      }
+      if (next !== roll) {
+        const v = st.view, [r0, u0, f0] = waysOf(v.azimuth, v.elevation, roll), [r1, u1] = waysOf(v.azimuth, v.elevation, next)
+        const d = [0, 1, 2].map((i) => foot[i] - v.target[i]), dot = (w: Vec3) => d[0] * w[0] + d[1] * w[1] + d[2] * w[2]
+        const across = dot(r0), up = dot(u0), into = dot(f0)
+        st.setView({ roll: next, target: [0, 1, 2].map((i) => foot[i] - r1[i] * across - u1[i] * up - f0[i] * into) as Vec3 })
+        roll = next
+        const lean = (next * Math.PI) / 180, a = (v.azimuth * Math.PI) / 180
+        s.down = [Math.cos(a) * Math.sin(lean), -Math.cos(lean), -Math.sin(a) * Math.sin(lean)]
       }
     }
     const same = window.__globeNext?.globe === globe
@@ -232,6 +277,7 @@ export function SnowGlobeNext() {
     window.__globeNext = {
       ready: true, stage: st, snow: s, globe, surfels: cut.scene.count, frame, read: () => st.read(),
       shake: (strength = 1) => shakeNow.current(strength, [1, 0]),
+      tilt: (degrees: number) => { held.current = degrees },
       onScreen: (p) => { const q = st.screenAt(p), b = box.current?.getBoundingClientRect(); return q && b ? [(q.x - b.left) / b.width, (q.y - b.top) / b.height] : undefined },
     }
     layLight.current()
@@ -259,12 +305,13 @@ export function SnowGlobeNext() {
   useEffect(() => { stage.current?.setView({ zoom }) }, [zoom, snowKey])
   useEffect(() => { if (!offscreen && !failed) { if (playing) stage.current?.play(); else stage.current?.pause() } }, [playing, snowKey, failed, offscreen])
 
-  const shakeNow = useRef<(strength?: number, way?: [number, number]) => void>(() => {})
-  shakeNow.current = (strength = 1, way = [1, 0]) => {
+  const shakeNow = useRef<(strength?: number, way?: [number, number], move?: Move) => void>(() => {})
+  shakeNow.current = (strength = 1, way = [1, 0], move) => {
     const s = snow.current, st = stage.current
     if (!s || !st) return
     s.shake(strength, way)
-    rocked.current = { at: performance.now() / 1000, way, strength }
+    // a move already under way is left to finish
+    if (move && !moved.current) moved.current = { move, at: performance.now() / 1000, side: way[0] < 0 ? -1 : 1, strength, stretch: 1 }
     if (!playing && !offscreen) setPlaying(true)
     st.invalidate()
   }
@@ -308,7 +355,7 @@ export function SnowGlobeNext() {
     onTap: (e) => {
       if ((e.target as HTMLElement).closest('button')) return
       const r = box.current!.getBoundingClientRect()
-      shakeNow.current(0.75, [(e.clientX - r.left) / r.width < 0.5 ? -1 : 1, 0.5 - (e.clientY - r.top) / r.height])
+      shakeNow.current(0.75, [(e.clientX - r.left) / r.width < 0.5 ? -1 : 1, 0.5 - (e.clientY - r.top) / r.height], 'tap')
     },
   })
   const reset = () => {
@@ -339,7 +386,7 @@ export function SnowGlobeNext() {
           <div ref={box} data-testid="globe-next-view" className="absolute inset-0 touch-none overflow-hidden" style={{ background: 'linear-gradient(#332e47, #0f0d17)' }}
             tabIndex={0} role="application" aria-roledescription="3D view"
             aria-label={`A snow globe holding the ${label.toLowerCase()}. Press Space or Enter to shake it. Drag to turn it; scroll or pinch to zoom.`}
-            onKeyDown={(ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); shakeNow.current(1, [Math.random() < 0.5 ? -1 : 1, 0]) } }}
+            onKeyDown={(ev) => { if (ev.key === ' ' || ev.key === 'Enter') { ev.preventDefault(); shakeNow.current(1, [Math.random() < 0.5 ? -1 : 1, 0], 'hard') } }}
             {...handlers}
           >
             <canvas ref={canvas} className="absolute block max-w-none" style={{ imageRendering: 'pixelated' }} aria-hidden />
@@ -347,7 +394,7 @@ export function SnowGlobeNext() {
             {noGraphics && <p role="alert" className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink">This browser gave the page no graphics. If it switched them off after a crash, closing the tab and opening the page again brings them back.</p>}
             {failed && <p role="alert" className="absolute inset-x-3 top-3 z-10 rounded-lg bg-paper/90 px-3 py-2 text-sm text-ink" data-testid="globe-next-failed">Could not draw the globe: {failed}. <button type="button" className="underline" onClick={() => location.reload()}>Load the page again</button></p>}
             {lighter && !failed && <p className="absolute inset-x-3 top-3 rounded-lg bg-paper/90 px-3 py-2 text-xs text-ink">The graphics were lost last time, so the globe opened at Standard detail. <button type="button" className="underline" onClick={() => setLighter(false)}>Dismiss</button></p>}
-            {ready && <div className="absolute bottom-3 left-1/2 -translate-x-1/2"><Button primary small onPointerDown={(e: React.PointerEvent) => e.stopPropagation()} onClick={() => shakeNow.current(1, [Math.random() < 0.5 ? -1 : 1, 0.2])} data-testid="globe-next-shake">Shake it</Button></div>}
+            {ready && <div className="absolute bottom-3 left-1/2 -translate-x-1/2"><Button primary small onPointerDown={(e: React.PointerEvent) => e.stopPropagation()} onClick={() => shakeNow.current(1, [Math.random() < 0.5 ? -1 : 1, 0.2], 'hard')} data-testid="globe-next-shake">Shake it</Button></div>}
             {ready && <ResetViewButton onClick={reset} testId="globe-next-reset" />}
           </div>
         }
@@ -375,8 +422,8 @@ export function SnowGlobeNext() {
             id: 'snow', label: 'Snow', content: (
               <div className={TAB_SECTIONS}>
                 <div className="flex flex-wrap gap-1.5">
-                  <Button small onClick={() => shakeNow.current(1, [1, 0.3])}>Shake hard</Button>
-                  <Button small onClick={() => shakeNow.current(0.35, [-1, 0])}>Tilt gently</Button>
+                  <Button small onClick={() => shakeNow.current(1, [1, 0.3], 'hard')}>Shake hard</Button>
+                  <Button small onClick={() => shakeNow.current(0.35, [-1, 0], 'gentle')}>Tilt gently</Button>
                   <Button small onClick={() => { snow.current?.lieDown(); const a = flakeActor.current; if (a && snow.current) { placeFlakes(snow.current as never, a.blobs); stage.current?.reshape(a) } stage.current?.invalidate() }} data-testid="globe-next-settle">Let it all settle</Button>
                 </div>
                 <Field label="How much snow">
