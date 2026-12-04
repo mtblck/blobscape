@@ -38,6 +38,8 @@ const FLAKE = 0.0055
 const FLAKE_KEEP = 90
 /** How far the globe is tipped to each side when it is shaken by hand, in degrees. */
 const TILT = 45
+/** How much of the globe's turning the water does not follow (all of it: 1), which is how fast it turns as the globe sees it. */
+const WATER_LAG = 0.85
 /**
  * How the globe is moved in the hand, as moments (seconds) and how far it is tipped then (shares of `TILT`, toward the
  * side the shake goes first): a hard shake goes to one side, the other, and both again; a tap once each way; a gentle
@@ -242,6 +244,7 @@ export function SnowGlobeNext() {
         if (dt < 0) dt += player.loop
         advance(Math.min(dt, 0.1))
       }
+      const turned = Number.isFinite(last) ? Math.min(Math.abs(t - last) || 1 / 60, 0.1) : 1 / 60
       last = t
       // shaken by hand, the globe is tipped to one side and the other about a point low in it: the view is tipped, that point kept
       // where it is in the picture, and the snow feels which way is down
@@ -253,14 +256,18 @@ export function SnowGlobeNext() {
         else {
           next = now.share * TILT * m.side
           // each time the hand turns back the other way, the snow is thrown again
-          if (now.stretch !== m.stretch && now.stretch < MOVES[m.move].length - 1) { s.shake(m.strength, [now.stretch % 2 ? m.side : -m.side, 0]); m.stretch = now.stretch }
+          if (m.move !== 'gentle' && now.stretch !== m.stretch && now.stretch < MOVES[m.move].length - 1) { s.shake(m.strength, [now.stretch % 2 ? m.side : -m.side, 0]); m.stretch = now.stretch }
         }
       }
+      // the water stays as it was while the globe turns round it: to the globe, it turns the other way
+      if (next === roll) { if (s.spin[0] || s.spin[1] || s.spin[2]) s.spin = [0, 0, 0] }
       if (next !== roll) {
         const v = st.view, [r0, u0, f0] = waysOf(v.azimuth, v.elevation, roll), [r1, u1] = waysOf(v.azimuth, v.elevation, next)
         const d = [0, 1, 2].map((i) => foot[i] - v.target[i]), dot = (w: Vec3) => d[0] * w[0] + d[1] * w[1] + d[2] * w[2]
         const across = dot(r0), up = dot(u0), into = dot(f0)
         st.setView({ roll: next, target: [0, 1, 2].map((i) => foot[i] - r1[i] * across - u1[i] * up - f0[i] * into) as Vec3 })
+        const rate = (((next - roll) * Math.PI) / 180 / Math.max(turned, 1 / 120)) * WATER_LAG
+        s.spin = [-f0[0] * rate, -f0[1] * rate, -f0[2] * rate]
         roll = next
         const lean = (next * Math.PI) / 180, a = (v.azimuth * Math.PI) / 180
         s.down = [Math.cos(a) * Math.sin(lean), -Math.cos(lean), -Math.sin(a) * Math.sin(lean)]
@@ -309,7 +316,8 @@ export function SnowGlobeNext() {
   shakeNow.current = (strength = 1, way = [1, 0], move) => {
     const s = snow.current, st = stage.current
     if (!s || !st) return
-    s.shake(strength, way)
+    // a gentle tilt only leans it: the snow is carried by the water and falls toward the low side
+    if (move !== 'gentle' || calm || offscreen) s.shake(strength, way)
     // a move already under way is left to finish
     if (move && !moved.current) moved.current = { move, at: performance.now() / 1000, side: way[0] < 0 ? -1 : 1, strength, stretch: 1 }
     if (!playing && !offscreen) setPlaying(true)

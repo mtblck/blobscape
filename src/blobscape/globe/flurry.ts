@@ -222,7 +222,7 @@ export class Flurry {
   }
 
   /** How much is moving, 0 to 1, for the page to say. */
-  get moving(): number { return this.stir }
+  get moving(): number { return this.stir || (this.spin[0] || this.spin[1] || this.spin[2] || this.down[1] > -TIPPED ? 1 : 0) }
 
   /** How many flakes are lying on the ground. */
   get settled(): number {
@@ -236,6 +236,11 @@ export class Flurry {
    * hand. While it leans past `TIPPED`, snow that lies slides off and nothing settles.
    */
   down: Vec3 = [0, -1, 0]
+  /**
+   * How the water turns as the globe sees it, a turn about its middle in radians a second: water does not turn with a
+   * globe turned in the hand, so to the globe it turns the other way, and carries the snow with it.
+   */
+  spin: Vec3 = [0, 0, 0]
 
   /** Moves the snow on `dt` seconds, in steps of at most 1 / `TICKS`. */
   step(dt: number) {
@@ -253,9 +258,14 @@ export class Flurry {
     const { pos, vel } = this
     const jostle = this.stir * 0.12 * R * Math.sqrt(dt), t = this.time
     const down = this.down, tipped = down[1] > -TIPPED
+    const spin = this.spin, c = this.globe.center, turning = spin[0] !== 0 || spin[1] !== 0 || spin[2] !== 0
     for (let i = 0; i < this.count; i++) {
       const o = i * 3
       this.water(pos[o], pos[o + 1], pos[o + 2], u)
+      if (turning) {
+        const x = pos[o] - c[0], y = pos[o + 1] - c[1], z = pos[o + 2] - c[2]
+        u[0] += spin[1] * z - spin[2] * y; u[1] += spin[2] * x - spin[0] * z; u[2] += spin[0] * y - spin[1] * x
+      }
       const speed = Math.hypot(u[0], u[1], u[2])
       if (this.lying[i]) {
         if (speed < lift && !tipped) continue
