@@ -1131,9 +1131,12 @@ uniform int uWindows;
 uniform vec4 uWinAt[4], uWinHalf[4];
 uniform vec3 uWinColor[4];
 uniform sampler2D uSim, uBase;
-uniform float uHasBase;
-// the water's height in a cell: what the stage stepped itself, over what the scene's own water was worked out to be
-float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
+uniform float uHasBase, uIced;
+// how frozen the water is at a place on its grid (ice.ts), where the scene's own water is handed in with its ice
+float iceAt(vec2 uv) { return uIced > 0. ? texture(uBase, uv).a : 0.; }
+// the water's height in a cell: what the stage stepped itself (a tap's rings, stilled by ice), over what the scene's
+// own water was worked out to be (which comes stilled already)
+float waterH(vec2 uv) { return texture(uSim, uv).r * (1. - iceAt(uv)) + texture(uBase, uv).r * uHasBase; }
 uniform vec4 uWaterGrid;
 uniform vec2 uWaterCells;
 uniform float uWaterLevel, uCaustics, uRipple;
@@ -1413,7 +1416,8 @@ void main() {
         vec2 uv = at / uWaterCells, e = 1. / uWaterCells;
         float h = waterH(uv);
         float curve = waterH(uv + vec2(e.x, 0.)) + waterH(uv - vec2(e.x, 0.)) + waterH(uv + vec2(0., e.y)) + waterH(uv - vec2(0., e.y)) - 4. * h;
-        sun *= clamp(1. - curve * uRipple * uCaustics / uWaterGrid.z, 0.35, 3.);
+        // (ice gathers no light on the bed)
+        sun *= mix(clamp(1. - curve * uRipple * uCaustics / uWaterGrid.z, 0.35, 3.), 1., iceAt(uv));
       }
     }
     if (uGlassShade > 0. && sun > 0.) light += uSunColor * sun * throughGlass(w, n);
@@ -1448,7 +1452,8 @@ void main() {
           vec3 down = uLampAt[i].xyz - hit;
           float g2 = dot(down, down), fade2 = max(1. - g2 / (r2 * 4.), 0.), near = 1. - thrown / uGlints.y;
           float came = inCone(i, down, g2) * (fade2 * fade2 / (1. + g2 / r2)) * max(dot(n, seen) * inversesqrt(max(dot(seen, seen), 1e-6)) * 0.8 + 0.2, 0.);
-          light += uLampColor[i] * came * ${CAUSTIC_REFLECT.toFixed(3)} * uGlints.x * focus * near * near * ${GLINT_BRIGHT.toFixed(3)};
+          // (ice is matte: it throws no lines of light back)
+          light += uLampColor[i] * came * ${CAUSTIC_REFLECT.toFixed(3)} * uGlints.x * focus * near * near * ${GLINT_BRIGHT.toFixed(3)} * (1. - iceAt(uv));
         }
       }
     }
@@ -1541,8 +1546,12 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uDepthMap, uSim, uWet, uBase;
-uniform float uHasBase;
-float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
+uniform float uHasBase, uIced;
+// the light from all round and the sun together, for ice (which is lit, where water mirrors)
+uniform vec3 uLightAll;
+// (the light pass's twins: a tap's rings are stilled by ice)
+float iceAt(vec2 uv) { return uIced > 0. ? texture(uBase, uv).a : 0.; }
+float waterH(vec2 uv) { return texture(uSim, uv).r * (1. - iceAt(uv)) + texture(uBase, uv).r * uHasBase; }
 float foamHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float foamNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
@@ -1713,8 +1722,38 @@ void main() {
       c = mix(c, vec3(0.9, 0.95, 0.96), 0.9 * smoothstep(0.25, 0.85, froth * (0.45 + 1.1 * lace)));
     }
   }
-  // what glows under the water is seen through it: little of its halo comes up
-  color = vec4(toDisplay(c), lit.a * keep * 0.25);
+  // Ice (ice.ts): where the cell has frozen the surface is a pale matte sheet. Its edge is ragged, not a fade (the
+  // ice is known a cell at a time; smooth noise fixed on the water breaks the line up); what is under shows through
+  // dimly, hardly anything is mirrored in it, and cracks fixed in the world run through it. It has no light of its
+  // own to go by here, so it takes the light that reaches the bed under it, paled, and the light from all round.
+  float sheet = 0.;
+  float ice = iceAt(uv);
+  if (ice > 0.003) {
+    sheet = smoothstep(0.42, 0.58, ice + (foamNoise(g * 0.9 + 3.) - 0.5) * 0.35);
+    if (sheet > 0.) {
+      vec3 bedLit = toLinear(lit.rgb);
+      float most = max(bedLit.r, max(bedLit.g, bedLit.b));
+      vec3 reached = mix(vec3(most), bedLit, 0.6);
+      vec3 frozen = vec3(0.74, 0.84, 0.92) * (reached * 1.5 + uLightAll * 0.42) + bedLit * 0.25;
+      // thicker ice is whiter
+      frozen = mix(frozen, vec3(0.86, 0.92, 0.97) * (reached * 1.2 + uLightAll * 0.6), 0.35 * smoothstep(0.6, 1., ice));
+      // cracks: the borders between cells of points scattered over the ice
+      vec2 q = at.xz / (uWaterGrid.z * 7.), qi = floor(q), qf = fract(q);
+      float d1 = 9., d2 = 9.;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec2 o = vec2(float(i), float(j)), pt = o + vec2(foamHash(qi + o), foamHash(qi + o + 17.3)) - qf;
+        float d = dot(pt, pt);
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+      }
+      float crack = 1. - smoothstep(0., max(1.2 * px / (uWaterGrid.z * 7.), 0.03), sqrt(d2) - sqrt(d1));
+      frozen *= 1. - 0.2 * crack;
+      // a dull sheen: a tenth of what the water mirrored
+      frozen = mix(frozen, seen, mirror * 0.12);
+      c = mix(c, frozen, sheet);
+    }
+  }
+  // what glows under the water is seen through it: little of its halo comes up (and less through ice)
+  color = vec4(toDisplay(c), lit.a * keep * 0.25 * (1. - 0.7 * sheet));
 }`
 
 // The lines: one pass over the lit picture that reads the depths, facings and ids round each pixel and decides which
@@ -2083,6 +2122,8 @@ export class SurfelView {
   private lag = 0
   private base!: WebGLTexture
   private hasBase = false
+  /** Whether the base's fourth number is how frozen each cell is (plain water handed in with its ice). */
+  private iced = false
   private baseData = new Float32Array(0)
   private baseSize = [0, 0]
   private waited = 0
@@ -2385,7 +2426,7 @@ export class SurfelView {
    * rings, what swims in it), a height a cell and how much foam lies there: the surface drawn is this plus whatever the
    * stage stepped itself (a tap's ring). `undefined` for none. The grid must be the water's own.
    */
-  setWaterBase(heights?: Float32Array, foam?: Float32Array, glow?: Float32Array, swell?: Float32Array) {
+  setWaterBase(heights?: Float32Array, foam?: Float32Array, glow?: Float32Array, swell?: Float32Array, ice?: Float32Array) {
     const gl = this.gl, w = this.water
     this.hasBase = !!(heights && w && heights.length === w.nx * w.nz)
     if (!this.hasBase || !w || !heights) return
@@ -2394,12 +2435,14 @@ export class SurfelView {
     const d = this.baseData
     // a cell: its height, its foam (a potion's swell under a bubble about to pop), and where the pool is molten its
     // glow (lava), or its dye and froth (a potion: `glow` holds the dye of every cell, then the froth of every cell)
-    const two = !!glow && glow.length >= n * 2
+    // (plain water has no glow: its fourth number is how frozen the cell is)
+    const two = !!glow && glow.length >= n * 2, iced = !glow && !!ice && ice.length === n
+    this.iced = iced
     for (let i = 0; i < n; i++) {
       d[i * 4] = heights[i]
       d[i * 4 + 1] = swell ? swell[i] : foam ? foam[i] : 0
       d[i * 4 + 2] = glow ? glow[i] : 0
-      d[i * 4 + 3] = two ? glow![n + i] : 0
+      d[i * 4 + 3] = two ? glow![n + i] : iced ? ice![i] : 0
     }
     gl.bindTexture(gl.TEXTURE_2D, this.base)
     // half floats can be read smoothly between cells everywhere, which whole floats cannot
@@ -2791,6 +2834,7 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.base)
     gl.uniform1i(this.u(p, 'uBase'), 14)
     gl.uniform1f(this.u(p, 'uHasBase'), this.hasBase ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uIced'), this.hasBase && this.iced ? 1 : 0)
     gl.uniform1f(this.u(p, 'uCaustics'), w && !w.molten && look && this.simAt.length ? look.caustics : 0)
     gl.uniform2f(this.u(p, 'uGlints'), w?.glints && this.simAt.length ? w.glints.strength : 0, w?.glints?.reach ?? 1)
     if (w) {
@@ -3108,6 +3152,8 @@ export class SurfelView {
       gl.uniform1f(this.u(wp, 'uMirrorReach'), w.mirror?.reach ?? 1)
       gl.uniform1f(this.u(wp, 'uFoam'), w.shore ?? look.foam)
       gl.uniform1f(this.u(wp, 'uHasBase'), this.hasBase ? 1 : 0)
+      gl.uniform1f(this.u(wp, 'uIced'), this.hasBase && this.iced && !w.molten ? 1 : 0)
+      gl.uniform3fv(this.u(wp, 'uLightAll'), lighting ? [lighting.ambient[0] + lighting.sunColor[0] * 0.6, lighting.ambient[1] + lighting.sunColor[1] * 0.6, lighting.ambient[2] + lighting.sunColor[2] * 0.6] : [1, 1, 1])
       gl.uniform3fv(this.u(wp, 'uBody'), w.body)
       gl.uniform3fv(this.u(wp, 'uSkyUp'), w.sky)
       gl.uniform3fv(this.u(wp, 'uSkyLow'), w.horizon)

@@ -173,6 +173,8 @@ export interface PixelPlayOptions {
   calm?: boolean
   /** True where frames are drawn on demand (`PixelStage.frame`, for a check or an export): nothing eases and snow lies at once. */
   offscreen?: boolean
+  /** Off screen, how far snow lying and the water's ice have come, 0 to 1 (all of it where left out). */
+  pile?: number
   /** The Glow setting: the scene's own (`finish.glow`) leaves its lights as written. */
   glow?: number
   /** More to do each frame (`ScenePlayer`'s steps). */
@@ -203,7 +205,7 @@ export interface PixelPlaying<T extends PlayedScene = PlayedScene> {
  * itself, and takes a room's near walls away itself, so the sun still sees them. A pool of lava or potion is drawn the
  * same way, from its glow (or its dye, froth and swell) a cell.
  */
-export function pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: T, bones: readonly Bone[], { sky, weather, overhead = true, skyEffect, calm = false, offscreen = false, glow = scene.finish.glow, steps }: PixelPlayOptions): PixelPlaying<T> {
+export function pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: T, bones: readonly Bone[], { sky, weather, overhead = true, skyEffect, calm = false, offscreen = false, pile, glow = scene.finish.glow, steps }: PixelPlayOptions): PixelPlaying<T> {
   const wall = () => (offscreen ? Infinity : performance.now() / 1000)
   const dressed = weather ? underSky(scene, () => sky.at(wall()), calm && !offscreen) : scene
   // the stage takes walls away itself, so the sun still sees them
@@ -218,7 +220,7 @@ export function pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: 
     view,
     pose: (sk, t) => {
       const now = performance.now() / 1000
-      scenePlayer.frame(sk, t, { sky: sky.at(offscreen ? Infinity : now), target: sky.target, eye: eye(), wall: now, glow, offscreen }, stage)
+      scenePlayer.frame(sk, t, { sky: sky.at(offscreen ? Infinity : now), target: sky.target, eye: eye(), wall: now, glow, offscreen, pile }, stage)
       // the backdrop is the sky of the moment
       player.sky = backdropOf(dressed.skyAt?.(t) ?? dressed.sky)
       // and the air: a scene's own haze, or the weather's, measured from the view's target so it stays put on the scene
@@ -231,7 +233,7 @@ export function pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: 
       const pond = scenePlayer.water
       if (pond) {
         scenePlayer.wet(t, eye(), stage)
-        stage.setWaterField({ heights: pond.water.h, foam: pond.foam, glow: pond.glowNow ?? undefined, swell: pond.swell ?? undefined })
+        stage.setWaterField({ heights: pond.water.h, foam: pond.foam, glow: pond.glowNow ?? undefined, swell: pond.swell ?? undefined, ice: pond.iceNow?.ice })
       }
     },
   }

@@ -14,6 +14,7 @@ import { effectOut, type SkyEffectId } from './skyEffects.ts'
 import { OPEN } from './setting.ts'
 import { skyState, windAt, type SkyState } from './skyRecipes.ts'
 import { pileStep } from './snowCover.ts'
+import { ICE_SETTLED } from './ice.ts'
 import { nightOf } from './styles/celLooks.ts'
 import type { SceneBeams } from './sunbeams.ts'
 
@@ -175,6 +176,7 @@ export class ScenePlayer {
   private readonly own: number
   private readonly opts: { floats: boolean; pokes: boolean; lights: boolean; steps?: PlayerSteps }
   private pileClock = 0
+  private iceClock = 0
   private readonly drawsSurface: boolean
   private readonly outdoor: number[]
   private fireClock = 0
@@ -249,18 +251,26 @@ export class ScenePlayer {
     fall?.pose(t, now)
     // snow lying builds up while snow falls and melts after, by the wall clock. An export holds it as it stands; off
     // screen it is all there at once (or none)
+    const reach = this.scene.exposure ?? OPEN
+    // the scene's water freezes while snow falls on it and thaws after (`ice.ts`), by the wall clock as snow lies: held
+    // in an export, and off screen all at once, as far as the snow lying has come (never lava or a potion, nor
+    // where the weather does not reach)
+    if (pond && !f.held) {
+      const dt = Math.min(0.25, Math.max(0, f.wall - this.iceClock))
+      this.iceClock = f.wall
+      pond.freeze(reach.answers ? now.snow : 0, f.offscreen ? Infinity : dt, ICE_SETTLED * (f.pile ?? 1))
+    }
     if (fall) {
       const dt = Math.min(0.25, Math.max(0, f.wall - this.pileClock))
       this.pileClock = f.wall
       let pile = piles.get(this.scene) ?? 0
       if (!f.held) piles.set(this.scene, (pile = f.offscreen ? (now.snow > 0.01 ? (f.pile ?? 1) : 0) : pileStep(pile, now.snow, dt)))
-      if (fall.pile(pile)) host.reshape(fall.cover)
+      if (fall.pile(pile, pond?.iceNow)) host.reshape(fall.cover)
       // the clouds gray with the sky they are in
       if (!this.cloudsDrawn && fall.shade(now)) host.reshape(fall.actors[0])
     }
     // the weather's rain on the scene's water (its rings as the share of the swarm that falls) and its wind's waves
     // (not where the weather does not reach: a pool in a cave, the sea bed, a room behind its window)
-    const reach = this.scene.exposure ?? OPEN
     if (pond) { pond.rain = reach.answers ? now.rain : 0; pond.waves = reach.answers ? now.wind : 0 }
     // the scene's own rain, snow and leaves are blown by the same wind, and its sails turn by it (in a calm too, so
     // they carry on from where the wind left them)

@@ -72,6 +72,8 @@ export function DioramaNext() {
   const calm = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
   const coarse = useMemo(() => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches, [])
   const offscreen = params.get('offscreen') === '1'
+  // off screen, how far snow lying and ice have come, 0 to 1 (all of it where left out): for a check or a still
+  const pile = offscreen && params.has('pile') ? Math.max(0, Math.min(1, Number(params.get('pile')) || 0)) : undefined
   const [which, setWhich] = useState(() => DIORAMAS.find((d) => d.id === params.get('scene'))?.id ?? DIORAMAS[0].id)
   // a scene opened from a file (a description as .json): it stays in the page, never in the address
   const [opened, setOpened] = useState<{ doc?: SceneDoc; mesh?: OpenedMesh; scene: Diorama }>()
@@ -276,7 +278,7 @@ export function DioramaNext() {
     if (!st || !cut || !shownId) return
     const scene = cut.scene
     // the engine's own wiring (pixel/play.ts): the scene player's fires, weather, sky effects and water handed to the stage each frame
-    const { player: pixel, scenePlayer, dressed } = pixelPlayerFor(st, scene, cut.bones, { sky: ease.current, weather: weathered && !space, overhead, skyEffect: space ? undefined : skyEffect, calm, offscreen })
+    const { player: pixel, scenePlayer, dressed } = pixelPlayerFor(st, scene, cut.bones, { sky: ease.current, weather: weathered && !space, overhead, skyEffect: space ? undefined : skyEffect, calm, offscreen, pile })
     // the same cut, played anew: the view stays
     st.setPlayer(pixel)
     st.setExtras(scenePlayer.extras)

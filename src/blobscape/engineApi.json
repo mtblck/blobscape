@@ -1082,6 +1082,39 @@
        "optional": true,
        "type": "boolean",
        "doc": "Whether it casts shadows (`shadow.ts`): blobs between a blob and the light take some of it. Off unless set."
+      },
+      {
+       "name": "cone",
+       "optional": true,
+       "type": "LightCone",
+       "doc": "It shines one way only, as a street lamp or a headlight does (`LightCone`). The pixel renderer lights only what\nis inside the cone and draws the light in the air there; `SplatWorld` takes no notice and lights all round."
+      }
+     ]
+    },
+    {
+     "name": "LightCone",
+     "kind": "interface",
+     "doc": "The cone a light shines in (`PointLight.cone`): its tip is at the light.",
+     "props": [
+      {
+       "name": "toward",
+       "type": "[number, number, number]",
+       "doc": "The way down its middle, of length 1."
+      },
+      {
+       "name": "angle",
+       "type": "number",
+       "doc": "From its middle to its edge, in degrees (under 90)."
+      },
+      {
+       "name": "soft",
+       "type": "number",
+       "doc": "How much of that angle, from the edge inward, the light fades over: 0 a hard edge, 1 fading all the way from the middle."
+      },
+      {
+       "name": "air",
+       "type": "number",
+       "doc": "How much of its light the air in the cone shows: 0 none (only surfaces are lit), 1 a lamp on a damp night."
       }
      ]
     },
@@ -4979,6 +5012,12 @@
        "optional": true,
        "type": "number",
        "doc": "With `shadows`: how much open room there is round the light, 0.15 where left out. Nothing nearer the light than\nthis shades it. A light in a small hollow (a stone lantern's light box) sets it to the hollow's size, or the stone\nright round it is taken for part of the lamp and lets the light through."
+      },
+      {
+       "name": "cone",
+       "optional": true,
+       "type": "{ toward: Vec3; angle: number; soft?: number; air?: number }",
+       "doc": "It shines one way only: a cone with its tip at the light, down the way `toward` points (any length), `angle`\ndegrees (5 to 85) from its middle to its edge, fading over the outer `soft` share of that (0.35 where left out).\n`air` is how much the air in the cone shows of it (1 where left out, 0 for none): a street lamp's cone on a damp\nnight, a headlight's beam. With `bone`, the cone turns with the bone. The pixel renderer draws it; the older blob\npages and Blocks light all round as if it were not said."
       }
      ]
     },
@@ -5159,7 +5198,7 @@
        "doc": "Where snow lies under (x, z): as `ground`, but on whatever takes light, moving or not (a swaying crown, a turning\nsail, a boat on the water, a walker), with the index of the bone that carries it (0 for the land or the water), so\nthe snow lying there can ride that bone (snowCover.ts `followSnow`). In the rest pose.",
        "signatures": [
         {
-         "code": "lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number }"
+         "code": "lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number; under?: number }"
         }
        ]
       }
@@ -5346,6 +5385,16 @@
          "code": "stands(x: number, z: number): boolean"
         }
        ]
+      },
+      {
+       "name": "depth",
+       "optional": true,
+       "doc": "How deep the water is at a point, in scene units (0 where there is none). Measured each time, as `wet` is: ice asks it (`ice.ts`).",
+       "signatures": [
+        {
+         "code": "depth(x: number, z: number): number"
+        }
+       ]
       }
      ]
     },
@@ -5524,6 +5573,16 @@
      ]
     },
     {
+     "name": "turnedBy",
+     "kind": "function",
+     "doc": "A direction in the rest pose as bone `b`'s skin matrix turns it, of length 1 (a cone of light a bone carries).",
+     "signatures": [
+      {
+       "code": "turnedBy(m: ArrayLike<number>, b: number, options: readonly number[]): Vec3"
+      }
+     ]
+    },
+    {
      "name": "flickerAt",
      "kind": "const",
      "doc": "How bright a flickering light is `u` of the way through the loop, beside its own strength: two flickers out of step, so it doesn't beat like a clock, but still loops.",
@@ -5536,6 +5595,28 @@
      "signatures": [
       {
        "code": "lightsAt(lights: readonly LightDoc[], u: number): PointLight[]"
+      }
+     ]
+    },
+    {
+     "name": "CONE_SOFT",
+     "kind": "const",
+     "doc": "How much of a cone's angle its light fades over, and how much of it the air shows, where a description leaves them out.",
+     "type": "0.35"
+    },
+    {
+     "name": "CONE_AIR",
+     "kind": "const",
+     "doc": "How much of a cone's angle its light fades over, and how much of it the air shows, where a description leaves them out.",
+     "type": "1"
+    },
+    {
+     "name": "coneOf",
+     "kind": "function",
+     "doc": "A description's cone as a light carries it: its way made of length 1, and what was left out filled in.",
+     "signatures": [
+      {
+       "code": "coneOf(c: { toward: Vec3; angle: number; soft?: number; air?: number }): LightCone"
       }
      ]
     },
@@ -6842,6 +6923,18 @@
        "name": "rain",
        "type": "number",
        "doc": "How much of the rain from outside the scene (`addRain`) is falling: the share of its swarm out, 0 to 1."
+      },
+      {
+       "name": "ice",
+       "readonly": true,
+       "type": "IceField | null",
+       "doc": "The pond's ice (`ice.ts`): how frozen each cell is. None over lava or a potion, which never freeze. It is made the\nfirst time it is asked for (it measures the water's depth), with no ice on it."
+      },
+      {
+       "name": "iceNow",
+       "readonly": true,
+       "type": "IceField | null",
+       "doc": "The pond's ice where it has been made (snow has fallen on it), without making it."
       }
      ],
      "methods": [
@@ -6878,6 +6971,24 @@
        "signatures": [
         {
          "code": "addWind(way?: readonly [number, number]): void"
+        }
+       ]
+      },
+      {
+       "name": "iceAt",
+       "doc": "How frozen the water is at a point, 0 to 1: 0 where it never froze, and without making the ice to find out.",
+       "signatures": [
+        {
+         "code": "iceAt(x: number, z: number): number"
+        }
+       ]
+      },
+      {
+       "name": "freeze",
+       "doc": "Freezes the water under a snowfall of `snow` (0 to 1) for `dt` seconds more, or thaws it when none falls; with\n`dt` Infinity it is set at once as `seconds` of that snowfall leave it (off screen, where no clock runs). Ice\nstills the waves under it (`set`), and what floats rides them less. Returns whether the ice changed.",
+       "signatures": [
+        {
+         "code": "freeze(snow: number, dt: number, seconds?: number): boolean"
         }
        ]
       },
@@ -7998,10 +8109,10 @@
       },
       {
        "name": "pile",
-       "doc": "Sets how deep the snow lying is, 0 to 1. Returns whether it changed by enough to send up again (`Stage.reshape(cover)`).",
+       "doc": "Sets how deep the snow lying is, 0 to 1, with the scene's ice where its water has any (`SceneWater.iceNow`): snow\nlies on water only where it has frozen. Returns whether it changed by enough to send up again (`Stage.reshape(cover)`).",
        "signatures": [
         {
-         "code": "pile(depth: number): boolean"
+         "code": "pile(depth: number, ice?: { ice: ArrayLike<number>; version: number } | null): boolean"
         }
        ]
       },
@@ -8580,6 +8691,18 @@
        "doc": "The depth the layer was last set for."
       },
       {
+       "name": "over",
+       "optional": true,
+       "type": "Int32Array<ArrayBufferLike>",
+       "doc": "For a blob that lies on water, the cell of the water's grid it is over (`makeSnowCover`'s `water`); -1 on land. Left out where none does."
+      },
+      {
+       "name": "iced",
+       "optional": true,
+       "type": "number",
+       "doc": "The version of the ice the layer was last set for (`pileSnow`)."
+      },
+      {
        "name": "follows",
        "optional": true,
        "type": "{ from: Skeleton; index: Int16Array }",
@@ -8590,26 +8713,32 @@
     {
      "name": "Lying",
      "kind": "type",
-     "doc": "Where a spot of snow lies: the height, and the bone of the scene's that carries it.",
+     "doc": "Where a spot of snow lies: the height, and the bone of the scene's that carries it. Where that is something that\nmoves about, `under` is the still ground beneath it, which takes snow of its own: the thing moves off and the\nground it stood over at rest is as white as the rest (left out where there is none, or the top is the ground).",
      "type": "unknown"
     },
     {
      "name": "makeSnowCover",
      "kind": "function",
-     "doc": "Lays the layer over a disc of `radius` round (`x`, `z`) at `spacing` between blobs. `ground(x, z, top, bottom)` is\nwhere something falling from `top` comes to rest (`bottom` where it meets nothing); `dry(x, y, z)` leaves out a\nspot (water: snow falling on it melts). `sun` (toward the light) shades faces turned away a little blue.",
+     "doc": "Lays the layer over a disc of `radius` round (`x`, `z`) at `spacing` between blobs. `ground(x, z, top, bottom)` is\nwhere something falling from `top` comes to rest (`bottom` where it meets nothing); `dry(x, y, z)` leaves out a\nspot (lava: snow falling on it melts); `water(x, y, z)` says which cell of a pond's grid a spot on water is over\n(-1 on land), and snow lies there only while that cell is frozen (`pileSnow`'s `ice`). `sun` (toward the light)\nshades faces turned away a little blue.",
      "signatures": [
       {
-       "code": "makeSnowCover(ground: (x: number, z: number, top: number, bottom: number) => number | Lying, options: { x: number; z: number; radius: number; top: number; bottom: number; spacing: number; bones?: readonly Bone[]; sun?: readonly number[]; dry?: (x: number, y: number, z: number) => boolean; warm?: readonly { at: readonly number[]; reach: number }[] }): SnowCover"
+       "code": "makeSnowCover(ground: (x: number, z: number, top: number, bottom: number) => number | Lying, options: { x: number; z: number; radius: number; top: number; bottom: number; spacing: number; bones?: readonly Bone[]; sun?: readonly number[]; dry?: (x: number, y: number, z: number) => boolean; water?: (x: number, y: number, z: number) => number; warm?: readonly { at: readonly number[]; reach: number }[] }): SnowCover"
       }
      ]
     },
     {
+     "name": "SNOW_ON_ICE",
+     "kind": "const",
+     "doc": "How frozen water must be before snow starts to lie on it; it lies whole on water frozen through.",
+     "type": "0.6"
+    },
+    {
      "name": "pileSnow",
      "kind": "function",
-     "doc": "Sets the layer for a depth from 0 to 1. Returns whether anything changed (then hand it to `Stage.reshape`).",
+     "doc": "Sets the layer for a depth from 0 to 1. Snow over water (`SnowCover.over`) lies only where the water has frozen:\n`ice` is the pond's ice a cell (`IceField`), and with none the water is open and takes no snow. Returns whether\nanything changed (then hand it to `Stage.reshape`).",
      "signatures": [
       {
-       "code": "pileSnow(cover: SnowCover, depth: number): boolean"
+       "code": "pileSnow(cover: SnowCover, depth: number, ice?: { ice: ArrayLike<number>; version: number } | null): boolean"
       }
      ]
     },
@@ -20762,6 +20891,208 @@
    ]
   },
   {
+   "id": "ice",
+   "title": "Water that freezes",
+   "group": "simulation",
+   "doc": "Water that freezes when it snows (Matt, 2026-12-04: \"can we figure out freezing simulated water so that when it\nsnows, the snow can pile on it\"). A shared recipe: every scene with `water` has it, and nothing is written a scene.\n\n`IceField` holds how frozen each cell of a pond's grid is, 0 (open water) to 1 (ice that carries snow), and steps it\nby the clock from how much snow falls. Ice starts where water touches something colder than itself, a bank or a\nthing standing in it, and grows out from there cell by cell: a cell freezes only beside a bank or a neighbor that\nis mostly ice, at `ICE_FRONT` units a second in heavy snow, slower the deeper the water under it (`ICE_DEEP`), and\nthe water's own warmth works against it by its depth (`ICE_WARMTH`). So a puddle is ice in a quarter of a minute,\na pond in a minute or two from its rim inward, and a sea keeps to a shelf along its shore: light snow freezes only\nthe shallows. Nothing freezes within reach of a warm light (`warm`), which keeps a hole open. When the snow stops\nthe same field runs backward: it thaws from the deep middle out, the rim last.\n\nIt is plain numbers, so it runs in Node tests. `SceneWater` owns one (`SceneWater.ice`), stills its waves by it and\nhands it to whatever draws the surface; `snowCover.ts` lays snow over the cells it has frozen.",
+   "entries": [
+    {
+     "name": "ICE_FRONT",
+     "kind": "const",
+     "doc": "How fast the edge of the ice moves out from a bank over shallow water in heavy snow, in scene units a second.",
+     "type": "0.012"
+    },
+    {
+     "name": "ICE_DEEP",
+     "kind": "const",
+     "doc": "The depth of water that halves how fast it freezes, in scene units.",
+     "type": "0.08"
+    },
+    {
+     "name": "ICE_WARMTH",
+     "kind": "const",
+     "doc": "How fast the warmth of deep water melts ice from under, a second: what keeps a sea open past its shore.",
+     "type": "0.06"
+    },
+    {
+     "name": "THAW_SECONDS",
+     "kind": "const",
+     "doc": "How many seconds shallow ice takes to thaw once no snow falls (deeper water thaws sooner).",
+     "type": "40"
+    },
+    {
+     "name": "ICE_HOLDS",
+     "kind": "const",
+     "doc": "How frozen a cell must be before the cell beside it starts to freeze, and before snow lies on it.",
+     "type": "0.6"
+    },
+    {
+     "name": "ICE_SETTLED",
+     "kind": "const",
+     "doc": "The seconds of freezing a scene drawn off screen is given at once (a still or a check, where no clock runs).",
+     "type": "240"
+    },
+    {
+     "name": "IceGrid",
+     "kind": "interface",
+     "doc": "What an `IceField` is laid over: a pond's grid.",
+     "props": [
+      {
+       "name": "nx",
+       "type": "number",
+       "doc": "Cells along x."
+      },
+      {
+       "name": "nz",
+       "type": "number",
+       "doc": "Cells along z."
+      },
+      {
+       "name": "x0",
+       "type": "number",
+       "doc": "The grid's corner along x."
+      },
+      {
+       "name": "z0",
+       "type": "number",
+       "doc": "The grid's corner along z."
+      },
+      {
+       "name": "cell",
+       "type": "number",
+       "doc": "A cell's side."
+      },
+      {
+       "name": "wet",
+       "type": "ArrayLike<number>",
+       "doc": "Which cells hold water: 1 for wet."
+      }
+     ]
+    },
+    {
+     "name": "IceOptions",
+     "kind": "interface",
+     "doc": "What a field is told about its pond beyond the grid.",
+     "props": [
+      {
+       "name": "depth",
+       "optional": true,
+       "type": "(x: number, z: number) => number",
+       "doc": "How deep the water is at a point, in scene units (asked a few times a cell at most; left out, shallow everywhere)."
+      },
+      {
+       "name": "stands",
+       "optional": true,
+       "type": "(x: number, z: number) => boolean",
+       "doc": "Whether something stands out of the water at a dry point (a bank, a rock, a post), which ice starts from. Left\nout, every dry cell inside the grid does. The grid's own edge never does: past it a sea goes on."
+      },
+      {
+       "name": "warm",
+       "optional": true,
+       "type": "readonly { at: readonly number[]; reach: number }[]",
+       "doc": "Warm lights over the water (`warmthOf`): nothing freezes within `reach` of one, and ice there melts."
+      },
+      {
+       "name": "level",
+       "optional": true,
+       "type": "number",
+       "doc": "The height of the water's surface, for the distance to a warm light (0 left out)."
+      }
+     ]
+    },
+    {
+     "name": "chillOf",
+     "kind": "const",
+     "doc": "How much a snowfall of `snow` (0 to 1) chills water: by its square, as snow lying builds (`pileStep`).",
+     "type": "(snow: number) => number"
+    },
+    {
+     "name": "IceField",
+     "kind": "class",
+     "doc": "How frozen each cell of a pond is, stepped by the clock: see the top of this file.",
+     "ctor": [
+      {
+       "code": "new IceField(grid: IceGrid, options?: IceOptions)"
+      }
+     ],
+     "props": [
+      {
+       "name": "ice",
+       "readonly": true,
+       "type": "Float32Array",
+       "doc": "How frozen each cell is, 0 to 1 (0 in dry cells)."
+      },
+      {
+       "name": "version",
+       "type": "number",
+       "doc": "Goes up each time `ice` changes."
+      },
+      {
+       "name": "share",
+       "type": "number",
+       "doc": "The share of the wet cells' ice there is, 0 (open) to 1 (frozen over), as last stepped."
+      },
+      {
+       "name": "depth",
+       "readonly": true,
+       "type": "Float32Array",
+       "doc": "How deep the water is under each cell."
+      },
+      {
+       "name": "shore",
+       "readonly": true,
+       "type": "Uint8Array",
+       "doc": "1 for a wet cell beside a bank or something standing in the water."
+      },
+      {
+       "name": "kept",
+       "readonly": true,
+       "type": "Uint8Array",
+       "doc": "1 for a wet cell a warm light keeps open."
+      }
+     ],
+     "methods": [
+      {
+       "name": "at",
+       "doc": "How frozen the water is at a point, 0 where there is none.",
+       "signatures": [
+        {
+         "code": "at(x: number, z: number): number"
+        }
+       ]
+      },
+      {
+       "name": "cellAt",
+       "doc": "The cell of the grid a point lies in when it is water, -1 otherwise.",
+       "signatures": [
+        {
+         "code": "cellAt(x: number, z: number): number"
+        }
+       ]
+      },
+      {
+       "name": "step",
+       "doc": "Moves the field on `dt` seconds under a snowfall of `snow` (0 to 1; 0 thaws it). Returns whether anything changed.",
+       "signatures": [
+        {
+         "code": "step(snow: number, dt: number): boolean"
+        }
+       ]
+      },
+      {
+       "name": "settle",
+       "doc": "The field as it stands after `seconds` of a snowfall of `snow` from open water, all at once: for a picture drawn\nwith no clock running. Asked again for the same snow and time it does nothing. Returns whether anything changed.",
+       "signatures": [
+        {
+         "code": "settle(snow: number, seconds?: number): boolean"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "potion",
    "title": "A potion that brews",
    "group": "simulation",
@@ -23580,10 +23911,10 @@
       },
       {
        "name": "setWaterField",
-       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.\n\nWhere the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1\n(`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles\nabout to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.",
+       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.\n\nWhere the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1\n(`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles\nabout to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.\n\n`ice` is how frozen each cell of plain water is, 0 to 1 (`SceneWater.iceNow`): the stage draws ice there, pale and\nmatte, with little mirrored in it and no caustics under it, and stills a tap's rings.",
        "signatures": [
         {
-         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike>; glow?: Float32Array<ArrayBufferLike>; swell?: Float32Array<ArrayBufferLike> } | undefined): void"
+         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike>; glow?: Float32Array<ArrayBufferLike>; swell?: Float32Array<ArrayBufferLike>; ice?: Float32Array<ArrayBufferLike> } | undefined): void"
         }
        ]
       },
@@ -23896,6 +24227,12 @@
        "optional": true,
        "type": "boolean",
        "doc": "True where frames are drawn on demand (`PixelStage.frame`, for a check or an export): nothing eases and snow lies at once."
+      },
+      {
+       "name": "pile",
+       "optional": true,
+       "type": "number",
+       "doc": "Off screen, how far snow lying and the water's ice have come, 0 to 1 (all of it where left out)."
       },
       {
        "name": "glow",
@@ -25576,6 +25913,12 @@
        "name": "range",
        "type": "number",
        "doc": "How far its light reaches, in the scene's units."
+      },
+      {
+       "name": "cone",
+       "optional": true,
+       "type": "{ toward: readonly number[]; angle: number; soft: number; air: number }",
+       "doc": "It shines one way only (the engine's `LightCone`): what is outside the cone gets `CONE_SPILL` of it, and the air inside shows it."
       }
      ]
     },

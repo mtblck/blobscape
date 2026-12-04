@@ -49,6 +49,10 @@ export interface SnowCover {
   size: Float32Array
   /** The depth the layer was last set for. */
   depth: number
+  /** For a blob that lies on water, the cell of the water's grid it is over (`makeSnowCover`'s `water`); -1 on land. Left out where none does. */
+  over?: Int32Array
+  /** The version of the ice the layer was last set for (`pileSnow`). */
+  iced?: number
   /** For each bone of the layer, its index in the skeleton `followSnow` was last given (-1: none), and that skeleton. */
   follows?: { from: Skeleton; index: Int16Array }
 }
@@ -79,15 +83,19 @@ function valueNoise(x: number, z: number): number {
 /**
  * Lays the layer over a disc of `radius` round (`x`, `z`) at `spacing` between blobs. `ground(x, z, top, bottom)` is
  * where something falling from `top` comes to rest (`bottom` where it meets nothing); `dry(x, y, z)` leaves out a
- * spot (water: snow falling on it melts). `sun` (toward the light) shades faces turned away a little blue.
+ * spot (lava: snow falling on it melts); `water(x, y, z)` says which cell of a pond's grid a spot on water is over
+ * (-1 on land), and snow lies there only while that cell is frozen (`pileSnow`'s `ice`). `sun` (toward the light)
+ * shades faces turned away a little blue.
  */
 export function makeSnowCover(
   ground: (x: number, z: number, top: number, bottom: number) => number | Lying,
-  { x, z, radius, top, bottom, spacing, sun = [0.4, 0.8, 0.4], dry, warm = [], bones }: {
+  { x, z, radius, top, bottom, spacing, sun = [0.4, 0.8, 0.4], dry, water, warm = [], bones }: {
     x: number; z: number; radius: number; top: number; bottom: number; spacing: number
     /** The scene's bones, which `ground`'s bone numbers index: each blob is carried by the bone under it. */
     bones?: readonly Bone[]
     sun?: readonly number[]; dry?: (x: number, y: number, z: number) => boolean
+    /** The cell of a pond's grid a spot on its water is over, -1 for a spot on land: snow lies on water only where it has frozen. */
+    water?: (x: number, y: number, z: number) => number
     /** Fires and lamps: snow does not lie within `reach` of one (it melts as it lands). */
     warm?: readonly { at: readonly number[]; reach: number }[]
   },
@@ -99,7 +107,7 @@ export function makeSnowCover(
   const lyingAt = (px: number, pz: number): Lying => { const g = ground(px, pz, top, bottom); return typeof g === 'number' ? { y: g, bone: 0 } : g }
   // every spot first, then laid in the order of the bones that carry them: what rides one bone lies together in the
   // layer, so a stage can send the snow on a thing that moved up again without the rest
-  const spots: { bone: number; rank: number; at: [number, number, number]; facing: [number, number, number]; size: number }[] = []
+  const spots: { bone: number; rank: number; at: [number, number, number]; facing: [number, number, number]; size: number; over: number }[] = []
   for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
     // a little off the grid, so the layer has no rows
     const px = x + (i + (hash2(i, j) - 0.5) * 0.6) * spacing, pz = z + (j + (hash2(j + 7, i) - 0.5) * 0.6) * spacing
@@ -124,10 +132,12 @@ export function makeSnowCover(
         bone: bones && bone > 0 && bone < bones.length ? bone : 0,
         rank: Math.min(0.999, 0.55 * valueNoise(px / clump, pz / clump) + 0.25 * (1 - flat) + 0.2 * hash2(i + 101, j - 33 + li * 57)),
         at: [px, y, pz], facing: [nx / nl, up, nz / nl], size: r * (0.85 + 0.3 * hash2(i - 5, j + 11)),
+        over: water ? water(px, y, pz) : -1,
       })
     }
   }
   spots.sort((p, q) => p.bone - q.bone)
+  const wet = spots.some((sp) => sp.over >= 0)
   for (const sp of spots) {
     carrier.push(sp.bone)
     rank.push(sp.rank)
@@ -146,19 +156,34 @@ export function makeSnowCover(
   const cover: SnowCover = {
     blobs, skin, skeleton, soft: true, weather: true, lies: true,
     rank: Float32Array.from(rank), at: Float32Array.from(at), normal: Float32Array.from(normal), size: Float32Array.from(size), depth: NaN,
+    ...(wet ? { over: Int32Array.from(spots, (sp) => sp.over) } : {}),
   }
   pileSnow(cover, 0)
   return cover
 }
 
-/** Sets the layer for a depth from 0 to 1. Returns whether anything changed (then hand it to `Stage.reshape`). */
-export function pileSnow(cover: SnowCover, depth: number): boolean {
+/** How frozen water must be before snow starts to lie on it; it lies whole on water frozen through. */
+export const SNOW_ON_ICE = 0.6
+
+/**
+ * Sets the layer for a depth from 0 to 1. Snow over water (`SnowCover.over`) lies only where the water has frozen:
+ * `ice` is the pond's ice a cell (`IceField`), and with none the water is open and takes no snow. Returns whether
+ * anything changed (then hand it to `Stage.reshape`).
+ */
+export function pileSnow(cover: SnowCover, depth: number, ice?: { ice: ArrayLike<number>; version: number } | null): boolean {
   const d = Math.max(0, Math.min(1, depth))
-  if (d === cover.depth) return false
+  const iced = cover.over ? (ice ? ice.version : -1) : undefined
+  if (d === cover.depth && iced === cover.iced) return false
   cover.depth = d
-  const { blobs, rank, at, normal, size } = cover
+  cover.iced = iced
+  const { blobs, rank, at, normal, size, over } = cover
   for (let k = 0; k < rank.length; k++) {
-    const grown = Math.max(0, Math.min(1, (d - rank[k] * (1 - GROW)) / GROW))
+    let grown = Math.max(0, Math.min(1, (d - rank[k] * (1 - GROW)) / GROW))
+    if (over && over[k] >= 0) {
+      // on water: only as far as it has frozen
+      const f = ice ? Math.max(0, Math.min(1, (ice.ice[over[k]] - SNOW_ON_ICE) / (1 - SNOW_ON_ICE))) : 0
+      grown *= f * f * (3 - 2 * f)
+    }
     const s = size[k] * grown, thick = size[k] * 0.22 * grown
     // it lies on the surface, and the layer rises as it deepens
     const lift = thick * 0.5 + size[k] * DEEPEST * 0.3 * d * grown

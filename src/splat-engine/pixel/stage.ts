@@ -396,7 +396,7 @@ export class PixelStage {
   private last = 0
   private standOut = new Float32Array(0)
   private standAll = new Float32Array(0)
-  private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
+  private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array; ice?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
   private melt: PixelMelt | undefined
@@ -773,8 +773,11 @@ export class PixelStage {
    * Where the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1
    * (`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles
    * about to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.
+   *
+   * `ice` is how frozen each cell of plain water is, 0 to 1 (`SceneWater.iceNow`): the stage draws ice there, pale and
+   * matte, with little mirrored in it and no caustics under it, and stills a tap's rings.
    */
-  setWaterField(field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined) {
+  setWaterField(field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array; ice?: Float32Array } | undefined) {
     this.field = field
     this.dirty = true
   }
@@ -1143,7 +1146,7 @@ export class PixelStage {
     }
     const fell = this.fell(at, now)
     this.lastDrawn = now
-    v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
+    v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell, this.field?.ice)
     v.draw(w, h, s.origin, b, unit, {
       melt: this.melt, persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,

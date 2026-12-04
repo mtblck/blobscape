@@ -325,6 +325,8 @@ most one pool: `water`, `lava` or `potion`.
   must be at least 4 cells each way and at most 40,000 cells. `bodies` (at most 12) push water aside as their bone
   moves, `floats` (at most 12) ride the surface on their bone, `swells` (at most 4) roll in from the open sea, `foam`
   (0 to 4) gathers where waves strike. Rain specks with `land` ring it where they come down.
+  Water freezes by itself under snow (ice grows in from the banks, shallow water first; snow then lies on it;
+  a warm light keeps a hole open), so write nothing for it.
 - `lava`: the same box as water, run slow and thick: rock wells up at `vents` (1 to 6), cools to a crust and bubbles.
 - `potion`: a round pool `{ at: [x, z], r, level }` that is stirred and bubbles. A prop may carry one.
 - `fires` (at most 10): `{ at, r }`, the middle and radius of the bed of fuel; `height` (from `r` to 12 `r`), `sparks`

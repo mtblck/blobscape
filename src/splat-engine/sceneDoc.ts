@@ -2130,6 +2130,8 @@ export interface WaterPlan {
   wet(x: number, z: number): boolean
   /** Whether something stands out of the water at a dry point (a rock, a bank, a post), rather than there being no ground at all (past the edge of a scene's sea). Measured each time, as `wet` is. */
   stands(x: number, z: number): boolean
+  /** How deep the water is at a point, in scene units (0 where there is none). Measured each time, as `wet` is: ice asks it (`ice.ts`). */
+  depth?(x: number, z: number): number
   /** Every raindrop that lands on the water in one loop: where, and how many seconds into the loop. */
   drops: WaterDrop[]
   /** What moves through the surface: a ball of radius `r` round the rest point `at`, riding the bone at index `bone`, moving water `draft` deep where it crosses. */
@@ -2616,6 +2618,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   }
   const specks = planSpecks(doc.air, doc.loop, under ?? groundAt, under ? level : pond?.level)
   const water = pond && pondBox ? planWater(pond, pondBox, doc, specks, bones, wetAt, standsAt) : undefined
+  if (water && pond) water.depth = (x, z) => { const bed = bedAt(x, z); return bed > -SMALL_REACH * 2 + 1e-6 ? Math.max(0, pond.level - bed) : 0 }
   if (water && doc.lava) water.lava = planLava(doc.lava, pondBox!)
   else if (water && doc.potion && !doc.water) water.potion = planPotion(doc.potion)
   const banks = doc.air?.mist ?? []
