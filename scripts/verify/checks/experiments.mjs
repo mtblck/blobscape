@@ -1148,8 +1148,9 @@ export default [
     entries: ['src/blobscape/SandSnowGoo.tsx'],
     files: ['src/splat-engine/mpm.ts', 'src/splat-engine/solids.ts', 'src/blobscape/flow/flow.worker.ts', 'src/blobscape/flow/box.ts', 'src/blobscape/flow/view.ts'],
     async run({ shots, join, fails, ok, open, tabClick, axe, backends }) {
-      const ready = (page) => page.waitForFunction(() => window.__flow && window.__flow.lanes().every((l) => l.count > 0), null, { timeout: 90000 }).catch(() => {})
-      // stop the clock, run the same seconds every time, then draw and count each material's pixels
+      // off screen a box only moves when a check runs it, so every look below is the same seconds from a fresh box
+      const ready = (page) => page.waitForFunction(() => window.__flow && window.__flow.boxed(), null, { timeout: 90000 }).catch(() => {})
+      // run the same seconds every time, then draw and count each material's pixels
       const look = (page, seconds) => page.evaluate(async (s) => {
         window.__flow.pause()
         if (s) await window.__flow.run(s)
@@ -1194,7 +1195,7 @@ export default [
       else ok(`blobscape sand snow goo: the spout stops at ${done.count}, a tap pokes, and Pour more brings ${more.count}`)
       // another material by its chip: a fresh box of goo, with goo's own sliders
       await tabClick(k.page.getByTestId('flow-materials').getByRole('button', { name: 'Goo', exact: true }))
-      await k.page.waitForFunction(() => window.__flow.lanes()[0]?.material === 'goo' && window.__flow.count() > 0, null, { timeout: 30000 }).catch(() => {})
+      await k.page.waitForFunction(() => window.__flow.lanes()[0]?.material === 'goo' && window.__flow.boxed(), null, { timeout: 30000 }).catch(() => {})
       const goo = await look(k.page, 2)
       const sliders = (await k.page.getByRole('slider', { name: 'Friction' }).count()) === 0 && (await k.page.getByRole('slider', { name: 'Holds its shape' }).count()) === 1
       const thick = await k.page.getByRole('slider', { name: 'Thickness' }).count()
@@ -1203,7 +1204,7 @@ export default [
       // drop a rock into a pile of it: it falls, lands in the goo and stays above the floor; Drop it again lifts a new one
       await tabClick(k.page.getByTestId('flow-tests').getByRole('button', { name: 'Drop something in', exact: true }))
       await tabClick(k.page.getByTestId('flow-things').getByRole('button', { name: 'Rock', exact: true }))
-      await k.page.waitForFunction(() => window.__flow.count() > 0 && window.__flow.lanes()[0].top < 0.3, null, { timeout: 30000 }).catch(() => {})
+      await k.page.waitForFunction(() => window.__flow.boxed() && window.__flow.count() > 0 && window.__flow.lanes()[0].top < 0.3, null, { timeout: 30000 }).catch(() => {})
       const before = await look(k.page, 0.2)
       const landed = await look(k.page, 2.5)
       await k.page.screenshot({ path: join(shots, 'blobscape-sand-snow-goo-drop.png') })

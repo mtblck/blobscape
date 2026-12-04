@@ -1,15 +1,16 @@
 import { RETURN_REST, clocksAfter } from './pace.ts'
 import { AURORA_BANDS, AURORA_POINTS } from '../aurora.ts'
-import { FALL_ROOM, Fall } from '../fallSim.ts'
+import { FALL_ROOM, Fall, FallLoop } from '../fallSim.ts'
 import { Skeleton } from '../rig.ts'
-import { basisOf, eyeOf, panned, snapped, turnStep, type IsoView, type Vec3 } from './camera.ts'
+import { basisOf, panned, perspectiveOf, projectView, sightOf, snapped, turnStep, unprojectView, type Basis, type IsoView, type Vec3 } from './camera.ts'
 import type { Rgb } from '../../splat-core/pixel.ts'
 import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
 import type { ScreenLook } from './screens.ts'
-import { MAX_IDS, SURFEL_FLOATS, looseSurfels, packBones, type LooseActor, type WaterInfo } from './surfels.ts'
+import { KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
+import { SKIN_FLOATS, morphTargetWeights, skinnedSurfel } from './creature.ts'
 import type { PixelStyle } from './styles.ts'
 
 /**
@@ -34,11 +35,29 @@ export interface PixelPlayer {
   lights?(t: number): PixelLamp[]
   /** The backdrop, top and bottom, sRGB 0 to 1. */
   sky: [Vec3, Vec3]
+  /** A creature's morph weights at a time, one a morph in the order its cut lists them (`cutPixelCreature`); left out, none. */
+  morphs?(t: number): ArrayLike<number>
+  /** Whether what rides a bone casts the lamps' shadows now, asked each frame for each stand-in's bone (a crate that has been broken casts none); left out, all do. */
+  casts?(bone: number): boolean
   /**
    * Where the view starts: what it looks at (the scene's units), from which way (azimuth and elevation in degrees),
    * how far off the eye stands and how much of the world the picture's height shows (both in the scene's units).
    */
   view: { target: Vec3; azimuth: number; elevation: number; distance: number; height: number }
+  /**
+   * A point the view follows, for a player that moves through its scene (a walk): asked each frame right after `pose`,
+   * it becomes the view's target, moved onto whole art pixels so the picture never slides by part of one, and the sun's
+   * shadow map is laid about it in place of the world's origin (keep the cut's `sunReach` to what is near it). Left out,
+   * the view stays where it is put.
+   */
+  target?(t: number): Vec3
+  /**
+   * The view itself for a player that steers it (a chase view behind a walker): asked each frame right after `pose` (and
+   * `target`), and whatever it gives is laid on the view: where it looks, from which way, and with perspective its field
+   * of view and how far back the eye stands. A `target` here is followed as `target`'s is. Left out, the view stays where
+   * it is put.
+   */
+  camera?(t: number): Partial<PixelView> | undefined
 }
 
 /** The light a stage works out for each art pixel. Every field has a default; `setLight` takes any of them. */
@@ -53,6 +72,10 @@ export interface PixelLight {
   skyLight: number
   /** How hard the sun's shadows are, 0 to 1. */
   shadows: number
+  /** How many texels the sun's shadow map is across, 256 to 2048 (2048 left out): fewer costs a slow graphics card less and gives coarser shadows. */
+  shadowSize?: number
+  /** The sun's shadow map is drawn afresh once in this many frames (1 left out): 2 halves its cost, and a moving thing's shadow is then a frame behind it. */
+  shadowEvery?: number
   /** How strong the scene's own lamps are: 0 for none. */
   lamps: number
   /** How much of a lamp's light what stands in its way takes, 0 to 1. */
@@ -104,6 +127,17 @@ export interface PixelStageLook {
   dither: number
   /** How far a surfel's disc reaches, in its standard deviations. */
   reach: number
+  /**
+   * How far each disc is pushed back toward its edge, as a share of its reach at its edge, so that where two overlap on a
+   * rounded surface the one whose middle is nearer shows (0 leaves each at its own plane, where the further one shows).
+   */
+  settle: number
+  /**
+   * In a view with perspective, what stands near the eye thins out, a disc at a time: whole from the second share of
+   * the eye's distance to what it looks at, gone by the first (`[0.2, 0.5]`), so a thing between the eye and what it
+   * follows does not hide it. Square faces (a floor, walls) stay whole. Left out, nothing thins.
+   */
+  thin?: [number, number]
   /** The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`). */
   lines: LineLook
   /** How strong the halo round what glows is: 0 for none, 1 as it comes. */
@@ -122,7 +156,7 @@ export interface PixelStageLook {
   strokes: StrokeLook | undefined
   /** Stop motion: the scene is held on this many frames a second; 0 for every frame. */
   hold: number
-  /** Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. */
+  /** Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. A scene of more than 256 bones is never cubes. */
   blocks: { size: number } | undefined
   /** A style that is a pass over the finished picture at the screen's own size (dots, letters, tiles, a picture tube); or the art as it is. */
   screen: ScreenLook | undefined
@@ -138,6 +172,20 @@ export interface PixelView {
   elevation: number
   /** How far it is zoomed in: 1 as the scene starts, 2 for twice as close. */
   zoom: number
+  /**
+   * Perspective: the field of view up the picture, in degrees; left out or 0, the view is flat (every line of sight runs
+   * the same way, and the picture is snapped to whole art pixels so still things never shimmer). With perspective nothing
+   * is snapped (it cannot hold still under an eye that moves), so fine detail shimmers as the view moves; a pattern laid
+   * by pixel (the dither) is laid on the picture, not on the world. Discs keep their reach in their own standard
+   * deviations and are never drawn under a pixel wide, as in a flat view; a disc very near the eye is not drawn.
+   */
+  fov?: number
+  /**
+   * With perspective, how far the eye stands back from `target`, in the scene's units (`zoom` narrows the field of view
+   * and leaves the eye where it is: twice the zoom, half the picture's height at the target). Left out, as far as makes
+   * the picture's height at the target the player's own `view.height` at zoom 1. A flat view does not use it.
+   */
+  distance?: number
 }
 
 /** What a stage says about the scene on show and the picture it last drew. */
@@ -160,8 +208,10 @@ export interface PixelInfo {
   art: [number, number]
   /** The world units one art pixel covers. */
   unit: number
-  /** The part of an art pixel the finished picture is slid by, across and up. */
+  /** The part of an art pixel the finished picture is slid by, across and up (none with perspective). */
   shift: [number, number]
+  /** With perspective, how far the eye stood from the view's target when last drawn, in the scene's units; 0 for a flat view. */
+  distance: number
   /** Frames drawn a second while playing. */
   fps: number
 }
@@ -170,7 +220,7 @@ export interface PixelInfo {
 export const DEFAULT_PIXEL_LIGHT: PixelLight = { sunTurn: 320, sunHeight: 50, sunPower: 1, skyLight: 0.4, shadows: 1, lamps: 0.6, lampShadow: 1, corners: 0.6, steps: 0, stepDither: 0.5, shift: 0.5, ramps: 1, beams: 1, mist: 0, mistTop: 0.25 }
 /** The finish a stage starts with. */
 export const DEFAULT_PIXEL_LOOK: PixelStageLook = {
-  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 2.1, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
+  size: 2, paint: true, flat: false, levels: 32, dither: 0.5, reach: 2.1, settle: 0.3, lines: { outline: 0, creases: 0, parts: 0, shadows: 0 }, halo: 0.8,
   water: { refract: 0.5, murk: 4, mirror: 2, foam: 0.012, caustics: 1.5 },
   glass: { bend: 2, tint: 1, shine: 1, rim: 0.6, shade: 1 },
   weather: undefined,
@@ -184,6 +234,11 @@ export const DEFAULT_PIXEL_LOOK: PixelStageLook = {
 
 /** What lies on the scene is read afresh once in this many frames while nothing changed it (it only rides the bones it lies on). */
 const LIES_EVERY = 4
+/**
+ * With perspective the sun's shadow map is laid about a point this share of its reach ahead of the view's target along
+ * the ground: a view with perspective sees further off in front than behind.
+ */
+const SUN_AHEAD = 0.45
 /** How many times its own color a glowing thing is drawn. */
 const GLOW = 1.6
 /** Raindrops a second that ring the water when the most rain falls, and the most streaks and flakes in the air. */
@@ -243,6 +298,11 @@ export interface PixelClouds {
   share: number
   /** Lightning inside the clouds just now: where on the ground it is over (x, z, the scene's units) and how bright, 0 to 1. */
   flash?: { at: [number, number]; much: number }
+  /**
+   * Where a loop must join: how far the clouds drift in a loop, in grid sides along x and z, so what falls can be told
+   * where they stand at other moments of it (`PixelFalling.loop`). Left out, they are taken to stand where they are.
+   */
+  drift?: [number, number]
 }
 
 /** What falls over a scene at a moment (`PixelStage.setFalling`). */
@@ -259,6 +319,12 @@ export interface PixelFalling {
   half: number
   /** The height it comes in at, in the scene's units. */
   top: number
+  /**
+   * Where a loop must join (an export, a frame drawn on demand): the loop's length in seconds, the moment of it, and the
+   * wind at any moment of it. What falls is then run once through the loop and laid over itself where it ends
+   * (fallSim.ts `FallLoop`), so it joins, in place of being stepped by the clock. Left out, it is stepped.
+   */
+  loop?: { length: number; t: number; wind: (t: number) => [number, number] }
 }
 
 const AURORA_SHADES: [Vec3, Vec3, Vec3] = [[0.63, 0.97, 0.82], [0.2, 0.82, 0.6], [0.55, 0.36, 0.85]]
@@ -302,25 +368,32 @@ export class PixelStage {
   private lastDrawn = performance.now()
   private frames = 0
   private since = performance.now()
-  private state: PixelInfo = { surfels: 0, loose: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], fps: 0 }
+  private state: PixelInfo = { surfels: 0, loose: 0, glass: 0, paints: 0, water: false, waves: false, windows: false, art: [0, 0], unit: 1, shift: [0, 0], distance: 0, fps: 0 }
   private extras: LooseActor[] = []
   private looseEnds = new Map<LooseActor, number>()
   private changed = new Set<LooseActor>()
   private looseTick = 0
   private last = 0
-  private field: { heights: Float32Array; foam?: Float32Array } | undefined
+  private standOut = new Float32Array(0)
+  private standAll = new Float32Array(0)
+  private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
   private clouds: PixelClouds | undefined
   private falling: PixelFalling | undefined
   private fallSim: { key: string; sim: Fall; rows: Float32Array; count: number; at: number | undefined } | undefined
+  private fallLoop: { key: string; run: FallLoop; rows: Float32Array } | undefined
   private meteors: { streaks: Float32Array; count: number; out: number } | undefined
   private haze: { color: Vec3; from: number; to: number } | undefined
   private hazeAt = 0
+  private sunAt: Vec3 | undefined
+  // the view the picture was last drawn through, for what is laid over it and for taps
+  private drawn: { origin: Vec3; b: Basis; unit: number; persp: number; distance: number } = { origin: [0, 0, 0], b: basisOf(0, 30), unit: 1, persp: 0, distance: 0 }
   private loose = new Float32Array(0)
   private hostLights: PixelLamp[] | undefined
   private hostDim: Vec3 = [1, 1, 1]
   private checks = 0
+  private morphWeights: Float32Array = new Float32Array(0)
   /**
    * Called when the stage cannot draw: a shader this device will not take, a buffer it cannot draw into, the graphics
    * context lost. The message ends with the graphics card's name. The stage stops drawing by itself.
@@ -392,6 +465,7 @@ export class PixelStage {
     this.clouds = undefined
     this.falling = undefined
     this.fallSim = undefined
+    this.fallLoop = undefined
     this.meteors = undefined
     if (!keepView) this.at = { target: [...player.view.target] as Vec3, azimuth: player.view.azimuth, elevation: player.view.elevation, zoom: 1 }
     Object.assign(this.state, { surfels: scene.count, glass: scene.count - scene.solid, paints: scene.paints?.materials ?? 0, water: !!scene.water, waves: r.hasWater.waves, windows: scene.windows.length > 0 })
@@ -425,6 +499,32 @@ export class PixelStage {
 
   /** A scene player's host: an actor it has changed is drawn again (loose things are read afresh every frame). */
   reshape(actor?: LooseActor) { if (actor) this.changed.add(actor); this.dirty = true }
+
+  /**
+   * Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob
+   * each came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only
+   * the rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).
+   * The cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again. `glow`, one
+   * number a surfel from 0 to 1, also sets how much each gives its own light (stone that burns); left out, that is kept.
+   */
+  recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>, glow?: ArrayLike<number>) {
+    const s = this.scene
+    if (!s || !surfels.length) return
+    const byte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)))
+    let lo = Infinity, hi = -Infinity
+    for (let j = 0; j < surfels.length; j++) {
+      const i = surfels[j]
+      if (!(i >= 0 && i < s.count)) continue
+      s.data[i * SURFEL_FLOATS + 7] = packColor(byte(colors[j * 3]), byte(colors[j * 3 + 1]), byte(colors[j * 3 + 2]))
+      if (glow) s.data[i * SURFEL_FLOATS + 13] = Math.max(0, Math.min(1, glow[j]))
+      lo = Math.min(lo, i)
+      hi = Math.max(hi, i)
+    }
+    if (lo > hi) return
+    if (this.cubes) this.surfelsOf(s, this.look.blocks)
+    else this.renderer.updateSurfels(lo, s.data.subarray(lo * SURFEL_FLOATS, (hi + 1) * SURFEL_FLOATS))
+    this.dirty = true
+  }
 
   /**
    * A scene player's host: the lamps of the moment (in place of the player's `lights`; colors linear) and the light
@@ -466,10 +566,21 @@ export class PixelStage {
 
   /** Hands the renderer a scene's surfels, or its cubes where the look is blocks. */
   private surfelsOf(scene: PixelScene, blocks: PixelStageLook['blocks']) {
-    if (!blocks) { this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid); this.cubes = 0; return }
+    // a surfel's own record names its bones in a byte each, which is what cubes ride: a scene of more bones than that
+    // (a walk joined from many rigs, whose skin names its bones in full) stays surfels
+    if (!blocks || scene.bones.length > 256) {
+      this.renderer.setSurfels(scene.data, scene.count, scene.reach, scene.solid)
+      this.renderer.setSunReach(scene.sunReach)
+      // a creature's surfels bend with all four of their bones (creature.ts); cubes ride one bone whole
+      this.renderer.setSkin(scene.skin, scene.morphs && { data: scene.morphs.data, count: scene.morphs.targets.reduce((a, b) => a + b, 0) })
+      this.cubes = 0
+      return
+    }
+    this.renderer.setSkin(undefined)
     const cell = (scene.spacing ?? scene.reach / 120) * Math.max(1, blocks.size)
     const t = blockTable(scene.data, scene.count, scene.solid, cell)
     this.renderer.setSurfels(t.data, t.count, scene.reach + cell, t.solid)
+    this.renderer.setSunReach(scene.sunReach && scene.sunReach + cell)
     this.cubes = t.cubes
   }
   /** How many cubes the scene is drawn as, where the look is blocks (0 otherwise). */
@@ -549,28 +660,46 @@ export class PixelStage {
     if (!f || !scene || (f.rain <= 0.004 && f.snow <= 0.004 && !this.fallSim?.count)) { if (!f) this.fallSim = undefined; return undefined }
     const field = scene.field, water = scene.water
     const bottom = field ? field.min[1] : f.top - 3 * f.half
+    const box = { min: [f.at[0] - f.half, bottom, f.at[1] - f.half] as [number, number, number], span: [2 * f.half, Math.max(0.1, f.top - bottom), 2 * f.half] as [number, number, number] }
+    // it falls from under the clouds (at `t` seconds: where a loop must join they drift by a whole number of grids a loop)
+    const under = (x: number, z: number, t: number) => {
+      const c = this.clouds
+      if (!c) return true
+      let u = (x - c.at[0]) / c.half, w = (z - c.at[1]) / c.half
+      if (u * u + w * w > 0.85 * 0.85) return false
+      const lp = f.loop
+      if (lp && c.drift) {
+        const back = ((((t - lp.t) / lp.length) % 1) + 1) % 1
+        u -= 2 * c.drift[0] * back; w -= 2 * c.drift[1] * back
+      }
+      const wrap = (v: number) => ((v * 0.5 + 0.5) % 1 + 1) % 1
+      const gx = Math.min(c.size - 1, Math.floor(wrap(u) * c.size)), gz = Math.min(c.size - 1, Math.floor(wrap(w) * c.size))
+      return c.cells[(gz * c.size + gx) * 2] / 255 > c.level + 0.06
+    }
+    const solid = (x: number, y: number, z: number) => {
+      // its water's surface, then the scene's still shapes
+      if (water && y < water.level) { const cx = Math.floor((x - water.x0) / water.cell), cz = Math.floor((z - water.z0) / water.cell); if (cx >= 0 && cz >= 0 && cx < water.nx && cz < water.nz && water.wet[cz * water.nx + cx]) return -1 }
+      if (!field) return 1
+      const gx = Math.floor((x - field.min[0]) / field.cell), gy = Math.floor((y - field.min[1]) / field.cell), gz = Math.floor((z - field.min[2]) / field.cell)
+      if (gx < 0 || gy < 0 || gz < 0 || gx >= field.size[0] || gy >= field.size[1] || gz >= field.size[2]) return 1
+      return field.data[(gz * field.size[1] + gy) * field.size[0] + gx] ? 1 : -1
+    }
+    // where a loop must join, the loop run once and laid over itself at its end, drawn at the moment asked for
+    if (f.loop) {
+      const lp = f.loop, c = this.clouds
+      const key = [box.min, box.span, lp.length, Math.round(f.rain * 200), Math.round(f.snow * 200), lp.wind(0), c ? [c.level, c.drift, c.half] : 0].join()
+      if (this.fallLoop?.key !== key) {
+        // the clouds as they stand now, and where the moment `lp.t` is in the loop, are what the run is told
+        const run = new FallLoop({ ...box, under, solid }, lp.length, (t) => ({ rain: f.rain, snow: f.snow, wind: lp.wind(t) }))
+        this.fallLoop = { key, run, rows: new Float32Array(FALL_ROOM) }
+      }
+      const m = this.fallLoop, count = m.run.write(lp.t, m.rows)
+      return count ? { rows: m.rows, count } : undefined
+    }
+    this.fallLoop = undefined
     const key = [f.at[0], f.at[1], f.half, f.top, bottom].join()
     if (this.fallSim?.key !== key) {
-      const sim = new Fall({
-        min: [f.at[0] - f.half, bottom, f.at[1] - f.half], span: [2 * f.half, Math.max(0.1, f.top - bottom), 2 * f.half],
-        // it falls from under the clouds of the moment, where there are any
-        under: (x, z) => {
-          const c = this.clouds
-          if (!c) return true
-          const u = (x - c.at[0]) / c.half, w = (z - c.at[1]) / c.half
-          if (u * u + w * w > 0.85 * 0.85) return false
-          const gx = Math.min(c.size - 1, Math.max(0, Math.floor((u * 0.5 + 0.5) * c.size))), gz = Math.min(c.size - 1, Math.max(0, Math.floor((w * 0.5 + 0.5) * c.size)))
-          return c.cells[(gz * c.size + gx) * 2] / 255 > c.level + 0.06
-        },
-        solid: (x, y, z) => {
-          // its water's surface, then the scene's still shapes
-          if (water && y < water.level) { const cx = Math.floor((x - water.x0) / water.cell), cz = Math.floor((z - water.z0) / water.cell); if (cx >= 0 && cz >= 0 && cx < water.nx && cz < water.nz && water.wet[cz * water.nx + cx]) return -1 }
-          if (!field) return 1
-          const gx = Math.floor((x - field.min[0]) / field.cell), gy = Math.floor((y - field.min[1]) / field.cell), gz = Math.floor((z - field.min[2]) / field.cell)
-          if (gx < 0 || gy < 0 || gz < 0 || gx >= field.size[0] || gy >= field.size[1] || gz >= field.size[2]) return 1
-          return field.data[(gz * field.size[1] + gy) * field.size[0] + gx] ? 1 : -1
-        },
-      })
+      const sim = new Fall({ ...box, under: (x, z) => under(x, z, 0), solid })
       this.fallSim = { key, sim, rows: new Float32Array(FALL_ROOM), count: 0, at: undefined }
       // the air is full of it from the first frame
       for (let k = 0; k < 60; k++) sim.step(1 / 30, f)
@@ -605,8 +734,12 @@ export class PixelStage {
    * grid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and
    * no longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones
    * may be handed in every frame as they change. `undefined` goes back to the stage's own water.
+   *
+   * Where the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1
+   * (`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles
+   * about to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.
    */
-  setWaterField(field: { heights: Float32Array; foam?: Float32Array } | undefined) {
+  setWaterField(field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined) {
     this.field = field
     this.dirty = true
   }
@@ -644,25 +777,32 @@ export class PixelStage {
 
   /** Lands a drop on the scene's water where a point of the page (client coordinates) looks at it. */
   drop(clientX: number, clientY: number) {
-    const w = this.scene?.water, el = this.canvas.parentElement
-    if (!w || !el) return
-    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
-    if (b.fwd[1] > -0.02) return
-    const across = (clientX - r.left - r.width / 2) / px, up = -(clientY - r.top - r.height / 2) / px
-    const from = [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit)
-    const t = (w.level - from[1]) / b.fwd[1]
-    this.drops.push({ x: from[0] + b.fwd[0] * t, z: from[2] + b.fwd[2] * t, r: w.splash.r * 1.6, depth: w.splash.depth * 2 })
+    const w = this.scene?.water, ray = this.rayAt(clientX, clientY)
+    if (!w || !ray) return
+    const { origin: from, dir } = ray
+    if (dir[1] > -0.02) return
+    const t = (w.level - from[1]) / dir[1]
+    // (with perspective the ray starts at the eye: the water must be in front of it)
+    if (this.drawn.persp > 0 && t < 0) return
+    this.drops.push({ x: from[0] + dir[0] * t, z: from[2] + dir[2] * t, r: w.splash.r * 1.6, depth: w.splash.depth * 2 })
   }
 
   /**
-   * The line of sight under a point of the page (client coordinates): a point on it at the view's target's depth and
-   * the way the view looks. The view has no perspective, so every pixel's line runs the same way.
+   * The line of sight under a point of the page (client coordinates), as a point on it and the way it runs (of unit
+   * length). In a flat view every pixel's line runs the view's own way and the point is at the view's target's depth;
+   * with perspective (`PixelView.fov`) the point is the eye, and each pixel's line runs its own way from it.
    */
   rayAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | undefined {
     const el = this.canvas.parentElement
     if (!el || !this.player) return undefined
-    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
+    const r = el.getBoundingClientRect(), px = this.pixel()
     const across = (clientX - r.left - r.width / 2) / px, up = -(clientY - r.top - r.height / 2) / px
+    const dv = this.drawn
+    if (dv.persp > 0) {
+      const way = sightOf([across, up], dv.b, dv.persp), l = Math.hypot(way[0], way[1], way[2])
+      return { origin: unprojectView([across, up], -dv.distance, dv.origin, dv.b, dv.unit, dv.persp), dir: way.map((c) => c / l) as Vec3 }
+    }
+    const b = basisOf(this.at.azimuth, this.at.elevation)
     return { origin: [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit) as Vec3, dir: [...b.fwd] as Vec3 }
   }
 
@@ -670,15 +810,22 @@ export class PixelStage {
   screenAt(p: readonly number[]): { x: number; y: number } | undefined {
     const el = this.canvas.parentElement
     if (!el || !this.player) return undefined
-    const r = el.getBoundingClientRect(), px = this.pixel(), b = basisOf(this.at.azimuth, this.at.elevation)
+    const r = el.getBoundingClientRect(), px = this.pixel(), dv = this.drawn
+    if (dv.persp > 0) {
+      // with perspective, by the view it was last drawn through; nothing for a point behind the eye
+      const [x, y, along] = projectView(p, dv.origin, dv.b, dv.unit, dv.persp)
+      if (along <= -dv.distance * 0.99) return undefined
+      return { x: r.left + r.width / 2 + x * px, y: r.top + r.height / 2 - y * px }
+    }
+    const b = basisOf(this.at.azimuth, this.at.elevation)
     const d = [0, 1, 2].map((i) => p[i] - this.at.target[i])
     const dot = (v: readonly number[]) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
     return { x: r.left + r.width / 2 + (dot(b.right) / this.state.unit) * px, y: r.top + r.height / 2 - (dot(b.up) / this.state.unit) * px }
   }
 
   /**
-   * What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through,
-   * as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,
+   * What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through
+   * (meeting the disc's own plane within its reach, or a cube's face within its square), as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,
    * `joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.
    */
   pick(clientX: number, clientY: number): { part: number; bone: number; at: Vec3 } | undefined {
@@ -686,18 +833,39 @@ export class PixelStage {
     if (!ray || !scene || !sk) return undefined
     const { origin: o, dir: f } = ray, d = scene.data, m = sk.matrix, reach = this.look.reach
     let best = Infinity, hit: { part: number; bone: number; at: Vec3 } | undefined
+    const skin = this.look.blocks ? undefined : scene.skin, ms = scene.morphs
+    const morph = skin && ms ? { data: ms.data, count: scene.count, tw: this.morphWeights } : undefined
     for (let k = 0; k < scene.solid; k++) {
-      const s = k * SURFEL_FLOATS, bone = d[s + 3] % 256, b = bone * 16
-      const x = d[s], y = d[s + 1], z = d[s + 2]
-      const cx = m[b] * x + m[b + 4] * y + m[b + 8] * z + m[b + 12] - o[0], cy = m[b + 1] * x + m[b + 5] * y + m[b + 9] * z + m[b + 13] - o[1], cz = m[b + 2] * x + m[b + 6] * y + m[b + 10] * z + m[b + 14] - o[2]
-      const along = cx * f[0] + cy * f[1] + cz * f[2]
-      if (along >= best) continue
-      const px = cx - f[0] * along, py = cy - f[1] * along, pz = cz - f[2] * along
-      // as far as its longer axis reaches where its bone has sized it (a bone sized to nothing hides its surfels)
-      const size = Math.hypot(m[b], m[b + 1], m[b + 2]), r = Math.hypot(d[s + 4], d[s + 5], d[s + 6]) * size * reach
-      if (px * px + py * py + pz * pz > r * r) continue
+      const s = k * SURFEL_FLOATS, b = (d[s + 3] % 256) * 16
+      let bone = d[s + 3] % 256
+      let cx: number, cy: number, cz: number, u: number[], v: number[]
+      if (skin) {
+        // a creature's surfel, where its four bones and its morphs put it
+        const at = skinnedSurfel(d, skin, k, m, morph)
+        // the heaviest of its four bones, named in full (a scene may have more bones than a byte names)
+        const q = k * SKIN_FLOATS, w = [1 - skin[q + 4] - skin[q + 5] - skin[q + 6], skin[q + 4], skin[q + 5], skin[q + 6]]
+        bone = skin[q + w.indexOf(Math.max(...w))]
+        cx = at.center[0] - o[0]; cy = at.center[1] - o[1]; cz = at.center[2] - o[2]
+        u = at.u; v = at.v
+      } else {
+        const x = d[s], y = d[s + 1], z = d[s + 2]
+        cx = m[b] * x + m[b + 4] * y + m[b + 8] * z + m[b + 12] - o[0]; cy = m[b + 1] * x + m[b + 5] * y + m[b + 9] * z + m[b + 13] - o[1]; cz = m[b + 2] * x + m[b + 6] * y + m[b + 10] * z + m[b + 14] - o[2]
+        // its two axes where its bone has turned and sized them (a bone sized to nothing hides its surfels)
+        const ax = (k0: number) => [0, 1, 2].map((i) => m[b + i] * d[k0] + m[b + 4 + i] * d[k0 + 1] + m[b + 8 + i] * d[k0 + 2])
+        u = ax(s + 4); v = ax(s + 8)
+      }
+      // where the line meets the disc's own plane, and whether that is within its reach (a cube's face: within its square)
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      const fn = f[0] * n[0] + f[1] * n[1] + f[2] * n[2], nn = Math.hypot(n[0], n[1], n[2])
+      if (!(nn > 0) || Math.abs(fn) < 1e-6 * nn) continue
+      const along = (cx * n[0] + cy * n[1] + cz * n[2]) / fn
+      // (with perspective the line starts at the eye: nothing behind it)
+      if (along >= best || (along < 0 && this.drawn.persp > 0)) continue
+      const q = [f[0] * along - cx, f[1] * along - cy, f[2] * along - cz]
+      const a = (q[0] * u[0] + q[1] * u[1] + q[2] * u[2]) / (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]), c = (q[0] * v[0] + q[1] * v[1] + q[2] * v[2]) / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+      if ((d[s + 12] & 15) === KIND.face ? Math.max(Math.abs(a), Math.abs(c)) > 1 : a * a + c * c > reach * reach) continue
       best = along
-      hit = { part: d[s + 11] % MAX_IDS, bone, at: [cx + o[0], cy + o[1], cz + o[2]] }
+      hit = { part: d[s + 11] % MAX_IDS, bone, at: [f[0] * along + o[0], f[1] * along + o[1], f[2] * along + o[2]] }
     }
     return hit
   }
@@ -785,6 +953,7 @@ export class PixelStage {
       glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
       haze: this.haze ? { ...this.haze, at: this.hazeAt } : undefined,
+      sunAt: this.sunAt, sunSize: l.shadowSize, sunEvery: l.shadowEvery,
     }
   }
 
@@ -794,29 +963,73 @@ export class PixelStage {
     // an art pixel is a whole number of device pixels
     const px = this.pixel()
     const w = Math.ceil(el.clientWidth / px) + 2, h = Math.ceil(el.clientHeight / px) + 2
-    const unit = p.view.height / (el.clientHeight / px) / this.at.zoom
     const sk = this.skeleton, now = performance.now()
     // paused, the scene holds the moment it was last drawn at
     const live = at ?? (this.playing ? ((now - this.began) / 1000) % p.loop : this.last)
     this.last = live
+    // stop motion holds the scene on whole frames
+    const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
+    // the scene is posed before the view is placed, so a view that follows something sees it where it is this frame
+    if (sk) p.pose(sk, t)
+    let follow = p.target?.(t)
+    const steered = p.camera?.(t)
+    if (steered) { Object.assign(this.at, steered); if (steered.target) { this.at.target = [...steered.target] as Vec3; follow = this.at.target } }
+    if (follow) this.at.target = [follow[0], follow[1], follow[2]]
+    // with perspective the eye stands back from the target, and zooming in narrows the field of view (the eye stays put,
+    // so a view behind a walker never comes into it); the picture's height at the target is what the field of view makes it
+    const fov = this.at.fov ?? 0, half = Math.tan((fov * Math.PI) / 360)
+    const view = fov > 0 ? perspectiveOf((Math.atan(half / this.at.zoom) * 360) / Math.PI, this.at.distance ?? p.view.height / 2 / half, el.clientHeight / px) : undefined
+    const unit = view ? view.unit : p.view.height / (el.clientHeight / px) / this.at.zoom
     // the view rocks to either side once a loop, where it is asked to: by the scene's own time, so a loop still joins
     const rocked = this.at.azimuth + (this.swing ? Math.sin((live / p.loop) * Math.PI * 2) * this.swing : 0)
     const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit }
     const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
+    // a followed view is moved onto whole art pixels: the picture is never slid by part of one. With perspective nothing
+    // is snapped: the picture is drawn about the target itself, and the dither is laid on the picture
+    if (follow || view) s.shift = [0, 0]
+    if (view) { s.origin = [...this.at.target] as Vec3; s.cell = [0, 0] }
+    this.drawn = { origin: s.origin, b, unit, persp: view?.persp ?? 0, distance: view?.distance ?? 0 }
+    // the sun's map is laid about what is followed; with perspective, about a point ahead of the target along the ground,
+    // since a view with perspective sees further off in front than behind
+    const ahead = view && this.scene?.sunReach ? this.scene.sunReach * SUN_AHEAD : 0, flat = Math.hypot(b.fwd[0], b.fwd[2]) || 1
+    this.sunAt = (follow || view) ? [s.origin[0] + (b.fwd[0] / flat) * ahead, s.origin[1], s.origin[2] + (b.fwd[2] / flat) * ahead] : undefined
     this.hazeAt = this.at.target[0] * b.fwd[0] + this.at.target[1] * b.fwd[1] + this.at.target[2] * b.fwd[2]
-    // stop motion holds the scene on whole frames
-    const t = o.hold > 0 ? Math.floor(live * o.hold + 1e-6) / o.hold : live
     if (sk) {
-      p.pose(sk, t)
       // a wall the view has taken away still stands in the sun's way: the light is worked out with every wall in place
       let whole: Float32Array | undefined
       if (p.cutAway) {
         sk.update()
         whole = sk.matrix.slice()
-        p.cutAway(sk, eyeOf(iso, p.view.distance))
+        const back = view ? view.distance : p.view.distance
+        p.cutAway(sk, [0, 1, 2].map((i) => this.at.target[i] - b.fwd[i] * back) as Vec3)
       }
       sk.update()
       v.setBones(rustling(sk.matrix, sk), sk.bones.length, whole && rustling(whole, sk))
+      const ms = this.scene?.morphs
+      if (ms) v.setMorphWeights(this.morphWeights = morphTargetWeights(ms.targets, p.morphs?.(t) ?? []))
+      // the moving things' stand-ins carried by their bones to where they stand now, for the lamps' shadows
+      const si = this.scene?.standIns
+      if (si?.length) {
+        const m = sk.matrix, all = this.standAll.length === si.length * 8 ? this.standAll : (this.standAll = new Float32Array(si.length * 8))
+        const live: number[] = []
+        si.forEach((c, i) => {
+          const o = c.bone * 16, size = Math.hypot(m[o], m[o + 1], m[o + 2])
+          for (const [q, at] of [[c.a, 0], [c.b, 4]] as const) for (let k = 0; k < 3; k++) all[i * 8 + at + k] = m[o + k] * q[0] + m[o + 4 + k] * q[1] + m[o + 8 + k] * q[2] + m[o + 12 + k]
+          // a bone sized to nothing (a thing not out yet) casts nothing, nor one the player says does not
+          all[i * 8 + 3] = c.r * size
+          all[i * 8 + 7] = 0
+          if (size > 1e-3 && (!p.casts || p.casts(c.bone))) live.push(i)
+        })
+        // the lamps look at no more than `MAX_STAND_INS`: where more are out, those nearest what the view looks at
+        if (live.length > MAX_STAND_INS) {
+          const far = (i: number) => Math.hypot(all[i * 8] - this.at.target[0], all[i * 8 + 1] - this.at.target[1], all[i * 8 + 2] - this.at.target[2])
+          live.sort((x, y) => far(x) - far(y))
+          live.length = MAX_STAND_INS
+        }
+        const out = this.standOut.length === MAX_STAND_INS * 8 ? this.standOut : (this.standOut = new Float32Array(MAX_STAND_INS * 8))
+        live.forEach((i, j) => out.set(all.subarray(i * 8, i * 8 + 8), j * 8))
+        v.setStandIns(out, live.length)
+      } else v.setStandIns(this.standOut, 0)
     }
     // loose things, read where their bones stand now (whatever poses them has run with the scene's pose)
     if (this.extras.length || this.loose.length) {
@@ -870,9 +1083,9 @@ export class PixelStage {
     }
     const fell = this.fell(at, now)
     this.lastDrawn = now
-    v.setWaterBase(this.field?.heights, this.field?.foam)
+    v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
-      paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,
@@ -887,7 +1100,7 @@ export class PixelStage {
     c.style.top = `${(el.clientHeight - h * px) / 2}px`
     // the part of a pixel the snapped camera left over: the finished picture slides by it
     c.style.transform = `translate(${-s.shift[0] * px}px, ${s.shift[1] * px}px)`
-    Object.assign(this.state, { art: [w, h], unit, shift: s.shift })
+    Object.assign(this.state, { art: [w, h], unit, shift: s.shift, distance: this.drawn.distance })
   }
 
   /** Lets go of the canvas's graphics context. */

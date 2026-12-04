@@ -1,15 +1,15 @@
 import { compileProject, type SceneProject } from '../../splat-engine/project.ts'
 import { buildVoxels } from '../../splat-engine/voxel.ts'
-import { cutPixelScene, type PixelScene } from '../../splat-engine/pixel/index.ts'
-import { cut, type CutJob } from './cut.ts'
-import { isCreature, libraryProp } from './library.ts'
+import { cutPixelCreature, cutPixelScene, type PixelScene } from '../../splat-engine/pixel/index.ts'
+import { cut, placedCreature, type CutJob } from './cut.ts'
+import { creatureLook, isCreature, libraryCreature, libraryProp } from './library.ts'
 import { isModel, type ModelJob } from './models.ts'
 
 /**
  * What Scene Creator asks to have cut for the pixel renderer: a project's land or one of its props, on a grid of
  * `spacing`. A prop written as a description is cut where it was written, at the grid its size where it stands asks
- * for, and the page sets it down (`placePixelScene`), so turning or moving it cuts nothing; a creature or a model of
- * the visitor's own is cut standing where it is placed, as the old cut makes it.
+ * for, and the page sets it down (`placePixelScene`), so turning or moving it cuts nothing; a creature is cut standing
+ * where it is placed with its whole skin (`cutPixelCreature`), and a model of the visitor's own as the old cut makes it.
  */
 export type PixelPieceJob =
   | { kind: 'land'; project: SceneProject; spacing: number; model?: ModelJob }
@@ -38,6 +38,12 @@ export function described(job: PixelPieceJob): boolean {
 
 /** Cuts one piece. */
 export function cutPiece(job: PixelPieceJob): PixelPiece {
+  if (job.kind === 'prop') {
+    // a creature bends on all four of its bones and stretches between them (pixel/creature.ts), cut with no light in
+    // it for the stage to light, standing where it is placed
+    const placed = job.project.props[job.i], c = isCreature(placed.prop) ? libraryCreature(placed.prop) : undefined
+    if (c) return { scene: cutPixelCreature(() => placedCreature(c, placed, job.spacing, creatureLook(placed.prop as string))), placed: true }
+  }
   if (!described(job)) {
     // the old cut's blobs, with no light in them and no stand-in shadow, as surfels in their own colors
     const built = cut({ ...job, plain: true, bare: true } as CutJob)

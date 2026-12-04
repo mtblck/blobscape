@@ -2,6 +2,7 @@ import { Blobs, type Vec3 } from '../splat-core/blobs.ts'
 import { boneTail, segDist, type Creature } from './body.ts'
 import { emptySkin, setWeights, type Bone, type Skin } from './rig.ts'
 import { buildVoxels, type Shape, type VoxelLight } from './voxel.ts'
+import type { CreaturePaint, Painted } from './creaturePaint.ts'
 
 /**
  * Creatures cut the way the pixel scenes are (voxel.ts): shapes given as
@@ -17,8 +18,10 @@ import { buildVoxels, type Shape, type VoxelLight } from './voxel.ts'
 export interface SculptPart {
   /** The part's shape, as a distance function. */
   shape: Shape
-  /** Color (0–1, sRGB) or color at a surface point given its outward normal. */
+  /** Color (0–1, sRGB) or color at a surface point given its outward normal; with `paint`, what its `'own'` stands for. */
   color: Vec3 | ((p: Vec3, n: Vec3) => Vec3)
+  /** Its paint as data (creaturePaint.ts): one definition, read into each blob here and a pixel at a time by the pixel renderer. */
+  paint?: CreaturePaint
   /** The bones that move it: each cell is weighted by its distance to each. */
   bones: string[]
   /**
@@ -66,6 +69,8 @@ export interface Sculpted extends Creature {
   spacing: number
   /** How much of its own light each blob gives, a byte a blob (the engine's `Actor.glow`): 255 for `glow` parts; left out, nothing glows. */
   glow?: Uint8Array
+  /** Which blobs have a paint worked out a pixel at a time (voxel.ts `painted`). */
+  painted?: Painted
 }
 
 /**
@@ -81,7 +86,7 @@ export function buildSculpt(spec: SculptSpec, spacing: number): Sculpted {
   if (groups.length > spec.bones.length) throw new Error('more groups than bones')
   const built = buildVoxels({
     bones: spec.bones, spacing, light: spec.light, blocks: true, trueShell: true, keepBuried: spec.skirt, disc: DISC,
-    parts: spec.parts.map((p) => ({ shape: p.shape, color: p.color, bone: spec.bones[groups.indexOf(p.group ?? '')].name, glow: p.glow, opacity: p.opacity, noShadow: p.noShadow })),
+    parts: spec.parts.map((p) => ({ shape: p.shape, color: p.color, bone: spec.bones[groups.indexOf(p.group ?? '')].name, glow: p.glow, opacity: p.opacity, noShadow: p.noShadow, paint: p.paint })),
   })
   const index = new Map(spec.bones.map((b, i) => [b.name, i]))
   const tails = spec.bones.map((_, i) => boneTail(spec.bones, i))
@@ -104,7 +109,7 @@ export function buildSculpt(spec: SculptSpec, spacing: number): Sculpted {
     best[1] = Math.max(best[1], 1e-3)
     setWeights(skin, i, pairs)
   }
-  return { blobs: built.blobs, skin, skeleton: built.skeleton, partOf: built.partOf, spacing, glow: built.glow }
+  return { blobs: built.blobs, skin, skeleton: built.skeleton, partOf: built.partOf, spacing, glow: built.glow, painted: built.painted }
 }
 
 /**

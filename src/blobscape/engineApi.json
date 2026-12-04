@@ -3102,7 +3102,13 @@
       {
        "name": "color",
        "type": "Vec3 | ((p: Vec3, n: Vec3) => Vec3)",
-       "doc": "Color (0–1, sRGB) or color at a surface point given its outward normal."
+       "doc": "Color (0–1, sRGB) or color at a surface point given its outward normal; with `paint`, what its `'own'` stands for."
+      },
+      {
+       "name": "paint",
+       "optional": true,
+       "type": "CreaturePaint",
+       "doc": "Its paint as data (creaturePaint.ts): one definition, read into each blob here and a pixel at a time by the pixel renderer."
       },
       {
        "name": "bones",
@@ -3204,6 +3210,12 @@
        "optional": true,
        "type": "Uint8Array<ArrayBufferLike>",
        "doc": "How much of its own light each blob gives, a byte a blob (the engine's `Actor.glow`): 255 for `glow` parts; left out, nothing glows."
+      },
+      {
+       "name": "painted",
+       "optional": true,
+       "type": "Painted",
+       "doc": "Which blobs have a paint worked out a pixel at a time (voxel.ts `painted`)."
       }
      ]
     },
@@ -3427,6 +3439,12 @@
        "optional": true,
        "type": "Uint8Array<ArrayBufferLike>",
        "doc": "Blobs of a face laid over another part (voxel.ts `laid`: a pane on its frame), a byte a blob: drawn as blocks, a cell takes their color before the color of what they lie on."
+      },
+      {
+       "name": "painted",
+       "optional": true,
+       "type": "Painted",
+       "doc": "Which blobs have a paint the pixel renderer works out a pixel at a time, and the paints (voxel.ts `painted`)."
       },
       {
        "name": "grid",
@@ -3765,7 +3783,7 @@
      "doc": "Builds the frog with about `count` blobs. `look` picks its colors.",
      "signatures": [
       {
-       "code": "makeFrog(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton }"
+       "code": "makeFrog(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton; painted: Painted | undefined }"
       }
      ]
     },
@@ -3789,7 +3807,7 @@
      "doc": "The detailed elf, at exactly `count` blobs. `bones` may add to the elf's own (the hero's sword and orb).",
      "signatures": [
       {
-       "code": "makeElf(count?: number, look?: string, bones?: Bone[]): { blobs: Blobs; skin: Skin; skeleton: Skeleton }"
+       "code": "makeElf(count?: number, look?: string, bones?: Bone[]): { blobs: Blobs; skin: Skin; skeleton: Skeleton; painted: Painted | undefined }"
       }
      ]
     },
@@ -3813,7 +3831,7 @@
      "doc": "Builds the dragon with about `count` blobs, a small share of them the breath that waits in its mouth. `look` picks\nits colors and what it breathes. `glow` marks the blobs that give their own light (the breath and the eyes), for a\nworld with live lights.",
      "signatures": [
       {
-       "code": "makeDragon(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton; glow: Uint8Array<ArrayBuffer> }"
+       "code": "makeDragon(count?: number, look?: string): { blobs: Blobs; skin: Skin; skeleton: Skeleton; glow: Uint8Array<ArrayBuffer>; painted: Painted | undefined }"
       }
      ]
     },
@@ -7620,9 +7638,15 @@
      "type": "0.3"
     },
     {
+     "name": "CLOUD_REACH",
+     "kind": "const",
+     "doc": "How far out the clouds reach round the view's target, beside how far rain and snow do (`fallReach`).",
+     "type": "1.6"
+    },
+    {
      "name": "cloudBase",
      "kind": "const",
-     "doc": "The height of the clouds' flat undersides for a view: what falls starts there, so rain comes down from under the clouds.",
+     "doc": "The height of the clouds' flat undersides for a view: what falls starts there, so rain comes down from under the\nclouds. High enough that, seen along the view as it starts (its height that of a view of `STAGE_FOV`), the clouds'\nnearest edge stands near the top of the picture: a view looking down sees the clouds' plane as a band whose near\nedge comes down the picture as the view steepens, and at 28° their base at a share of the distance put cloud over\nthe middle of a small scene (Matt saw it, 2026-12-03). Shallow views keep their base.",
      "type": "(camera: View) => number"
     },
     {
@@ -7894,6 +7918,12 @@
        "optional": true,
        "type": "{ at: [number, number]; much: number }",
        "doc": "Lightning inside the clouds just now: where on the ground it is over (x, z) and how bright, 0 to 1. Left out with no storm."
+      },
+      {
+       "name": "drift",
+       "optional": true,
+       "type": "[number, number]",
+       "doc": "Where a loop must join: how far they drift in a whole loop, in grid sides along x and z. Left out as the scene plays."
       }
      ]
     },
@@ -7971,10 +8001,10 @@
       },
       {
        "name": "falling",
-       "doc": "What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and\nsnow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its\nfall, along x and z), the square it falls over and the height it comes in at.",
+       "doc": "What falls at `t` seconds under a sky, for a host that simulates it itself (fallSim.ts) in place of the rain and\nsnow actors: how much rain and snow (0 to 1), the wind of the moment (how far sideways it carries rain a unit of its\nfall, along x and z), the square it falls over and the height it comes in at. Where `clock.joined` (a loop must\njoin), also the loop, the moment of it and the wind at any moment of it.",
        "signatures": [
         {
-         "code": "falling(t: number, s: SkyState): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number }"
+         "code": "falling(t: number, s: SkyState, clock?: { joined?: boolean }): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number; loop?: { length: number; t: number; wind: (t: number) => [number, number] } }"
         }
        ]
       },
@@ -8680,6 +8710,12 @@
        "name": "bone",
        "type": "string",
        "doc": "The bone that carries it."
+      },
+      {
+       "name": "paint",
+       "optional": true,
+       "type": "CreaturePaint",
+       "doc": "Its paint as data (creaturePaint.ts), over `color` as what the paint's `'own'` stands for: the cutter reads it into\neach blob's color, and inside `painted` it leaves each blob `color` alone and says which paint it has, for the\npixel renderer to work out a pixel at a time."
       },
       {
        "name": "glow",
@@ -9448,9 +9484,19 @@
      ]
     },
     {
+     "name": "painted",
+     "kind": "function",
+     "doc": "Runs `make` with every `buildVoxels` inside it leaving a part's `paint` to be worked out later: its blobs take the\npart's own `color`, and the cut says (`Built.painted`) which blobs have which paint. For a renderer that reads the\npaint a pixel at a time (the pixel renderer).",
+     "signatures": [
+      {
+       "code": "painted<T>(make: () => T): T"
+      }
+     ]
+    },
+    {
      "name": "buildVoxels",
      "kind": "function",
-     "doc": "Builds the scene's blobs, skin and skeleton. Cells sit on one grid shared by\nevery part (multiples of `spacing` from the origin), so parts line up, and\nthe same spec always gives the same blobs.",
+     "doc": "Cuts the parts of a spec into blobs (see `VoxelSpec`).",
      "signatures": [
       {
        "code": "buildVoxels(spec: VoxelSpec): Built"
@@ -22769,6 +22815,46 @@
          "code": "lights(t: number): PixelLamp[]"
         }
        ]
+      },
+      {
+       "name": "morphs",
+       "optional": true,
+       "doc": "A creature's morph weights at a time, one a morph in the order its cut lists them (`cutPixelCreature`); left out, none.",
+       "signatures": [
+        {
+         "code": "morphs(t: number): ArrayLike<number>"
+        }
+       ]
+      },
+      {
+       "name": "casts",
+       "optional": true,
+       "doc": "Whether what rides a bone casts the lamps' shadows now, asked each frame for each stand-in's bone (a crate that has been broken casts none); left out, all do.",
+       "signatures": [
+        {
+         "code": "casts(bone: number): boolean"
+        }
+       ]
+      },
+      {
+       "name": "target",
+       "optional": true,
+       "doc": "A point the view follows, for a player that moves through its scene (a walk): asked each frame right after `pose`,\nit becomes the view's target, moved onto whole art pixels so the picture never slides by part of one, and the sun's\nshadow map is laid about it in place of the world's origin (keep the cut's `sunReach` to what is near it). Left out,\nthe view stays where it is put.",
+       "signatures": [
+        {
+         "code": "target(t: number): Vec3"
+        }
+       ]
+      },
+      {
+       "name": "camera",
+       "optional": true,
+       "doc": "The view itself for a player that steers it (a chase view behind a walker): asked each frame right after `pose` (and\n`target`), and whatever it gives is laid on the view: where it looks, from which way, and with perspective its field\nof view and how far back the eye stands. A `target` here is followed as `target`'s is. Left out, the view stays where\nit is put.",
+       "signatures": [
+        {
+         "code": "camera(t: number): Partial<PixelView> | undefined"
+        }
+       ]
       }
      ]
     },
@@ -22801,6 +22887,18 @@
        "name": "shadows",
        "type": "number",
        "doc": "How hard the sun's shadows are, 0 to 1."
+      },
+      {
+       "name": "shadowSize",
+       "optional": true,
+       "type": "number",
+       "doc": "How many texels the sun's shadow map is across, 256 to 2048 (2048 left out): fewer costs a slow graphics card less and gives coarser shadows."
+      },
+      {
+       "name": "shadowEvery",
+       "optional": true,
+       "type": "number",
+       "doc": "The sun's shadow map is drawn afresh once in this many frames (1 left out): 2 halves its cost, and a moving thing's shadow is then a frame behind it."
       },
       {
        "name": "lamps",
@@ -22912,6 +23010,17 @@
        "doc": "How far a surfel's disc reaches, in its standard deviations."
       },
       {
+       "name": "settle",
+       "type": "number",
+       "doc": "How far each disc is pushed back toward its edge, as a share of its reach at its edge, so that where two overlap on a\nrounded surface the one whose middle is nearer shows (0 leaves each at its own plane, where the further one shows)."
+      },
+      {
+       "name": "thin",
+       "optional": true,
+       "type": "[number, number]",
+       "doc": "In a view with perspective, what stands near the eye thins out, a disc at a time: whole from the second share of\nthe eye's distance to what it looks at, gone by the first (`[0.2, 0.5]`), so a thing between the eye and what it\nfollows does not hide it. Square faces (a floor, walls) stay whole. Left out, nothing thins."
+      },
+      {
        "name": "lines",
        "type": "LineLook",
        "doc": "The lines drawn on the picture: outlines, creases, where parts meet, and shadows' edges (renderer.ts `LineLook`)."
@@ -22959,7 +23068,7 @@
       {
        "name": "blocks",
        "type": "{ size: number } | undefined",
-       "doc": "Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are."
+       "doc": "Blocks: the scene as cubes on a grid, `size` cells of its cut across each (blocks.ts); or its surfaces as they are. A scene of more than 256 bones is never cubes."
       },
       {
        "name": "screen",
@@ -22992,6 +23101,18 @@
        "name": "zoom",
        "type": "number",
        "doc": "How far it is zoomed in: 1 as the scene starts, 2 for twice as close."
+      },
+      {
+       "name": "fov",
+       "optional": true,
+       "type": "number",
+       "doc": "Perspective: the field of view up the picture, in degrees; left out or 0, the view is flat (every line of sight runs\nthe same way, and the picture is snapped to whole art pixels so still things never shimmer). With perspective nothing\nis snapped (it cannot hold still under an eye that moves), so fine detail shimmers as the view moves; a pattern laid\nby pixel (the dither) is laid on the picture, not on the world. Discs keep their reach in their own standard\ndeviations and are never drawn under a pixel wide, as in a flat view; a disc very near the eye is not drawn."
+      },
+      {
+       "name": "distance",
+       "optional": true,
+       "type": "number",
+       "doc": "With perspective, how far the eye stands back from `target`, in the scene's units (`zoom` narrows the field of view\nand leaves the eye where it is: twice the zoom, half the picture's height at the target). Left out, as far as makes\nthe picture's height at the target the player's own `view.height` at zoom 1. A flat view does not use it."
       }
      ]
     },
@@ -23048,7 +23169,12 @@
       {
        "name": "shift",
        "type": "[number, number]",
-       "doc": "The part of an art pixel the finished picture is slid by, across and up."
+       "doc": "The part of an art pixel the finished picture is slid by, across and up (none with perspective)."
+      },
+      {
+       "name": "distance",
+       "type": "number",
+       "doc": "With perspective, how far the eye stood from the view's target when last drawn, in the scene's units; 0 for a flat view."
       },
       {
        "name": "fps",
@@ -23157,6 +23283,12 @@
        "optional": true,
        "type": "{ at: [number, number]; much: number }",
        "doc": "Lightning inside the clouds just now: where on the ground it is over (x, z, the scene's units) and how bright, 0 to 1."
+      },
+      {
+       "name": "drift",
+       "optional": true,
+       "type": "[number, number]",
+       "doc": "Where a loop must join: how far the clouds drift in a loop, in grid sides along x and z, so what falls can be told\nwhere they stand at other moments of it (`PixelFalling.loop`). Left out, they are taken to stand where they are."
       }
      ]
     },
@@ -23194,6 +23326,12 @@
        "name": "top",
        "type": "number",
        "doc": "The height it comes in at, in the scene's units."
+      },
+      {
+       "name": "loop",
+       "optional": true,
+       "type": "{ length: number; t: number; wind: (t: number) => [number, number] }",
+       "doc": "Where a loop must join (an export, a frame drawn on demand): the loop's length in seconds, the moment of it, and the\nwind at any moment of it. What falls is then run once through the loop and laid over itself where it ends\n(fallSim.ts `FallLoop`), so it joins, in place of being stepped by the clock. Left out, it is stepped."
       }
      ]
     },
@@ -23281,6 +23419,15 @@
        "signatures": [
         {
          "code": "reshape(actor?: LooseActor): void"
+        }
+       ]
+      },
+      {
+       "name": "recolorSurfels",
+       "doc": "Gives some of the cut's surfels new colors: `surfels` are their places in the cut (a creature's cut says which blob\neach came from, `PixelScene.from`), `colors` three numbers each in the same order, sRGB 0 to 1 as a blob's are. Only\nthe rows from the first surfel named to the last are sent up again, so name surfels that lie together (a floor's).\nThe cut handed to `setScene` is changed in place. Where the look is blocks the cubes are made again. `glow`, one\nnumber a surfel from 0 to 1, also sets how much each gives its own light (stone that burns); left out, that is kept.",
+       "signatures": [
+        {
+         "code": "recolorSurfels(surfels: ArrayLike<number>, colors: ArrayLike<number>, glow?: ArrayLike<number>): void"
         }
        ]
       },
@@ -23394,10 +23541,10 @@
       },
       {
        "name": "setWaterField",
-       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.",
+       "doc": "The scene's own water as it stands now, worked out by what plays the scene (`SceneWater`: swells from the open\nsea, the wind's waves, the rain's rings, what swims in it, the foam where it breaks): a height a cell of the water's\ngrid (in the scene's units, over the water's level), and how much foam lies there (0 to 1). The stage draws its surface from this, with a tap's rings stepped over it, and\nno longer presses bodies or lands rain on the water itself. The arrays are read at the next frame, so the same ones\nmay be handed in every frame as they change. `undefined` goes back to the stage's own water.\n\nWhere the pool is lava or a potion (the cut's water says so), hand in `glow` too: a lava's glow a cell, 0 to 1\n(`SceneWater.glowNow`), or a potion's dye of every cell followed by its froth, and a potion's `swell` under bubbles\nabout to pop (`SceneWater.swell`). The stage then draws the pool's surface opaque and glowing, a pixel at a time.",
        "signatures": [
         {
-         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike> } | undefined): void"
+         "code": "setWaterField(field: { heights: Float32Array; foam?: Float32Array<ArrayBufferLike>; glow?: Float32Array<ArrayBufferLike>; swell?: Float32Array<ArrayBufferLike> } | undefined): void"
         }
        ]
       },
@@ -23439,7 +23586,7 @@
       },
       {
        "name": "rayAt",
-       "doc": "The line of sight under a point of the page (client coordinates): a point on it at the view's target's depth and\nthe way the view looks. The view has no perspective, so every pixel's line runs the same way.",
+       "doc": "The line of sight under a point of the page (client coordinates), as a point on it and the way it runs (of unit\nlength). In a flat view every pixel's line runs the view's own way and the point is at the view's target's depth;\nwith perspective (`PixelView.fov`) the point is the eye, and each pixel's line runs its own way from it.",
        "signatures": [
         {
          "code": "rayAt(clientX: number, clientY: number): { origin: Vec3; dir: Vec3 } | undefined"
@@ -23457,7 +23604,7 @@
       },
       {
        "name": "pick",
-       "doc": "What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through,\nas the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,\n`joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.",
+       "doc": "What is under a point of the page (client coordinates): the nearest solid surfel the line of sight passes through\n(meeting the disc's own plane within its reach, or a cube's face within its square), as the scene was last posed. It gives the surfel's part and its heaviest bone (in a scene joined from pieces,\n`joinPixelScenes` says whose those are) and where it is in the world. Worked out on the CPU, on a tap, not a frame.",
        "signatures": [
         {
          "code": "pick(clientX: number, clientY: number): { part: number; bone: number; at: Vec3 } | undefined"
@@ -23751,7 +23898,7 @@
     {
      "name": "pixelPlayerFor",
      "kind": "function",
-     "doc": "A `PixelPlayer` for a scene on a stage, with a `ScenePlayer` worked from its pose each frame: it poses the scene and\nmoves its fires, weather, snow lying, moon and stars and sky effect, lights it, and hands the stage the backdrop of the\nmoment, the haze, the clouds, what falls, the aurora, the meteors and the scene's water (its swells, the wind's waves,\nthe rain's rings, foam and spray). `bones` are the cut's (`PixelScene.bones`). Hand the stage both:\n\n  const p = pixelPlayerFor(stage, scene, cut.bones, { sky, weather: true })\n  stage.setScene(cut, p.player)\n  stage.setExtras(p.scenePlayer.extras)\n\nThe stage draws the water's surface, the sunbeams through windows, the clouds, the rain and snow and the sky effects\nitself, and takes a room's near walls away itself, so the sun still sees them. Lava and a potion are not water to it:\ntheir surfaces are drawn as loose blobs.",
+     "doc": "A `PixelPlayer` for a scene on a stage, with a `ScenePlayer` worked from its pose each frame: it poses the scene and\nmoves its fires, weather, snow lying, moon and stars and sky effect, lights it, and hands the stage the backdrop of the\nmoment, the haze, the clouds, what falls, the aurora, the meteors and the scene's water (its swells, the wind's waves,\nthe rain's rings, foam and spray). `bones` are the cut's (`PixelScene.bones`). Hand the stage both:\n\n  const p = pixelPlayerFor(stage, scene, cut.bones, { sky, weather: true })\n  stage.setScene(cut, p.player)\n  stage.setExtras(p.scenePlayer.extras)\n\nThe stage draws the water's surface, the sunbeams through windows, the clouds, the rain and snow and the sky effects\nitself, and takes a room's near walls away itself, so the sun still sees them. A pool of lava or potion is drawn the\nsame way, from its glow (or its dye, froth and swell) a cell.",
      "signatures": [
       {
        "code": "pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: T, bones: readonly Bone[], options: PixelPlayOptions): PixelPlaying<T>"
@@ -24276,10 +24423,10 @@
       },
       {
        "name": "falling",
-       "doc": "What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where there is no weather.",
+       "doc": "What falls just now and the wind that carries it, for a host that simulates it itself (`fallsDrawn`). Nothing where\nthere is no weather. Where a loop must join (`held`, `offscreen`) it says so, with the loop and its wind, so the host\ncan make what falls join too.",
        "signatures": [
         {
-         "code": "falling(): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number } | undefined"
+         "code": "falling(): { rain: number; snow: number; wind: [number, number]; at: [number, number]; half: number; top: number; loop?: { length: number; t: number; wind: (t: number) => [number, number] } } | undefined"
         }
        ]
       },
@@ -24645,6 +24792,12 @@
        "doc": "How far the furthest surfel is from the origin, in the scene's units."
       },
       {
+       "name": "sunReach",
+       "optional": true,
+       "type": "number",
+       "doc": "How far about the origin the sun's shadow map reaches, where that is less than `reach`: a creature on a wide floor\nkeeps the map fitted to itself, so its shadow is crisp (what lies outside the map is in the sun). Left out, `reach`."
+      },
+      {
        "name": "spacing",
        "optional": true,
        "type": "number",
@@ -24664,6 +24817,12 @@
        "name": "seconds",
        "type": "number",
        "doc": "How long the cut took, in seconds."
+      },
+      {
+       "name": "from",
+       "optional": true,
+       "type": "Int32Array<ArrayBufferLike>",
+       "doc": "A creature's cut only (`cutPixelCreature`): which of the creature's blobs each surfel came from, by its index among\nthem (below 0 for a floor's tile: −1 less the tile's number, counted along x and then z), in the surfel table's order. A page that recolors blobs (a floor that burns) finds their\nsurfels by it and hands them to `PixelStage.recolorSurfels`. Placing or joining the cut leaves it out."
       }
      ]
     },
@@ -24736,12 +24895,291 @@
      ]
     },
     {
+     "name": "PixelPond",
+     "kind": "interface",
+     "doc": "A pond a page works out for itself (water.ts `Water`, stepped on the page, moved by whatever wades through it), to lay\non a cut that has no water of its own. Lengths are in the scene's units; colors are linear.",
+     "props": [
+      {
+       "name": "x0",
+       "type": "number",
+       "doc": "The grid's corner along x."
+      },
+      {
+       "name": "z0",
+       "type": "number",
+       "doc": "The grid's corner along z."
+      },
+      {
+       "name": "nx",
+       "type": "number",
+       "doc": "Cells along x."
+      },
+      {
+       "name": "nz",
+       "type": "number",
+       "doc": "Cells along z."
+      },
+      {
+       "name": "cell",
+       "type": "number",
+       "doc": "A cell's side."
+      },
+      {
+       "name": "level",
+       "type": "number",
+       "doc": "The height its still surface stands at."
+      },
+      {
+       "name": "floor",
+       "type": "number",
+       "doc": "The height of its lowest bed: seen from the side, the water lies between this and its level."
+      },
+      {
+       "name": "wet",
+       "type": "ArrayLike<number>",
+       "doc": "Not 0 where a cell holds water, a number a cell, x fastest."
+      },
+      {
+       "name": "speed",
+       "optional": true,
+       "type": "number",
+       "doc": "How fast a ring travels, units a second (a tap's rings, which the stage steps itself)."
+      },
+      {
+       "name": "damping",
+       "optional": true,
+       "type": "number",
+       "doc": "The share of its motion the water loses a second (a tap's rings)."
+      },
+      {
+       "name": "ripple",
+       "optional": true,
+       "type": "number",
+       "doc": "How many times steeper than it is the surface is drawn: ripples a few millimeters high hardly show at their true slope."
+      },
+      {
+       "name": "splash",
+       "optional": true,
+       "type": "{ r: number; depth: number }",
+       "doc": "A tap's mark: its half width and depth."
+      },
+      {
+       "name": "body",
+       "optional": true,
+       "type": "[number, number, number]",
+       "doc": "The water's own color."
+      },
+      {
+       "name": "sky",
+       "optional": true,
+       "type": "[number, number, number]",
+       "doc": "The sky it mirrors overhead."
+      },
+      {
+       "name": "horizon",
+       "optional": true,
+       "type": "[number, number, number]",
+       "doc": "The sky it mirrors low down."
+      }
+     ]
+    },
+    {
+     "name": "withPixelWater",
+     "kind": "function",
+     "doc": "A cut with a pond laid on it that the page steps itself: hand its heights to the stage each frame with\n`PixelStage.setWaterField` (a height a cell over `level`, on this grid), and the stage draws its surface, what lies\nunder it and what it mirrors. Any water the cut had is replaced. The cut handed in is left as it was.",
+     "signatures": [
+      {
+       "code": "withPixelWater(scene: PixelScene, pond: PixelPond): PixelScene"
+      }
+     ]
+    },
+    {
      "name": "pixelSceneBuffers",
      "kind": "function",
      "doc": "The buffers of a cut scene to move, not copy, when it is posted from a worker.",
      "signatures": [
       {
        "code": "pixelSceneBuffers(s: PixelScene): ArrayBuffer[]"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pixel-creature",
+   "title": "Cutting a creature into surfels",
+   "group": "pixel",
+   "doc": "",
+   "entries": [
+    {
+     "name": "PixelCreature",
+     "kind": "interface",
+     "doc": "A rigged body to cut: an engine `Creature`, with what some carry.",
+     "extends": [
+      "Creature"
+     ],
+     "props": [
+      {
+       "name": "partOf",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "Which part each blob came from (lines between parts, and what a tap picks)."
+      },
+      {
+       "name": "glow",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "How much of its own light each blob gives, a byte a blob (the dragon's eyes and breath)."
+      },
+      {
+       "name": "morphs",
+       "optional": true,
+       "type": "Morph[]",
+       "doc": "Its blend shapes, on its rest blobs."
+      },
+      {
+       "name": "spacing",
+       "optional": true,
+       "type": "number",
+       "doc": "The grid it was cut on, where it was sculpted (blocks are whole cells of it)."
+      },
+      {
+       "name": "joints",
+       "optional": true,
+       "type": "Uint16Array<ArrayBufferLike>",
+       "doc": "Its bones' numbers, four a blob, in place of the skin's own (which are bytes), for a body of more than 256 bones:\nmany rigs joined into one, as a walk through a forest is. The skin's weights still say how much each counts."
+      },
+      {
+       "name": "painted",
+       "optional": true,
+       "type": "Painted",
+       "doc": "Which blobs have a paint written as data, and the paints (voxel.ts `painted`, creaturePaint.ts): the renderer works\nthose out a pixel at a time in the rest pose. The rest keep their blobs' own colors."
+      }
+     ]
+    },
+    {
+     "name": "PixelFloor",
+     "kind": "interface",
+     "doc": "A floor of flat surfels under a creature, in tiles of two colors or each of a color of its own.",
+     "props": [
+      {
+       "name": "half",
+       "type": "number",
+       "doc": "Half its side, in the creature's units."
+      },
+      {
+       "name": "tile",
+       "optional": true,
+       "type": "number",
+       "doc": "A tile's side; 0 for one color."
+      },
+      {
+       "name": "colors",
+       "optional": true,
+       "type": "[[number, number, number], [number, number, number]]",
+       "doc": "Its two colors, sRGB 0 to 1."
+      },
+      {
+       "name": "colorAt",
+       "optional": true,
+       "type": "(x: number, z: number, xi: number, zi: number) => [number, number, number]",
+       "doc": "A tile's own color in place of the two (sRGB 0 to 1), asked once a tile: its middle, and which tile it is along x\nand along z, counted from the floor's low corner. Needs `tile`."
+      },
+      {
+       "name": "y",
+       "optional": true,
+       "type": "number",
+       "doc": "Its height."
+      }
+     ]
+    },
+    {
+     "name": "PixelFace",
+     "kind": "interface",
+     "doc": "A flat square laid by hand beside a creature's own surfels (a wall's brick, a ceiling's slab): drawn square to the\nedge as a floor's tile is, and seen only from the side its `u` × `v` points to.",
+     "props": [
+      {
+       "name": "at",
+       "type": "[number, number, number]",
+       "doc": "Its middle."
+      },
+      {
+       "name": "u",
+       "type": "[number, number, number]",
+       "doc": "Its two half sides: it reaches each one's length each way from the middle, and its outside is the way `u` × `v` points."
+      },
+      {
+       "name": "v",
+       "type": "[number, number, number]",
+       "doc": "The other half side."
+      },
+      {
+       "name": "color",
+       "type": "[number, number, number]",
+       "doc": "Its color, sRGB 0 to 1."
+      },
+      {
+       "name": "bone",
+       "optional": true,
+       "type": "number",
+       "doc": "The bone of the creature's that carries it; left out, the floor's own (which never moves)."
+      }
+     ]
+    },
+    {
+     "name": "PixelCreatureOptions",
+     "kind": "interface",
+     "doc": "How a creature is cut for the pixel renderer.",
+     "props": [
+      {
+       "name": "live",
+       "optional": true,
+       "type": "boolean",
+       "doc": "True (as a rule) cuts it with no light in its colors, for the stage to light; false keeps the light it was made with."
+      },
+      {
+       "name": "floor",
+       "optional": true,
+       "type": "PixelFloor",
+       "doc": "A floor to stand it on, on a bone of its own after the creature's."
+      },
+      {
+       "name": "faces",
+       "optional": true,
+       "type": "readonly PixelFace[]",
+       "doc": "Squares laid by hand, after the floor's tiles in the surfel table: in `PixelScene.from` face `k` is −1 less the\nfloor's tiles less `k`. One with no `bone` needs a `floor`."
+      },
+      {
+       "name": "casts",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "A byte a bone of the creature, 1 where what the bone carries casts the lamps' shadows through a stand-in. A cut of\nmore than 256 bones has stand-ins only for the bones named here (a hall's hero among hundreds of pooled bones);\na smaller one has them for every moving bone unless this names some. Bones that share a number over 1 cast as\none thing: one stand-in round all they carry, riding the first of them (a crate cut into pieces on bones of their\nown, a slime's body on three). With this given a cut keeps up to 96 stand-ins, of which the stage's lamps look at\nthe nearest few each frame."
+      },
+      {
+       "name": "still",
+       "optional": true,
+       "type": "ArrayLike<number>",
+       "doc": "A byte a bone of the creature, 1 where the bone never moves (a hall's walls, its floor): the surfels that ride only\nsuch bones are made into a distance field, through which the stage's lamps cast shadows. Left out, there is none."
+      }
+     ]
+    },
+    {
+     "name": "cutPixelCreature",
+     "kind": "function",
+     "doc": "Cuts a rigged creature for the pixel renderer: `make` builds it (run with no light baked in, and with sculpted discs\nset down on their shapes' surfaces), and its blobs become surfels that bend with all four of their bones, stretch\nbetween them, and take its morphs. The cut's bones are the creature's, a `PixelPlayer` poses them as the creature's\nmoves do, and gives its morphs' weights with `morphs`. Picking gives the bone a surfel leans on most.\n\nA creature's skin names its bones in a byte each, so 256 at most (with a floor, 255), unless it gives their numbers in\nfull (`joints`): then up to 2048. A cut of more than 256 bones is never drawn as cubes and has no stand-ins for the\nlamps' shadows, since a surfel's own record names two bones in a byte each.",
+     "signatures": [
+      {
+       "code": "cutPixelCreature(make: () => PixelCreature, options?: PixelCreatureOptions): PixelScene"
+      }
+     ]
+    },
+    {
+     "name": "morphTargetWeights",
+     "kind": "function",
+     "doc": "Each morph target's weight for the morphs' weights (in-betweens shared as morph.ts `targetWeights` shares them),\nfrom how many targets each morph has.",
+     "signatures": [
+      {
+       "code": "morphTargetWeights(targets: readonly number[], weights: ArrayLike<number>, out?: Float32Array<ArrayBuffer>): Float32Array"
       }
      ]
     }
@@ -24773,7 +25211,7 @@
     {
      "name": "joinPixelScenes",
      "kind": "function",
-     "doc": "Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:\neach piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root\nbones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance\nfield (what stands in a lamp's way), the water and the windows are the first piece's that has them: the land's,\nand the grid's spacing (which blocks are whole cells of) is the first piece's.\n\nA surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.",
+     "doc": "Joins cuts made apart (a land and each prop set down on it) into one scene for a `PixelStage`. Nothing is cut again:\neach piece keeps its own bones (the first piece's under their own names, so a pose written for it finds them; the others' as `<piece>/<bone>`), so a piece is moved, turned or sized by posing its root\nbones, and its paint, which is worked out where a pixel lies in the piece's rest pose, rides with it. The distance\nfield (what stands in a lamp's way) is the first piece's that has one with every other piece's still surfels laid\ninto it (`surfelField`, on that field's grid), so props set down cast the lamps' shadows too; the moving things'\nstand-ins are every piece's, the biggest kept. The water and the windows are the first piece's that has them (the\nland's), and the grid's spacing (which blocks are whole cells of) is the first piece's.\n\nA creature's skin and morphs (creature.ts) come with it: where any piece has a skin, every surfel has a skin record.\n\nA surfel names its bones in a byte each and its part in `MAX_IDS`, so the pieces together may have at most 255 bones.",
      "signatures": [
       {
        "code": "joinPixelScenes(pieces: readonly PixelScene[]): JoinedScene"
@@ -24791,10 +25229,10 @@
     {
      "name": "placePixelScene",
      "kind": "function",
-     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing. Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.",
+     "doc": "A cut set down somewhere else: every surfel and bone moved, turned and sized by a placement (`placer` in place.ts),\nand every paint's map back to where it was written carried through it, so paint worked out a pixel at a time stays\non the thing. Nothing is cut again, so a prop cut once where it was written is set down, turned and moved for the\ncost of a copy; a creature's skin and morphs (creature.ts) go with it. The cut handed in is left as it was. What belongs to a place and not to a thing (the distance field,\nwater, windows) is kept only by a placement that changes nothing; a stage that joins placed pieces makes a field of their surfels (`joinPixelScenes`). Its grid's spacing is sized with it, so blocks\nstay whole cells of the cut.\n\nWith `whole` the cut is a whole place (a scene written at one size and stood larger, say) that is only moved and sized,\nnot turned: its distance field, water and windows are moved and sized with it and kept. A placement that turns it\nkeeps none of them, whole or not, since the field's grid and the water's lie along the world's axes.",
      "signatures": [
       {
-       "code": "placePixelScene(scene: PixelScene, t: Placer): PixelScene"
+       "code": "placePixelScene(scene: PixelScene, t: Placer, options?: { whole?: boolean }): PixelScene"
       }
      ]
     }
@@ -25994,6 +26432,68 @@
        "code": "turnStep(azimuth: number, way: -1 | 1, step?: number): number"
       }
      ]
+    },
+    {
+     "name": "Perspective",
+     "kind": "interface",
+     "doc": "A view with perspective: the eye stands `distance` back from the target along the view's way, and the picture's\nheight at the target is `2 · distance · tan(fov / 2)`. The arithmetic below is written for both kinds of view at once:\na world point `along` past the target's plane (along the view's way) is drawn `unit + persp · along` world units an\nart pixel, where `persp` is 0 for a flat view and `unit / distance` with perspective (so at the eye, `along` =\n−distance, a pixel covers nothing). Every pass that puts a pixel back in the world goes by this (renderer.ts\n`VIEW_GLSL` is its shader twin), and the depth buffer holds `along` as it does for a flat view, so depth stays even\nin the world.",
+     "props": [
+      {
+       "name": "unit",
+       "type": "number",
+       "doc": "World units an art pixel covers at the target's plane."
+      },
+      {
+       "name": "persp",
+       "type": "number",
+       "doc": "How much more an art pixel covers a unit further off: `unit / distance` (0 for a flat view)."
+      },
+      {
+       "name": "distance",
+       "type": "number",
+       "doc": "How far the eye stands back from the target."
+      }
+     ]
+    },
+    {
+     "name": "perspectiveOf",
+     "kind": "function",
+     "doc": "A perspective view's numbers: a vertical field of view `fov` (degrees), the eye `distance` back, a picture `artHeight` art pixels tall.",
+     "signatures": [
+      {
+       "code": "perspectiveOf(fov: number, distance: number, artHeight: number): Perspective"
+      }
+     ]
+    },
+    {
+     "name": "projectView",
+     "kind": "function",
+     "doc": "Where a world point is drawn (the twin of `viewOf` in the shaders): art pixels across and up from the picture's\nmiddle, and how far along the view's way it lies past `origin`'s plane. `persp` 0 is a flat view (`pixelOf`, with the\nthird number).",
+     "signatures": [
+      {
+       "code": "projectView(p: readonly number[], origin: readonly number[], b: Basis, unit: number, persp?: number): [number, number, number]"
+      }
+     ]
+    },
+    {
+     "name": "unprojectView",
+     "kind": "function",
+     "doc": "The world point drawn at art pixel `s` (across and up from the middle) whose depth is `along` past `origin`'s plane:\nthe twin of `worldOf` in the shaders, which is how the light pass, the lines and the water put a pixel back in the world.",
+     "signatures": [
+      {
+       "code": "unprojectView(s: readonly [number, number], along: number, origin: readonly number[], b: Basis, unit: number, persp?: number): Vec3"
+      }
+     ]
+    },
+    {
+     "name": "sightOf",
+     "kind": "function",
+     "doc": "The way a pixel's line of sight runs (`s` across and up from the middle), scaled so it goes one unit along the view's\nway for every unit it is followed: a flat view's is the view's own way. The twin of `sightOf` in the shaders.",
+     "signatures": [
+      {
+       "code": "sightOf(s: readonly [number, number], b: Basis, persp?: number): Vec3"
+      }
+     ]
     }
    ]
   },
@@ -26003,6 +26503,12 @@
    "group": "pixel",
    "doc": "",
    "entries": [
+    {
+     "name": "MAX_PIXEL_MORPH_TARGETS",
+     "kind": "const",
+     "doc": "The most morph targets (in-betweens counted) a creature's cut may carry: the renderer's weights are uniforms.",
+     "type": "16"
+    },
     {
      "name": "LooseActor",
      "kind": "interface",

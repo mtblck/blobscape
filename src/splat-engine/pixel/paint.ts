@@ -1,4 +1,5 @@
 import type { PaintDoc } from '../sceneDoc.ts'
+import type { AnyPaint, CreaturePaint, PaintTest } from '../creaturePaint.ts'
 
 /**
  * Paint worked out a pixel at a time. A part's paint, as its description wrote it, is laid out as a small program in a
@@ -21,10 +22,10 @@ import type { PaintDoc } from '../sceneDoc.ts'
  */
 export const PAINT_WIDTH = 256
 /** A node's kind. */
-export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12, weathered: 13, weatherOf: 14 } as const
+export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12, weathered: 13, weatherOf: 14, own: 15, when: 16, scales: 17, rows: 18, shine: 19, blend: 20, dots: 21, around: 22 } as const
 
 /** A part's paint and how to get from the scene to where it was written. */
-export interface PaintSource { paint: PaintDoc; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean; ramp?: [string, string] }
+export interface PaintSource { paint: AnyPaint; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean; ramp?: [string, string] }
 
 /** The table, and each part's material in it (the renderer's own: `paint.ts` is not part of the public entry). */
 export interface PaintTable { data: Float32Array; rows: number; materialOf: number[]; materials: number }
@@ -85,9 +86,24 @@ export function weatherAt(p: Extract<PaintDoc, { kind: 'weathered' }>, q: [numbe
   return k
 }
 
+/** A creature's own kinds of paint (creaturePaint.ts), which the reader always knows. */
+const CREATURE_KINDS = new Set(['when', 'scales', 'rows', 'shine', 'blend', 'dots', 'around'])
+/** No bound: a test's missing `above` or `below`. */
+const OPEN = 1e30
+
+/** Staggered scales `size` across, as the reader finds them: how far a point is from its scale's middle (1 at the seam) and the scale's number, 0 to 1. The twin of `scaleAt` in `PAINT_GLSL`. */
+export function scalesAt(q: ArrayLike<number>, size: number): { out: number; id: number } {
+  const j = Math.floor(q[1] / size + 0.5), off = (((j % 2) + 2) % 2) * 0.5
+  const i = Math.floor(q[0] / size + off + 0.5), k = Math.floor(q[2] / size + off + 0.5)
+  const out = Math.max(Math.abs(q[0] / size + off - i), Math.abs(q[1] / size - j), Math.abs(q[2] / size + off - k)) * 2
+  return { out, id: hash3(i, j, k + 101) }
+}
+
 /** Whether the reader can work a paint out. */
-export function paintable(p: PaintDoc, depth = 0): boolean {
-  if (typeof p === 'string') return true
+export function paintable(q: AnyPaint, depth = 0): boolean {
+  if (typeof q === 'string' || Array.isArray(q)) return true
+  if (CREATURE_KINDS.has((q as { kind: string }).kind)) return true
+  const p = q as Exclude<PaintDoc, string>
   if (depth > 5) return false
   switch (p.kind) {
     case 'bands': case 'bricks': case 'boards': case 'speckle': case 'hex': case 'patches': case 'clumps': case 'waves': return true
@@ -107,7 +123,41 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
   // their own first and moved once the headers' length is
   const color = (h: string) => body.push([...rgb(h), 1]) - 1
   const colors = (list: string[]) => { const at = body.length; for (const h of list) color(h); return at }
-  const node = (p: PaintDoc): number => {
+  // a creature's own kinds: the three texels every node has (children in the second, numbers of colors in the third,
+  // which are moved as the table is laid out) and then texels of plain numbers, colors in them as sRGB, never moved
+  const bound = (b: { above?: number; below?: number; near?: number; within?: number } | undefined, axis: number, abs = false) =>
+    !b ? [-1, -OPEN, OPEN, 0] : b.near !== undefined ? [axis, b.near, b.within ?? 0, abs ? 3 : 1] : [axis, b.above ?? -OPEN, b.below ?? OPEN, abs ? 2 : 0]
+  const testTexels = (t: PaintTest) => [
+    bound(t.facing, t.facing ? AXIS[t.facing.axis] : -1, t.facing?.abs),
+    bound(t.place, t.place ? AXIS[t.place.axis] : -1, t.place?.abs),
+    [...(t.way?.dir ?? [0, 0, 0]), t.way ? 1 : 0], bound(t.way, 0),
+    [...(t.inside?.at ?? [0, 0, 0]), t.inside ? 1 : 0], [...(t.inside?.r ?? [1, 1, 1]), 0], bound(t.inside, 0),
+    [t.facing?.from ?? 0, t.place?.from ?? 0, t.way?.from ?? 0, t.inside?.from ?? 0],
+  ]
+  const creature = (p: Exclude<CreaturePaint, string | readonly number[]>): number => {
+    const raw = (...t: number[][]) => t
+    const at = (head: number[], children: number[], more: number[][]) => body.push(head, [0, ...children, ...[-1, -1, -1].slice(children.length)], [-1, 0, -1, -1], ...more) - 3 - more.length
+    switch (p.kind) {
+      case 'when': { const a = node(p.then), b = node(p.else); return at([PAINT.when, 0, 0, 0], [a, b], testTexels(p.test)) }
+      case 'scales': {
+        const over = p.ramp ? -1 : node(p.over ?? 'own'), flecks = p.flecks ?? []
+        return at([PAINT.scales, p.size, p.ramp ? 1 : 0, p.seam?.from ?? 2], over < 0 ? [] : [over], raw(
+          [...(p.seam?.color ?? [0, 0, 0]), p.seam?.amount ?? 0], [...(p.ramp?.a ?? [0, 0, 0]), p.ramp?.t0 ?? 0], [...(p.ramp?.b ?? [0, 0, 0]), p.ramp?.t1 ?? 0], [flecks.length, 0, 0, 0],
+          ...flecks.flatMap((f) => [[f.above ?? -OPEN, f.below ?? OPEN, f.amount, 0], [...f.color, 0]]),
+        ))
+      }
+      case 'rows': { const l = node(p.lineColor), f = node(p.fill); return at([PAINT.rows, AXIS[p.axis], p.size, p.line], [l, f], []) }
+      case 'shine': { const o = node(p.over); return at([PAINT.shine, p.power, p.much, 0], [o], [[...p.way, 0], [...p.color, 0]]) }
+      case 'blend': { const o = node(p.over); return at([PAINT.blend, 'axis' in p.by ? AXIS[p.by.axis] : -1, p.from, p.to], [o], [[...('way' in p.by ? p.by.way : [0, 0, 0]), p.smooth ? 1 : 0], [...p.a, p.toward ? 1 : 0]]) }
+      case 'dots': { const o = node(p.over); return at([PAINT.dots, p.cell, p.above, p.r], [o], [[...p.color, 0]]) }
+      case 'around': { const o = node(p.paint); return at([PAINT.around, 0, 0, 0], [o], [[...p.at, 0], [...p.r, 0]]) }
+    }
+  }
+  const node = (q: AnyPaint): number => {
+    if (q === 'own') return body.push([PAINT.own, 0, 0, 0], [0, -1, -1, -1], [-1, 0, -1, -1]) - 3
+    if (Array.isArray(q)) { const c = body.push([q[0], q[1], q[2], 1]) - 1; return body.push([PAINT.plain, 0, 0, 0], [0, -1, -1, -1], [c, 1, -1, -1]) - 3 }
+    if (typeof q === 'object' && CREATURE_KINDS.has((q as { kind: string }).kind)) return creature(q as Exclude<CreaturePaint, string | readonly number[]>)
+    const p = q as PaintDoc
     if (typeof p === 'string') { const c = color(p); return body.push([PAINT.plain, 0, 0, 0], [0, -1, -1, -1], [c, 1, -1, -1]) - 3 }
     switch (p.kind) {
       case 'bands': { const c = colors(p.colors); return body.push([PAINT.bands, AXIS[p.axis], p.size, 0], [0, -1, -1, -1], [c, p.colors.length, -1, -1]) - 3 }
@@ -229,11 +279,85 @@ float stainOf(vec4 a, vec4 c, vec4 e, vec4 f, vec3 q, vec3 n, float cell) {
   }
   return k;
 }
+// A creature's paint (creaturePaint.ts): \`own\` is the surfel's own color, which the surfel pass sets here. Marks laid
+// over what is under them (scales, shine, blend, dots) are kept as the reader goes down the program, and laid on, last
+// first, over the color it ends at; the place and facing they are laid on at are kept too.
+vec3 paintOwn = vec3(1., 0., 1.);
+int paintOps[8];
+int paintOpCount = 0;
+vec3 paintQ, paintN;
+float paintCellAt;
+bool paintBound(vec4 t, float v, float from) {
+  if (t.x < 0.) return true;
+  float m = t.w;
+  if (m > 1.5) { v = abs(v); m -= 2.; }
+  v -= from;
+  return m > 0.5 ? abs(v - t.y) < t.z : v > t.y && v < t.z;
+}
+float paintAxis(vec3 v, float a) { return a < 0.5 ? v.x : a < 1.5 ? v.y : v.z; }
+// the twin of creaturePaint.ts \`passes\`
+bool paintPasses(int i, vec3 q, vec3 n) {
+  vec4 f = px(i), p = px(i + 1), wd = px(i + 2), wb = px(i + 3), ia = px(i + 4), ir = px(i + 5), ib = px(i + 6), fr = px(i + 7);
+  if (f.x >= 0. && !paintBound(f, paintAxis(n, f.x), fr.x)) return false;
+  if (p.x >= 0. && !paintBound(p, paintAxis(q, p.x), fr.y)) return false;
+  if (wd.w > 0.5 && !paintBound(vec4(0., wb.yzw), dot(n, wd.xyz), fr.z)) return false;
+  if (ia.w > 0.5) { vec3 d = (q - ia.xyz) / ir.xyz; if (!paintBound(vec4(0., ib.yzw), dot(d, d), fr.w)) return false; }
+  return true;
+}
+// staggered scales \`size\` across: how far from the middle (1 at the seam) and a number for the scale (\`scalesAt\` in paint.ts is the twin)
+vec2 scaleAt(vec3 q, float size) {
+  float j = floor(q.y / size + 0.5), off = mod(j, 2.) * 0.5;
+  float i = floor(q.x / size + off + 0.5), k = floor(q.z / size + off + 0.5);
+  float out_ = max(max(abs(q.x / size + off - i), abs(q.y / size - j)), abs(q.z / size + off - k)) * 2.;
+  return vec2(out_, hash3(int(i), int(j), int(k) + 101));
+}
+vec3 paintOp(int node, vec3 c) {
+  vec4 a = px(node);
+  int kind = int(a.x);
+  vec3 q = paintQ, n = paintN;
+  if (kind == ${PAINT.scales}) {
+    if (uPaintFlat > 0.5) return c;
+    vec2 sc = scaleAt(q, a.y);
+    int count = int(px(node + 6).x);
+    for (int f = 0; f < 6; f++) {
+      if (f >= count) break;
+      vec4 fl = px(node + 7 + f * 2);
+      if (sc.y > fl.x && sc.y < fl.y) { c = mix(c, px(node + 8 + f * 2).rgb, fl.z); break; }
+    }
+    // the seam at least an art pixel wide, and only where a scale is a few pixels across: seen from further off,
+    // a seam to every three or four pixels is a dark mesh over the hide, not scales
+    vec4 seam = px(node + 3);
+    float shows = smoothstep(3., 6., a.y / max(paintCellAt, 1e-6));
+    if (a.w < 1.5 && sc.x > max(0.3, min(a.w, 1. - paintCellAt / a.y))) c = mix(c, seam.rgb, seam.w * shows);
+    return c;
+  }
+  if (kind == ${PAINT.shine}) {
+    if (uPaintFlat > 0.5) return c;
+    float d = max(0., dot(n, px(node + 3).xyz));
+    return mix(c, px(node + 4).rgb, a.z * pow(d, a.y));
+  }
+  if (kind == ${PAINT.blend}) {
+    vec4 w = px(node + 3);
+    float v = a.y < 0. ? dot(n, w.xyz) : paintAxis(n, a.y);
+    float t = clamp((v - a.z) / (a.w - a.z), 0., 1.);
+    if (w.w > 0.5) t = t * t * (3. - 2. * t);
+    vec4 e = px(node + 4);
+    return e.w > 0.5 ? mix(c, e.rgb, t) : mix(e.rgb, c, t);
+  }
+  if (kind == ${PAINT.dots}) {
+    if (uPaintFlat > 0.5) return c;
+    vec3 g = floor(q / a.y + 0.5);
+    if (hash3(int(g.x), int(g.y), int(g.z) + 211) > a.z && length(q - g * a.y) < max(a.w, paintCellAt)) return px(node + 3).rgb;
+    return c;
+  }
+  return c;
+}
 // \`near\` is which side of a near paint the surfel lies on, worked out when the scene was cut
 vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 stained);
 vec3 paintAt(int m, vec3 w, vec3 facing, float near) {
   float stain; vec3 stained;
   vec3 under = paintRaw(m, w, facing, near, stain, stained);
+  for (int k = 7; k >= 0; k--) if (k < paintOpCount) under = paintOp(paintOps[k], under);
   return mix(under, stained, stain);
 }
 vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 stained) {
@@ -244,9 +368,36 @@ vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 
   // an art pixel, measured where the paint was written
   float cell = uPaintCell * length(r0.xyz);
   int node = int(px(m * 4).x);
-  for (int it = 0; it < 7; it++) {
+  paintOpCount = 0; paintQ = q; paintN = n; paintCellAt = cell;
+  for (int it = 0; it < 16; it++) {
     vec4 a = px(node), b = px(node + 1), c = px(node + 2);
     int kind = int(a.x);
+    // a creature's own kinds (creaturePaint.ts)
+    if (kind == ${PAINT.own}) return paintOwn;
+    if (kind == ${PAINT.when}) { node = int(paintPasses(node + 3, q, n) ? b.y : b.z); continue; }
+    if (kind == ${PAINT.around}) {
+      // the facing worked out here, from the ellipsoid the paint names: a pixel at a time, not a surfel at a time
+      vec3 r = px(node + 4).xyz;
+      n = normalize((q - px(node + 3).xyz) / (r * r)); paintN = n;
+      node = int(b.y); continue;
+    }
+    if (kind == ${PAINT.rows}) {
+      float v = paintAxis(q, a.y) / a.z;
+      node = int(uPaintFlat < 0.5 && v - floor(v) < max(a.w, cell / a.z) ? b.y : b.z); continue;
+    }
+    if (kind == ${PAINT.scales}) {
+      if (a.z > 0.5) {
+        vec4 ra = px(node + 4), rb = px(node + 5);
+        if (uPaintFlat > 0.5) return ra.rgb;
+        return mix(ra.rgb, rb.rgb, ra.w + rb.w * scaleAt(q, a.y).y);
+      }
+      if (paintOpCount < 8) { paintOps[paintOpCount] = node; paintOpCount++; }
+      node = int(b.y); continue;
+    }
+    if (kind == ${PAINT.shine} || kind == ${PAINT.blend} || kind == ${PAINT.dots}) {
+      if (paintOpCount < 8) { paintOps[paintOpCount] = node; paintOpCount++; }
+      node = int(b.y); continue;
+    }
     if (kind == ${PAINT.faces}) { node = int(n.y > a.y ? b.y : n.y < -a.y ? b.w : b.z); continue; }
     if (kind == ${PAINT.split}) { int ax = int(a.y); node = int((ax == 0 ? q.x : ax == 1 ? q.y : q.z) < a.z ? b.y : b.z); continue; }
     if (kind == ${PAINT.near}) { node = int(near > 0.5 ? b.y : b.z); continue; }

@@ -110,3 +110,23 @@ test('a placed cut sizes its grid with it, and a joined one keeps the land\'s', 
   assert.equal(joinPixelScenes([land, placed]).scene.spacing, 0.02)
   assert.equal(placePixelScene(piece(3, 2, PROP), placer([0, 0, 0], { at: [1, 0, 0], turn: 0, size: 2 })).spacing, undefined)
 })
+
+test('a whole place stood larger keeps its field and water, moved and sized; turned, it keeps neither', async () => {
+  const { placePixelScene } = await import('./place.ts')
+  const { placer } = await import('../place.ts')
+  const { withPixelWater } = await import('./cut.ts')
+  const a: PixelScene = {
+    ...withPixelWater(piece(3, 2, LAND), { x0: -1, z0: -2, nx: 4, nz: 3, cell: 0.5, level: 0.1, floor: -0.2, wet: [0, 1, 1, 0, 1, 1, 1, 1, 0, 0, 1, 0] }),
+    field: { size: [2, 2, 2], min: [-1, -0.5, -1], cell: 1, reach: 3, data: new Uint8Array(8) },
+  }
+  assert.deepEqual(Array.from(a.water!.wet), [0, 255, 255, 0, 255, 255, 255, 255, 0, 0, 255, 0])
+  const b = placePixelScene(a, placer([0, 0, 0], { at: [0, 0, 0], turn: 0, size: 4 }), { whole: true })
+  assert.deepEqual(b.field!.min, [-4, -2, -4])
+  assert.deepEqual([b.field!.cell, b.field!.reach], [4, 12])
+  assert.deepEqual([b.water!.x0, b.water!.z0, b.water!.cell, b.water!.level, b.water!.floor], [-4, -8, 2, 0.4, -0.8])
+  assert.equal(b.water!.wet, a.water!.wet)
+  const turned = placePixelScene(a, placer([0, 0, 0], { at: [0, 0, 0], turn: 30, size: 4 }), { whole: true })
+  assert.equal(turned.field, undefined)
+  assert.equal(turned.water, undefined)
+  assert.equal(placePixelScene(a, placer([0, 0, 0], { at: [0, 0, 0], turn: 0, size: 4 })).field, undefined)
+})

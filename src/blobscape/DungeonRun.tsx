@@ -425,7 +425,7 @@ export function DungeonRun() {
 }
 
 /** A line for screen readers about what just happened, or nothing for the small stuff. */
-function say(e: GameEvent): string | null {
+export function say(e: GameEvent): string | null {
   switch (e.type) {
     case 'wave': return `Wave ${e.wave}. Here they come.`
     case 'cleared': return `Wave ${e.wave} cleared. Some health back.`
@@ -439,7 +439,7 @@ function say(e: GameEvent): string | null {
 }
 
 /** Health and magic, as bars over the top left of the view. */
-function Bars({ hp, mp }: { hp: number; mp: number }) {
+export function Bars({ hp, mp }: { hp: number; mp: number }) {
   return (
     <div className="pointer-events-none absolute top-3 left-3 grid w-[min(46%,15rem)] gap-1.5" data-testid="dungeon-bars">
       <Bar label="Health" value={hp} max={MAX_HP} color="var(--color-health)" low={hp < 30}>
@@ -466,7 +466,7 @@ function Bar({ label, value, max, color, low, children }: { label: string; value
 }
 
 /** A round button over the view for touch (and mouse): press and hold to keep swinging. Keys do the same. */
-function ActionButton({ label, sub, tone, big, disabled, onHold, children }: { label: string; sub?: string; tone: 'sword' | 'fire' | 'frost' | 'dodge'; big?: boolean; disabled?: boolean; onHold: (on: boolean) => void; children: ReactNode }) {
+export function ActionButton({ label, sub, tone, big, disabled, onHold, children }: { label: string; sub?: string; tone: 'sword' | 'fire' | 'frost' | 'dodge'; big?: boolean; disabled?: boolean; onHold: (on: boolean) => void; children: ReactNode }) {
   const id = useRef<number | null>(null)
   const end = (e: PointerEvent) => { if (id.current === e.pointerId) { id.current = null; onHold(false) } }
   return (
@@ -488,7 +488,7 @@ function ActionButton({ label, sub, tone, big, disabled, onHold, children }: { l
   )
 }
 
-function Overlay({ title, children }: { title: string; children: ReactNode }) {
+export function Overlay({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="absolute inset-0 grid place-items-center bg-black/45 backdrop-blur-[2px]" data-testid="dungeon-overlay">
       <div role="group" aria-label={title} className="flex max-w-xs flex-col items-center gap-3 rounded-2xl bg-paper/90 px-6 py-5 text-center shadow-xl">

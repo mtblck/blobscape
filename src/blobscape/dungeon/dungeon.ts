@@ -1,6 +1,6 @@
 import { srgbToLinear } from '../../splat-core/color.ts'
 import type { Creature } from '../../splat-engine/body.ts'
-import { MAX_LIGHTS, type PointLight } from '../../splat-engine/engine.ts'
+import type { PointLight } from '../../splat-engine/engine.ts'
 import { makeProp, poseProp, type PropBody } from './breakables.ts'
 import { BODY_FLAMES, CRYSTAL_GAP, CRYSTALS, FLAME_GAP, FLAMES, climbCells, makeBlaze, makeIce, makeSteam, paintClimb, paintFloor, poseBlaze, poseBodyFlames, poseIce, poseSteam } from './elements.ts'
 import { BOLT_POP, BOLTS, Game, KINDS, MAX_MP, PROP_TOP, PROPS, RULES, SLIME_TOP, hopPeriod, type Difficulty, type Element, type Input, type SlimeKind } from './game.ts'
@@ -33,6 +33,12 @@ export interface DungeonOptions {
 /** In live light, everything away from a light is this bright (times its own color). */
 export const LIVE_AMBIENT = 0.13
 const lin = (c: number[]): [number, number, number] => [srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])]
+
+/**
+ * The most live lights the engine takes (engine.ts `MAX_LIGHTS`, which dungeon.test.ts holds this to): written here
+ * rather than imported, so the game and the pixel renderer's page need no three.js.
+ */
+export const MAX_LIGHTS = 16
 
 export const HERO_BLOBS = 22000
 export const SLIME_BLOBS = 2600

@@ -9,8 +9,9 @@
  * and falls past its eaves, with none of that written in. Then it comes in again at the top, from under a cloud where
  * the air is told where the clouds are (`under`).
  *
- * It is stepped, not a function of the time, so a loop does not join on it; in what falls nobody can see that. Pure:
- * no drawing here (the pixel renderer draws the rows `write` gives).
+ * It is stepped, not a function of the time. Where a loop must join (an export, a frame drawn on demand) `FallLoop`
+ * runs it once through a loop with everything that drives it repeating once a loop, and lays the run past the loop's
+ * end over its start. Pure: no drawing here (the pixel renderer draws the rows `write` gives).
  */
 
 /** The most drops, flakes and splash droplets, and the numbers `write` gives each. */
@@ -29,8 +30,13 @@ export interface FallAir {
    * Whether there is cloud over a spot to fall from; left out, it falls from everywhere. Asked each time a drop or flake
    * comes in, so it may answer by the clouds of the moment.
    */
-  under?: (x: number, z: number) => boolean
+  under?: (x: number, z: number, t: number) => boolean
   seed?: number
+  /**
+   * A loop in seconds that everything the air does by itself repeats in (its swirls, the flakes' tumbling): each beat
+   * is moved to the nearest whole number of times a loop. Left out, they keep their own beats.
+   */
+  loop?: number
 }
 
 /** The weather of the moment: how much rain and snow falls (0 to 1 each) and the wind, as how far sideways it carries rain a unit of its fall, along x and z. */
@@ -58,6 +64,8 @@ export class Fall {
   private splash = 0
   private clock = 0
   private state: number
+  /** The air's beats (radians a second): the three swirls, then a flake's tumble as a share of its own. */
+  private readonly beats: number[]
 
   constructor(air: FallAir) {
     this.air = air
@@ -67,6 +75,15 @@ export class Fall {
     this.on = new Uint8Array(this.n)
     this.state = (air.seed ?? 1) * 2654435761 >>> 0 || 1
     for (let i = 0; i < RAIN_DROPS + SNOW_FLAKES; i++) this.own[i] = this.random()
+    this.beats = [0.7, 0.53, 0.9].map((w) => this.beat(w))
+  }
+
+  /** A beat (radians a second) moved to a whole number of times the loop, where there is one. */
+  private beat(w: number) {
+    const loop = this.air.loop
+    if (!loop) return w
+    const turn = 6.2831853 / loop
+    return Math.max(1, Math.round(w / turn)) * turn
   }
 
   private random() {
@@ -83,7 +100,7 @@ export class Fall {
     for (let k = 0; k < (under ? UNDER_TRIES : 1); k++) {
       this.p[o] = min[0] + this.random() * span[0]
       this.p[o + 2] = min[2] + this.random() * span[2]
-      if (!under || under(this.p[o], this.p[o + 2])) break
+      if (!under || under(this.p[o], this.p[o + 2], this.clock)) break
     }
     this.p[o + 1] = min[1] + span[1] * (anywhere ? this.random() : 1 + 0.08 * this.random())
     this.v[o] = 0; this.v[o + 1] = -(snow ? SNOW_SPEED : RAIN_SPEED) * span[1]; this.v[o + 2] = 0
@@ -97,7 +114,8 @@ export class Fall {
     const high = Math.min(1, Math.max(0, (y - min[1]) / H)), lee = 0.45 + 0.55 * Math.sqrt(high)
     const k = 6.2831853 / H, a = strength * H
     // three slow waves, each across the others, so the air turns without gathering much
-    const s1 = Math.sin(k * (0.9 * z + 0.4 * y) + 0.7 * t), s2 = Math.sin(k * (1.3 * x - 0.5 * y) + 0.53 * t + 1.7), s3 = Math.sin(k * (0.7 * x + 1.1 * z) + 0.9 * t + 4.1)
+    const [w1, w2, w3] = this.beats
+    const s1 = Math.sin(k * (0.9 * z + 0.4 * y) + w1 * t), s2 = Math.sin(k * (1.3 * x - 0.5 * y) + w2 * t + 1.7), s3 = Math.sin(k * (0.7 * x + 1.1 * z) + w3 * t + 4.1)
     out[0] = wind[0] * lee + a * (s1 + 0.5 * s3)
     out[1] = a * 0.35 * (s2 - s3)
     out[2] = wind[1] * lee + a * (s2 + 0.5 * s1)
@@ -122,7 +140,7 @@ export class Fall {
       let ax = air[0], ay = air[1] - fall, az = air[2]
       if (snow) {
         // a flake tumbles: it slips sideways by turns, each at its own beat
-        const beat = this.clock * (1.6 + 1.8 * this.own[i]) + this.own[i] * 40
+        const beat = this.clock * (this.air.loop ? this.beat(1.6 + 1.8 * this.own[i]) : 1.6 + 1.8 * this.own[i]) + this.own[i] * 40
         ax += Math.sin(beat) * 0.35 * fall; az += Math.cos(beat * 0.83) * 0.35 * fall
       }
       this.v[o] += (ax - this.v[o]) * pull; this.v[o + 1] += (ay - this.v[o + 1]) * pull; this.v[o + 2] += (az - this.v[o + 2]) * pull
@@ -159,6 +177,23 @@ export class Fall {
     }
   }
 
+  /** The seconds it has been stepped. */
+  get time() { return this.clock }
+
+  /**
+   * Every particle's state as it stands, `KEPT` numbers each (where it is, where its tail ends, its own number, and
+   * whether it is in the air as 1 or 0), for those from `from` to `to`.
+   */
+  keep(from: number, to: number, into: Float32Array) {
+    for (let i = from, r = 0; i < to; i++, r += KEPT) {
+      const o = i * 3, back = i < RAIN_DROPS ? STREAK : 0
+      into[r] = this.p[o]; into[r + 1] = this.p[o + 1]; into[r + 2] = this.p[o + 2]
+      into[r + 3] = this.p[o] - this.v[o] * back; into[r + 4] = this.p[o + 1] - this.v[o + 1] * back; into[r + 5] = this.p[o + 2] - this.v[o + 2] * back
+      into[r + 6] = i >= RAIN_DROPS + SNOW_FLAKES ? Math.min(1, this.own[i] / SPLASH_LIFE) : this.own[i]
+      into[r + 7] = this.on[i]
+    }
+  }
+
   /** How many particles are in the air. */
   get count() { let n = 0; for (let i = 0; i < this.n; i++) n += this.on[i]; return n }
 
@@ -184,3 +219,89 @@ export class Fall {
 
 /** The room `write` needs for everything there can be in the air. */
 export const FALL_ROOM = (RAIN_DROPS + SNOW_FLAKES + SPLASHES) * FALL_FLOATS
+
+/** The numbers `Fall.keep` keeps a particle. */
+const KEPT = 8
+/** How often a `FallLoop` keeps the air (a second), how long it warms up (loops) and how long its run past the loop's end is (seconds). */
+export const FALL_LOOP_FPS = 15, FALL_LOOP_WARM = 1, FALL_LOOP_LAP = 1.5
+
+/**
+ * What falls, run once through a loop of `loop` seconds so that it joins: the air's own beats repeat once a loop
+ * (`FallAir.loop`), the weather of a moment comes from `now(t)` (which should repeat once a loop too), it is warmed up
+ * a whole loop, and the air is kept `FALL_LOOP_FPS` times a second from the loop's start to `FALL_LOOP_LAP` past its
+ * end. `write(t, into)` gives the air at `t` (any number of seconds; taken round the loop), each particle moved evenly
+ * between two kept moments; near the loop's start each particle is taken from the run past the end until a moment of
+ * its own (by a hash of its number), so the start takes over from the end a particle at a time and nothing jumps at
+ * the seam. Rain's landings are not kept.
+ */
+export class FallLoop {
+  readonly loop: number
+  private readonly lap: number
+  private readonly frames: Float32Array[] = []
+  private readonly ranges: [number, number][]
+  private readonly count: number
+  /** Half the box's side along x and z. */
+  private readonly half: [number, number]
+
+  constructor(air: FallAir, loop: number, now: (t: number) => FallNow, { dt = 1 / 30 } = {}) {
+    this.loop = loop
+    this.lap = Math.min(FALL_LOOP_LAP, loop / 3)
+    this.half = [air.span[0] / 2, air.span[2] / 2]
+    const fall = new Fall({ ...air, loop })
+    const asked = now(0)
+    // only the particles this weather wants are kept (and the splashes, where it rains)
+    const rain = Math.round(Math.min(1, Math.max(0, asked.rain)) * RAIN_DROPS), snow = Math.round(Math.min(1, Math.max(0, asked.snow)) * SNOW_FLAKES)
+    this.ranges = [[0, rain], [RAIN_DROPS, RAIN_DROPS + snow], ...(rain > 0 ? [[RAIN_DROPS + SNOW_FLAKES, RAIN_DROPS + SNOW_FLAKES + SPLASHES] as [number, number]] : [])]
+    this.count = this.ranges.reduce((n, [a, b]) => n + b - a, 0)
+    const steps = Math.max(1, Math.round(loop / dt)), h = loop / steps
+    // warmed up a whole number of loops, so the air's own beats stand where they stand at the loop's start
+    for (let k = 0; k < FALL_LOOP_WARM * steps; k++) fall.step(h, now(((fall.time % loop) + loop) % loop))
+    const kept = Math.ceil((loop + this.lap) * FALL_LOOP_FPS) + 1, every = 1 / FALL_LOOP_FPS
+    let t = 0
+    for (let f = 0; f < kept; f++) {
+      const at = f * every
+      while (t < at - 1e-6) { const d = Math.min(h, at - t); fall.step(d, now(t % loop)); t += d }
+      const frame = new Float32Array(this.count * KEPT)
+      let r = 0
+      for (const [a, b] of this.ranges) { fall.keep(a, b, frame.subarray(r * KEPT)); r += b - a }
+      this.frames.push(frame)
+    }
+  }
+
+  /** The air at `t` seconds, as `Fall.write` gives it. Returns how many. */
+  write(t: number, into: Float32Array): number {
+    const loop = this.loop, s = ((t % loop) + loop) % loop
+    const most = Math.floor(into.length / FALL_FLOATS)
+    let n = 0, r = 0
+    for (const [a, b] of this.ranges) {
+      for (let i = a; i < b; i++, r++) {
+        // near the loop's start, a particle is the run past the end's until its own moment
+        const past = s < this.lap && hash(i) >= s / this.lap
+        const at = (past ? s + loop : s) * FALL_LOOP_FPS, f0 = Math.min(this.frames.length - 1, Math.floor(at)), f1 = Math.min(this.frames.length - 1, f0 + 1), w = at - f0
+        const A = this.frames[f0], B = this.frames[f1], o = r * KEPT
+        let use = A, mix = 0
+        if (A[o + 7] && B[o + 7]) {
+          // moved evenly between the two, unless it came in again or went out at a side between them
+          const again = i >= RAIN_DROPS + SNOW_FLAKES ? B[o + 6] > A[o + 6] : B[o + 1] > A[o + 1]
+          const across = Math.abs(B[o] - A[o]) > this.half[0] || Math.abs(B[o + 2] - A[o + 2]) > this.half[1]
+          if (again || across) use = w < 0.5 ? A : B
+          else mix = w
+        } else use = w < 0.5 ? A : B
+        if (!use[o + 7]) continue
+        if (n >= most) return n
+        const q = n++ * FALL_FLOATS
+        for (let k = 0; k < 6; k++) into[q + k] = mix ? A[o + k] + (B[o + k] - A[o + k]) * mix : use[o + k]
+        into[q + 6] = i < RAIN_DROPS ? FALL_KIND.rain : i < RAIN_DROPS + SNOW_FLAKES ? FALL_KIND.snow : FALL_KIND.splash
+        into[q + 7] = mix ? A[o + 6] + (B[o + 6] - A[o + 6]) * mix : use[o + 6]
+      }
+    }
+    return n
+  }
+}
+
+/** A particle's own moment in the loop's first seconds, 0 to 1 (never quite 1). */
+function hash(i: number) {
+  let h = Math.imul(i + 1, 2654435761) >>> 0
+  h ^= h >>> 15; h = Math.imul(h, 2246822519) >>> 0; h ^= h >>> 13
+  return (h >>> 0) / 4294967296
+}

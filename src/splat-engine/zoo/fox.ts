@@ -3,7 +3,7 @@ import { mix } from '../body.ts'
 import { COATS, foxBones, makeCreature, poseIdle, poseWalk, type Coat } from '../creature.ts'
 import { axisAngle, emptySkin, type Skeleton } from '../rig.ts'
 import { growFur, quatFromAxes, type FurryPart } from '../fur.ts'
-import { flatten, joinBuilt, sculptToCount, smooth, type SculptSpec } from '../sculpt.ts'
+import { flatten, joinBuilt, sculptToCount, smooth, type SculptSpec, type Sculpted } from '../sculpt.ts'
 import { cone, ellipsoid } from '../voxel.ts'
 import type { SwingSpec } from '../swing.ts'
 import type { Species } from './species.ts'
@@ -61,7 +61,7 @@ function spec(c: Coat, s: number): SculptSpec & { parts: FurryPart[] } {
     },
     // the head: a rounded skull and a long, narrow muzzle
     {
-      shape: smooth(0.06, ellipsoid([0, 1.2, 0.9], [0.125, 0.115, 0.135]), cone([0, 1.17, 1.0], [0, 1.115, 1.31], 0.075, 0.026)),
+      shape: HEAD,
       color: (p, n) => {
         // the lip line, a shade under the coat (in black it read as a streak across the face, as the line from the eye did)
         if (p[2] > 1.12 && Math.abs(p[1] - (1.125 - (p[2] - 1.04) * 0.12)) < 0.006 && n[1] < 0.2) return deep
@@ -100,8 +100,9 @@ function spec(c: Coat, s: number): SculptSpec & { parts: FurryPart[] } {
         // short fur, and pale tufts standing up out of the ear
         fur: { length: 0.018, flow: [0, 1, 0], lift: 0.25, wild: 0.3, long: (p, n) => (n[2] > 0.3 && p[1] < 1.42 ? 2.2 : 1), under: 0.9 },
       },
-      // amber eyes with a dark pupil, set into the head
-      { shape: flatten(ellipsoid(eye, [0.026, 0.02, 0.03]), 0.7, eye[2]), color: (p) => (Math.abs(p[0] - eye[0]) < Math.max(0.007, s * 0.45) && Math.abs(p[1] - eye[1]) < 0.012 ? [0.04, 0.03, 0.03] : [0.95, 0.62, 0.12]), bones: ['head'], group: 'eyes', glow: true },
+      // the eye's socket, set into the head: it keeps the head's fur off the eye, and its own discs are left out
+      // (`makeFox`), since the eye itself is a few discs laid on by hand (`eyes`)
+      { shape: flatten(ellipsoid(eye, [0.026, 0.02, 0.03]), 0.7, eye[2]), color: EYE.amber, bones: ['head'], group: 'eyes' },
     )
   }
   // Legs as a fox's are: in front, a shoulder down to the elbow, a straight forearm and a short pastern that folds
@@ -160,6 +161,46 @@ export function trot(sk: Skeleton, t: number) {
   sk.update()
 }
 
+/** The head: a rounded skull and a long, narrow muzzle. */
+const HEAD = smooth(0.06, ellipsoid([0, 1.2, 0.9], [0.125, 0.115, 0.135]), cone([0, 1.17, 1.0], [0, 1.115, 1.31], 0.075, 0.026))
+
+/**
+ * Both discs are black now (Matt, 2026-12-03: amber and black together read muddy at the size an eye is drawn).
+ * The eyes, laid on by hand as the whiskers are: an amber disc on the side of the head, facing out of it, with an
+ * upright dark pupil just in front. Cut from the head as a part, an eye was two or three discs at the fox's usual
+ * detail, lying across the eye's top and bottom: blended, they read as an amber eye with a dark middle, but drawn as
+ * hard discs (the pixel renderer) the dark one covered the amber, and the far eye's stood out past the head.
+ */
+const EYE = { at: [0.078, 1.228, 1.035] as Vec3, iris: [0.013, 0.011] as const, pupil: [0.0028, 0.0075] as const, amber: [0.95, 0.62, 0.12] as Vec3, dark: [0.04, 0.03, 0.03] as Vec3 }
+/** Blobs a side: the amber and the pupil. */
+const EYE_BLOBS = 2
+
+/** Both eyes on the head's bone: each laid on the head's surface where the socket meets it, facing out. */
+function eyes(head: number) {
+  const blobs = new Blobs(EYE_BLOBS * 2), skin = emptySkin(EYE_BLOBS * 2)
+  const sdf = (p: Vec3) => HEAD.sdf(p[0], p[1], p[2]), e = 0.002
+  for (const side of [1, -1]) {
+    const c: Vec3 = [EYE.at[0] * side, EYE.at[1], EYE.at[2]]
+    const g: Vec3 = [sdf([c[0] + e, c[1], c[2]]) - sdf([c[0] - e, c[1], c[2]]), sdf([c[0], c[1] + e, c[2]]) - sdf([c[0], c[1] - e, c[2]]), sdf([c[0], c[1], c[2] + e]) - sdf([c[0], c[1], c[2] - e])]
+    const gl = Math.hypot(...g), n: Vec3 = [g[0] / gl, g[1] / gl, g[2] / gl]
+    // out from the socket's middle to the head's surface
+    let t = 0
+    while (sdf([c[0] + n[0] * t, c[1] + n[1] * t, c[2] + n[2] * t]) < 0 && t < 0.1) t += 0.001
+    // the eye's width runs along the head, its height upright across it
+    const up0: Vec3 = [0, 1, 0], d = up0[0] * n[0] + up0[1] * n[1] + up0[2] * n[2]
+    const ul = Math.hypot(up0[0] - d * n[0], up0[1] - d * n[1], up0[2] - d * n[2])
+    const up: Vec3 = [(up0[0] - d * n[0]) / ul, (up0[1] - d * n[1]) / ul, (up0[2] - d * n[2]) / ul]
+    const along: Vec3 = [up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]]
+    const quat = quatFromAxes(along, up, n)
+    for (const [lift, size, color] of [[0.002, EYE.iris, EYE.dark], [0.004, EYE.pupil, EYE.dark]] as const) {
+      const at = blobs.push({ center: [c[0] + n[0] * (t + lift), c[1] + n[1] * (t + lift), c[2] + n[2] * (t + lift)], scale: [size[0], size[1], 0.0015], quat, color: [...color], opacity: 1 })
+      skin.joints[at * 4] = head
+      skin.weights[at * 4] = 1
+    }
+  }
+  return { blobs, skin }
+}
+
 /** Whiskers a side, how long they are, and how thick unless `makeFox` is told (a small fox in pixel art needs them thicker to show at all). */
 export const WHISKERS = 4
 const WHISKER = { length: 0.17, width: 0.0035, color: [0.93, 0.9, 0.84] as Vec3 }
@@ -186,15 +227,33 @@ function whiskers(head: number, width: number) {
   return { blobs, skin }
 }
 
+/** `b` without the blobs of the parts `drop` picks out. */
+function withoutParts(b: Sculpted, drop: (part: number) => boolean): Sculpted {
+  const keep: number[] = []
+  for (let i = 0; i < b.blobs.count; i++) if (!drop(b.partOf[i])) keep.push(i)
+  const blobs = new Blobs(keep.length), skin = emptySkin(keep.length), partOf = new Uint16Array(keep.length)
+  keep.forEach((i, k) => {
+    blobs.push(b.blobs.get(i))
+    skin.joints.set(b.skin.joints.subarray(i * 4, i * 4 + 4), k * 4)
+    skin.weights.set(b.skin.weights.subarray(i * 4, i * 4 + 4), k * 4)
+    partOf[k] = b.partOf[i]
+  })
+  return { ...b, blobs, skin, partOf }
+}
+
 /**
  * Builds the fox with about `count` blobs: a sculpted skin under strands of fur, and whiskers. `look` picks its coat;
  * `whisker` is how thick a whisker is.
  */
 export function makeFox(count = 20000, look = 'red', whisker = WHISKER.width) {
   const c = COATS[look as keyof typeof COATS] ?? COATS.red
-  const skin = sculptToCount((s) => spec(c, s), count * SKIN, 0.05)
-  const b = growFur(skin, spec(c, skin.spacing).parts, count - WHISKERS * 2)
-  const all = joinBuilt(b, whiskers(b.skeleton.index('head'), whisker))
+  const cut = sculptToCount((s) => spec(c, s), count * SKIN, 0.05)
+  // the sockets' own discs are left out: the eyes are laid on over them
+  const parts = spec(c, cut.spacing).parts
+  const skin = withoutParts(cut, (k) => parts[k]?.group === 'eyes')
+  const b = growFur(skin, parts, count - WHISKERS * 2 - EYE_BLOBS * 2)
+  const head = b.skeleton.index('head')
+  const all = joinBuilt(joinBuilt(b, whiskers(head, whisker)), eyes(head))
   return { blobs: all.blobs, skin: all.skin, skeleton: b.skeleton }
 }
 

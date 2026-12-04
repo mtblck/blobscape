@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Skeleton } from './rig.ts'
 import { checkScene, compileScene } from './sceneDoc.ts'
-import { BOLT_SECONDS, CLEAR, CLOUDS, CLOUD_COVERS, RAIN_MOST, SNOW_MOST, SkyEase, WEATHERS, aboveView, cloudBase, falling, gloomy, hazeUnder, isClear, lightUnder, lightningAt, mixSky, windAt, shareOut, showWeather, skyState, skyUnder, weatherBones, weatherDocs } from './skyRecipes.ts'
+import { STAGE_FOV } from '../splat-core/fov.ts'
+import { BOLT_SECONDS, CLEAR, CLOUDS, CLOUD_HEIGHT, CLOUD_REACH, fallReach, CLOUD_COVERS, RAIN_MOST, SNOW_MOST, SkyEase, WEATHERS, aboveView, cloudBase, falling, gloomy, hazeUnder, isClear, lightUnder, lightningAt, mixSky, windAt, shareOut, showWeather, skyState, skyUnder, weatherBones, weatherDocs } from './skyRecipes.ts'
 
 const VIEW = { target: [0, 0.5, 0] as [number, number, number], distance: 3.4, azimuth: 30, elevation: 14 }
 
@@ -148,4 +149,17 @@ test('with the clouds left out, what falls starts above the top of the picture',
     const { rain } = weatherDocs(camera, 6, {}, top)
     assert.deepEqual(checkScene(rain), [])
   }
+})
+
+test('the clouds keep near the top of the picture from a steep view, and shallow views keep their base', () => {
+  const view = (elevation: number, distance = 4) => ({ target: [0, 0.3, 0] as [number, number, number], distance, azimuth: 20, elevation })
+  // shallow views: as before, a share of the distance (or 0.9) over the target
+  for (const e of [4, 9, 12]) assert.equal(cloudBase(view(e)), Math.round((0.3 + Math.max(0.9, 4 * CLOUD_HEIGHT)) * 1e4) / 1e4)
+  // the clouds' nearest edge, seen along the view (its height that of a view of STAGE_FOV), stands in the picture's top part
+  for (const e of [16, 22, 28, 40]) {
+    const v = view(e), r = (e * Math.PI) / 180, half = v.distance * Math.tan(((STAGE_FOV / 2) * Math.PI) / 180)
+    const near = fallReach(v) * CLOUD_REACH * 0.8, edge = (cloudBase(v) - v.target[1]) * Math.cos(r) - near * Math.sin(r)
+    assert.ok(edge >= 0.44 * half, `at ${e} degrees the clouds' near edge is ${(edge / half).toFixed(2)} of the way up`)
+  }
+  assert.ok(cloudBase(view(28)) > cloudBase(view(16)))
 })

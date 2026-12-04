@@ -30,7 +30,9 @@ declare global {
       stage: CreatureStage
       /** Particles in every lane together. */
       count: () => number
-      /** Runs every lane for exactly this long, then resolves with the count. */
+      /** Whether every lane has drawn a frame of the box on show. */
+      boxed: () => boolean
+      /** Runs every lane for exactly this long, then resolves with the count once each lane has posted what that run left. */
       run: (seconds: number) => Promise<number>
       pause: () => void
       /** Each lane's material, how high it reaches over the floor and how wide it lies, in box sides. */
@@ -83,7 +85,8 @@ export function SandSnowGoo() {
   const [knobs, setKnobs] = useState<Knobs>(() => ({ sand: { ...KNOBS.sand }, snow: { ...KNOBS.snow }, goo: { ...KNOBS.goo } }))
   const [gravity, setGravity] = useState(4)
   const [speed, setSpeed] = useState(1)
-  const [playing, setPlaying] = useState(!calm)
+  // off screen (verify) a box only moves when asked to (`__flow.run`), so a check runs the same seconds every time
+  const [playing, setPlaying] = useState(!calm && !offscreen)
   const [orbit, setOrbit] = useState<Orbit>(pick === 'all' ? HOME_ALL : HOME)
   const [info, setInfo] = useState({ count: 0, time: 0, full: false, pouring: false })
   const ground = groundFor(test, groundPick)
@@ -111,7 +114,8 @@ export function SandSnowGoo() {
   const workers = useRef<(Worker | undefined)[]>([])
   const latest = useRef<(FromFlow | null)[]>([null, null, null])
   const boxId = useRef(0)
-  const waiting = useRef<{ lane: number; done: () => void }[]>([])
+  const waiting = useRef<{ lane: number; ask: number; done: () => void }[]>([])
+  const asked = useRef(0)
   const shownAt = useRef(0)
   const laneCount = useRef(1)
   const worker = (lane: number): Worker => {
@@ -121,8 +125,9 @@ export function SandSnowGoo() {
     w.onmessage = (e: MessageEvent<FromFlow>) => {
       if (e.data.id !== boxId.current || lane >= laneCount.current) return
       latest.current[lane] = e.data
-      const due = waiting.current.filter((k) => k.lane === lane)
-      waiting.current = waiting.current.filter((k) => k.lane !== lane)
+      // a run is answered by the frame it left, not by one that was on its way when it was asked for
+      const due = waiting.current.filter((k) => k.lane === lane && k.ask === e.data.ask)
+      waiting.current = waiting.current.filter((k) => !due.includes(k))
       due.forEach((k) => k.done())
       // the words under the view follow a few times a second
       const now = performance.now()
@@ -148,14 +153,14 @@ export function SandSnowGoo() {
     latest.current = [null, null, null]
     waiting.current = []
     setInfo({ count: 0, time: 0, full: false, pouring: false })
-    if (!calm) setPlaying(true)
+    if (!calm && !offscreen) setPlaying(true)
     materials.forEach((material, l) => {
       const setup: Setup = { material, test, ground, thing, size: sizeNow, weight: weightNow, detail }
       const w = worker(l)
       w.postMessage({ type: 'start', id: boxId.current, setup, knobs: live.current.knobs, gravity: live.current.gravity } satisfies ToFlow)
       w.postMessage({ type: 'set', speed: live.current.speed } satisfies ToFlow)
       // a new box runs, even if the last one was paused: paused, a pour would show an empty tray
-      w.postMessage({ type: 'play', playing: !calm } satisfies ToFlow)
+      w.postMessage({ type: 'play', playing: !calm && !offscreen } satisfies ToFlow)
       // with motion turned down, show where it comes to rest instead of an empty box
       if (calm && !offscreen) w.postMessage({ type: 'run', seconds: 5 } satisfies ToFlow)
     })
@@ -241,9 +246,11 @@ export function SandSnowGoo() {
       stage,
       count: () => summed().count,
       pause: () => { setPlaying(false); send({ type: 'play', playing: false }) },
+      boxed: () => latest.current.slice(0, laneCount.current).every((f) => f !== null),
       run: (seconds) => Promise.all(Array.from({ length: laneCount.current }, (_, lane) => new Promise<void>((done) => {
-        waiting.current.push({ lane, done })
-        worker(lane).postMessage({ type: 'run', seconds } satisfies ToFlow)
+        const ask = ++asked.current
+        waiting.current.push({ lane, ask, done })
+        worker(lane).postMessage({ type: 'run', seconds, ask } satisfies ToFlow)
       }))).then(() => summed().count),
       lanes: () => shown.current.materials.map((material, l) => {
         const f = latest.current[l], floor = actor.current?.floor ?? 0
@@ -264,7 +271,7 @@ export function SandSnowGoo() {
   const down = useRef<{ x: number; y: number; t: number } | null>(null)
   useWheelZoom(canvas, setOrbit)
 
-  const act = (m: ToFlow) => { send(m); if (!playing) setPlaying(true) }
+  const act = (m: ToFlow) => { send(m); if (!playing && !offscreen) setPlaying(true) }
   const setKnob = <M extends Material>(m: M, k: Partial<Knobs[M]>) => setKnobs((was) => ({ ...was, [m]: { ...was[m], ...k } }))
   const busy = !failed && (!drawn || !latest.current[0])
   const cap = DETAILS[detail].capacity * lanes

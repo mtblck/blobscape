@@ -5,8 +5,7 @@ import { readbackToSrgb, srgbToLinear } from '../../splat-core/color.ts'
 import { SplatWorld } from '../../splat-engine/engine.ts'
 import { startRenderer } from '../../splat-engine/startRenderer.ts'
 import { Forest, type ForestOptions } from './forest.ts'
-import type { Season } from './plants.ts'
-import type { Input } from './world.ts'
+import { AIR, MIST_FAR, MIST_NEAR, type Input } from './world.ts'
 
 /**
  * Forest Walk's view: the elf and the whole forest in one SplatWorld (so the
@@ -25,13 +24,6 @@ const CAMERAS: Record<CameraView, { back: number; up: number; look: number; look
   high: { back: 4.2, up: 7, look: 1.5, lookUp: 0.2 },
 }
 
-/** Sky and mist, and the ground under the blobs, per season (sRGB). */
-const AIR: Record<Season, { mist: number; ground: number }> = {
-  summer: { mist: 0xc9dccd, ground: 0x3d6b2b },
-  spring: { mist: 0xdde8dc, ground: 0x4f8034 },
-  autumn: { mist: 0xe0d2bb, ground: 0x66632c },
-}
-const MIST_NEAR = 9, MIST_FAR = 30
 
 export interface StageOptions { offscreen?: boolean }
 

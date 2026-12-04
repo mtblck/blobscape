@@ -5,6 +5,8 @@ import { cone, displace, ellipsoid, sphere, type Shape } from '../voxel.ts'
 import { Skeleton, rotate, type Bone } from '../rig.ts'
 import { X, Y, Z, aim, dir, env, ramp, restDir, set, turn, worldQuat } from '../posing.ts'
 import type { SwingSpec } from '../swing.ts'
+import type { CreaturePaint } from '../creaturePaint.ts'
+import { joinPainted } from '../creaturePaint.ts'
 import type { Species } from './species.ts'
 
 /**
@@ -118,21 +120,23 @@ function spec(c: Palette, s: number): SculptSpec {
   /** No thinner than the grid can catch. */
   const fat = (r: number) => Math.max(r, s * 0.6)
   const SCALE = 0.13
-  const hide = (p: Vec3, n: Vec3): Vec3 => {
-    const sc = scales(p, SCALE)
-    // plates across the belly, with a dark seam between each
-    if (n[1] < -0.5 && Math.abs(p[0]) < 0.42) {
-      const f = p[2] / 0.17 - Math.floor(p[2] / 0.17)
-      return f < 0.16 ? mix(c.belly, c.dark, 0.5) : mix(c.belly, c.body, 0.1 + 0.12 * sc.id)
-    }
-    // darker along the back, in bands that run down the flanks
+  // the hide's slow shade: darker along the back, in bands that run down the flanks (a blob at a time on both renderers)
+  const shade = (p: Vec3, n: Vec3): Vec3 => {
     const band = 0.5 + 0.5 * Math.sin(p[2] * 5.2 + Math.abs(p[0]) * 2.4)
-    let base = mix(c.body, c.dark, Math.max(0, Math.min(0.7, n[1] * 0.3 + band * band * 0.4 * Math.max(0, n[1] + 0.35))))
-    if (sc.id > 0.86) base = mix(base, c.frost, 0.6)
-    else if (sc.id < 0.22) base = mix(base, c.dark, 0.3)
-    else if (sc.id > 0.6) base = mix(base, c.belly, 0.12)
-    return sc.out > 0.8 ? mix(base, c.dark, 0.55) : base
+    return mix(c.body, c.dark, Math.max(0, Math.min(0.7, n[1] * 0.3 + band * band * 0.4 * Math.max(0, n[1] + 0.35))))
   }
+  // the hide's marks, as data (creaturePaint.ts): plates across the belly with a dark seam between each, and over the
+  // shade elsewhere, scales: some flecked pale or dark, each with a dark seam round it
+  const hide: CreaturePaint = {
+    kind: 'when', test: { facing: { axis: 'y', below: -0.5 }, place: { axis: 'x', abs: true, below: 0.42 } },
+    then: { kind: 'rows', axis: 'z', size: 0.17, line: 0.16, lineColor: mix(c.belly, c.dark, 0.5), fill: { kind: 'scales', size: SCALE, ramp: { a: c.belly, b: c.body, t0: 0.1, t1: 0.12 } } },
+    else: {
+      kind: 'scales', size: SCALE, over: 'own',
+      flecks: [{ above: 0.86, color: c.frost, amount: 0.6 }, { below: 0.22, color: c.dark, amount: 0.3 }, { above: 0.6, color: c.belly, amount: 0.12 }],
+      seam: { from: 0.8, color: c.dark, amount: 0.55 },
+    },
+  }
+  const hidden = { color: shade, paint: hide }
   /** Each scale stands a little proud of the seams round it, so the sun picks them out. */
   const scaly = (shape: Shape, h = 0.022) => displace(shape, (x, y, z) => h * (1 - scales([x, y, z], SCALE).out), h)
   /** Horn and spike: pale, ringed darker toward the root. */
@@ -150,7 +154,7 @@ function spec(c: Palette, s: number): SculptSpec {
         cone([0, 1.88, 1.15], [0, 2.3, 1.6], 0.4, 0.28), cone([0, 2.3, 1.6], [0, 2.82, 1.92], 0.28, 0.22),
         ...tail.slice(0, -1).map((t, k) => cone(t[0], tail[k + 1][0], t[1], tail[k + 1][1])),
       )),
-      color: hide, bones: spine,
+      ...hidden, bones: spine,
     },
     // the head: skull, snout, brows, cheeks and nostrils melted together
     {
@@ -161,9 +165,9 @@ function spec(c: Palette, s: number): SculptSpec {
         sphere([0.075, 3.0, 2.76], 0.055), sphere([-0.075, 3.0, 2.76], 0.055),
       ), 0.012),
       // the roof of the mouth shows when the jaw drops
-      color: (p, n) => (n[1] < -0.55 && p[2] > 2.15 ? c.gum : hide(p, n)), bones: ['head'],
+      color: shade, paint: { kind: 'when', test: { facing: { axis: 'y', below: -0.55 }, place: { axis: 'z', above: 2.15 } }, then: c.gum, else: hide }, bones: ['head'],
     },
-    { shape: scaly(cone([0, 2.79, 2.12], [0, 2.73, 2.74], 0.16, 0.09), 0.01), color: (p, n) => (n[1] > 0.55 ? c.gum : n[1] < -0.3 ? c.belly : hide(p, n)), bones: ['jaw'], group: 'jaw' },
+    { shape: scaly(cone([0, 2.79, 2.12], [0, 2.73, 2.74], 0.16, 0.09), 0.01), color: shade, paint: { kind: 'when', test: { facing: { axis: 'y', above: 0.55 } }, then: c.gum, else: { kind: 'when', test: { facing: { axis: 'y', below: -0.3 } }, then: c.belly, else: hide } }, bones: ['jaw'], group: 'jaw' },
     { shape: ellipsoid([0, 2.84, 2.42], [0.07, fat(0.03), 0.24]), color: mix(c.gum, [1, 0.5, 0.5], 0.35), bones: ['jaw'], group: 'jaw' },
     { shape: cone([0, 2.7, 2.62], [0, 2.56, 2.5], 0.05, fat(0.008)), color: horn([0, 2.7, 2.62]), bones: ['jaw'], group: 'jaw' },
     // a spade at the end of the tail
@@ -201,8 +205,8 @@ function spec(c: Palette, s: number): SculptSpec {
     const fl = { top: at([0.42, 1.62, 0.85]), elbow: at([0.45, 0.9, 1.05]), wrist: at([0.45, 0.22, 0.95]), toe: at([0.47, 0.09, 1.3]) }
     const bl = { top: at([0.42, 1.52, -0.7]), knee: at([0.5, 0.85, -0.3]), hock: at([0.5, 0.38, -0.8]), toe: at([0.52, 0.07, -0.42]) }
     parts.push(
-      { shape: scaly(smooth(0.08, cone(fl.top, fl.elbow, 0.26, 0.16), cone(fl.elbow, fl.wrist, 0.16, 0.11), cone(at([0.45, 0.18, 0.92]), fl.toe, 0.13, 0.1)), 0.016), color: hide, bones: ['chest', `${side}Arm`, `${side}Forearm`, `${side}Hand`] },
-      { shape: scaly(smooth(0.08, cone(bl.top, bl.knee, 0.4, 0.21), cone(bl.knee, bl.hock, 0.21, 0.12), cone(bl.hock, bl.toe, 0.12, 0.1), cone(bl.toe, at([0.53, 0.07, -0.18]), 0.1, 0.085)), 0.016), color: hide, bones: ['hips', `${side}Thigh`, `${side}Shin`, `${side}Foot`] },
+      { shape: scaly(smooth(0.08, cone(fl.top, fl.elbow, 0.26, 0.16), cone(fl.elbow, fl.wrist, 0.16, 0.11), cone(at([0.45, 0.18, 0.92]), fl.toe, 0.13, 0.1)), 0.016), ...hidden, bones: ['chest', `${side}Arm`, `${side}Forearm`, `${side}Hand`] },
+      { shape: scaly(smooth(0.08, cone(bl.top, bl.knee, 0.4, 0.21), cone(bl.knee, bl.hock, 0.21, 0.12), cone(bl.hock, bl.toe, 0.12, 0.1), cone(bl.toe, at([0.53, 0.07, -0.18]), 0.1, 0.085)), 0.016), ...hidden, bones: ['hips', `${side}Thigh`, `${side}Shin`, `${side}Foot`] },
       { shape: cone(fl.elbow, at([0.5, 0.98, 0.72]), 0.07, fat(0.008)), color: horn(fl.elbow), bones: [`${side}Arm`, `${side}Forearm`] },
       { shape: cone(bl.hock, at([0.54, 0.62, -1.12]), 0.07, fat(0.008)), color: horn(bl.hock), bones: [`${side}Shin`, `${side}Foot`] },
     )
@@ -221,7 +225,7 @@ function spec(c: Palette, s: number): SculptSpec {
     // the trailing edge dips between the fingers
     const dip = (a: Vec3, b: Vec3): Vec3 => mix(mix(a, b, 0.5), W, 0.16)
     parts.push(
-      { shape: scaly(smooth(0.05, cone(S, E, 0.12, 0.08), cone(E, W, 0.08, 0.055)), 0.01), color: hide, bones: ['chest', `${side}Wing1`, `${side}Wing2`, `${side}Wing3`], group: wing, noShadow: true },
+      { shape: scaly(smooth(0.05, cone(S, E, 0.12, 0.08), cone(E, W, 0.08, 0.055)), 0.01), ...hidden, bones: ['chest', `${side}Wing1`, `${side}Wing2`, `${side}Wing3`], group: wing, noShadow: true },
       ...[T1, T2, T3].map((T, k): SculptPart => ({ shape: cone(W, T, 0.05, fat(0.016)), color: c.dark, bones: [`${side}Wing3`, `${side}Finger${k + 1}`], group: wing, noShadow: true })),
       { shape: sphere(W, 0.085), color: c.frost, bones: [`${side}Wing2`, `${side}Wing3`], group: wing, noShadow: true },
       { shape: cone(W, [W[0] + 0.1 * x, W[1] + 0.34, W[2] + 0.2], 0.05, fat(0.006)), color: horn(W), bones: [`${side}Wing3`], group: wing, noShadow: true },
@@ -293,7 +297,7 @@ export function makeDragon(count = 100000, look = 'ice') {
   // the eyes give some light of their own; the breath all of it
   if (body.glow) for (let i = 0; i < b.from; i++) glow[i] = body.glow[i] ? 110 : 0
   glow.fill(255, b.from)
-  return { blobs: b.blobs, skin: b.skin, skeleton: new Skeleton(rest), glow }
+  return { blobs: b.blobs, skin: b.skin, skeleton: new Skeleton(rest), glow, painted: joinPainted(body.painted, b.from, undefined, b.blobs.count - b.from) }
 }
 
 /** Wings half folded: the arm drawn back and the fingers closed together. */

@@ -200,17 +200,15 @@ export interface PixelPlaying<T extends PlayedScene = PlayedScene> {
  *   stage.setExtras(p.scenePlayer.extras)
  *
  * The stage draws the water's surface, the sunbeams through windows, the clouds, the rain and snow and the sky effects
- * itself, and takes a room's near walls away itself, so the sun still sees them. Lava and a potion are not water to it:
- * their surfaces are drawn as loose blobs.
+ * itself, and takes a room's near walls away itself, so the sun still sees them. A pool of lava or potion is drawn the
+ * same way, from its glow (or its dye, froth and swell) a cell.
  */
 export function pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: T, bones: readonly Bone[], { sky, weather, overhead = true, skyEffect, calm = false, offscreen = false, glow = scene.finish.glow, steps }: PixelPlayOptions): PixelPlaying<T> {
   const wall = () => (offscreen ? Infinity : performance.now() / 1000)
   const dressed = weather ? underSky(scene, () => sky.at(wall()), calm && !offscreen) : scene
   // the stage takes walls away itself, so the sun still sees them
   const bare = (d: PlayedScene): PlayedScene => ({ ...d, cutAway: undefined })
-  // lava and a potion are not water to the stage: their surfaces stay blobs of their own, laid over the picture like any loose thing
-  const pond0 = scene.water?.(), molten = !!(pond0 && (pond0.plan.lava || pond0.plan.potion))
-  const scenePlayer = new ScenePlayer(bare(scene), { skeleton: new Skeleton(bones as Bone[]) }, { dressed: bare(dressed), weather, overhead, effectDrawn: true, cloudsDrawn: true, fallsDrawn: true, skyEffect, surface: molten, beams: null, steps })
+  const scenePlayer = new ScenePlayer(bare(scene), { skeleton: new Skeleton(bones as Bone[]) }, { dressed: bare(dressed), weather, overhead, effectDrawn: true, cloudsDrawn: true, fallsDrawn: true, skyEffect, surface: false, beams: null, steps })
   const view = pixelView(scene.views[0].orbit)
   const eye = () => { const v = stage.view; return eyeOf({ target: v.target, azimuth: v.azimuth, elevation: v.elevation, unit: stage.info.unit }, view.distance) }
   const player: PixelPlayer = {
@@ -233,7 +231,7 @@ export function pixelPlayerFor<T extends PlayedScene>(stage: PixelStage, scene: 
       const pond = scenePlayer.water
       if (pond) {
         scenePlayer.wet(t, eye(), stage)
-        if (!molten) stage.setWaterField({ heights: pond.water.h, foam: pond.foam })
+        stage.setWaterField({ heights: pond.water.h, foam: pond.foam, glow: pond.glowNow ?? undefined, swell: pond.swell ?? undefined })
       }
     },
   }

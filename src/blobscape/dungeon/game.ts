@@ -256,6 +256,8 @@ export type GameEvent =
 
 export class Game {
   hero: Hero = newHero()
+  /** How many times `RUN_SPEED` the hero runs and backs up, and how many times as fast it turns: 1 each unless a page asks for more. */
+  pace = { run: 1, turn: 1 }
   slimes: Slime[] = []
   bolts: Bolt[] = []
   /** Everything that can break, in `PROPS` order. */
@@ -352,9 +354,9 @@ export class Game {
     }
     // turning is slower mid-swing, so a swing commits; a dodge goes straight back
     const busy = h.dodgeT >= 0 ? 0 : h.swingT >= 0 ? 0.45 : 1
-    h.heading -= input.turn * TURN_RATE * dt * busy
+    h.heading -= input.turn * TURN_RATE * this.pace.turn * dt * busy
     const under = this.ground.at(h.x, h.z)
-    let want = (input.forward >= 0 ? input.forward * RUN_SPEED : input.forward * BACK_SPEED) * (h.swingT >= 0 || h.castT >= 0 ? 0.4 : 1) * (under.frost > 0.4 ? ICE_SPEED : 1)
+    let want = (input.forward >= 0 ? input.forward * RUN_SPEED : input.forward * BACK_SPEED) * this.pace.run * (h.swingT >= 0 || h.castT >= 0 ? 0.4 : 1) * (under.frost > 0.4 ? ICE_SPEED : 1)
     if (h.dodgeT >= 0) {
       // fast at first and easing to a stop, covering DODGE_DIST: speed 2·D/T·(1 − t/T)
       const u = Math.min(1, h.dodgeT / DODGE)

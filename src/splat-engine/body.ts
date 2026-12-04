@@ -1,5 +1,6 @@
 import { Blobs, quatFacing, type Vec3 } from '../splat-core/blobs.ts'
 import { Skeleton, emptySkin, setWeights, type Bone, type Skin } from './rig.ts'
+import type { Painted } from './creaturePaint.ts'
 
 /**
  * A body builder for procedural creatures: a skeleton, plus a list of simple
@@ -70,6 +71,8 @@ export interface Built extends Creature {
   glow?: Uint8Array
   /** Blobs of a face laid over another part (voxel.ts `laid`: a pane on its frame), a byte a blob: drawn as blocks, a cell takes their color before the color of what they lie on. */
   laid?: Uint8Array
+  /** Which blobs have a paint the pixel renderer works out a pixel at a time, and the paints (voxel.ts `painted`). */
+  painted?: Painted
   /** The side of the grid it was cut on (voxel.ts), so a look that snaps blobs to cells (Blocks) snaps them to the same grid. */
   grid?: number
 }

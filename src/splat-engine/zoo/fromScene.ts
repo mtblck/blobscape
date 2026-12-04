@@ -5,6 +5,7 @@ import { setRustle } from '../rustle.ts'
 import { compileScene, dissolving, moveAxis, passed, sprouted, type BoneDoc, type MoveDoc, type SceneDoc, type ShapeDoc } from '../sceneDoc.ts'
 import { toCount } from '../sculpt.ts'
 import { buildVoxels, type VoxelSpec } from '../voxel.ts'
+import type { Painted } from '../creaturePaint.ts'
 
 /**
  * A creature lifted straight out of a pixel scene (diorama/scenes/*.ts): the
@@ -92,7 +93,11 @@ export function sceneCreature(c: FromScene): SceneCreature {
         }
       }),
     }
-    return buildVoxels(turned)
+    const built = buildVoxels(turned)
+    // the scene's own paints, for the pixel renderer to work out a pixel at a time, asked back where the scene wrote
+    // them; a dressed part (ink, a cover) or one that asks its shape which side it is on keeps its blobs' colors
+    const sources: Painted['sources'] = [], index = compiled.paints.map((q) => (q.dressed || q.near ? 0 : sources.push({ paint: q.paint, back: (p: Vec3) => { const s = back(p[0], p[1], p[2]); return q.back ? q.back(s) : s } })))
+    return sources.length ? { ...built, painted: { of: Uint16Array.from(built.partOf, (k) => index[k] ?? 0), sources } } : built
   }
 
   return {

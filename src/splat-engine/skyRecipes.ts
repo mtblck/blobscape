@@ -321,8 +321,27 @@ type View = SceneDoc['camera']
 
 /** How high over the view's target the clouds float, as a share of the view's distance: near the top of the picture as the view starts. */
 export const CLOUD_HEIGHT = 0.3
-/** The height of the clouds' flat undersides for a view: what falls starts there, so rain comes down from under the clouds. */
-export const cloudBase = (camera: View) => round(camera.target[1] + Math.max(0.9, camera.distance * CLOUD_HEIGHT))
+/** How far out the clouds reach round the view's target, beside how far rain and snow do (`fallReach`). */
+export const CLOUD_REACH = 1.6
+/**
+ * How high up the picture the clouds' nearest edge stays as the view starts, as a share of half its height over its
+ * middle: about where shallow views had it, and higher for a view that looks down more, where the scene itself reaches
+ * further up the picture.
+ */
+const NEAR_EDGE = [0.45, 0.65], STEEP_FROM = 14, STEEP_TO = 28
+/**
+ * The height of the clouds' flat undersides for a view: what falls starts there, so rain comes down from under the
+ * clouds. High enough that, seen along the view as it starts (its height that of a view of `STAGE_FOV`), the clouds'
+ * nearest edge stands near the top of the picture: a view looking down sees the clouds' plane as a band whose near
+ * edge comes down the picture as the view steepens, and at 28° their base at a share of the distance put cloud over
+ * the middle of a small scene (Matt saw it, 2026-12-03). Shallow views keep their base.
+ */
+export const cloudBase = (camera: View) => {
+  const d = camera.distance, e = (Math.max(0, camera.elevation) * Math.PI) / 180
+  const half = d * Math.tan(((STAGE_FOV / 2) * Math.PI) / 180), near = fallReach(camera) * CLOUD_REACH * 0.8
+  const share = NEAR_EDGE[0] + (NEAR_EDGE[1] - NEAR_EDGE[0]) * Math.min(1, Math.max(0, (camera.elevation - STEEP_FROM) / (STEEP_TO - STEEP_FROM)))
+  return round(camera.target[1] + Math.max(0.9, d * CLOUD_HEIGHT, (share * half + near * Math.sin(e)) / Math.cos(e)))
+}
 
 /** How far round the view's target rain and snow fall: half the side of their square. */
 export const fallReach = (camera: View) => Math.max(0.8, camera.distance * 0.45)

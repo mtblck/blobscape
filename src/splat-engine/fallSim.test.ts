@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FALL_FLOATS, FALL_KIND, FALL_ROOM, Fall, RAIN_DROPS, SNOW_FLAKES } from './fallSim.ts'
+import { FALL_FLOATS, FALL_KIND, FALL_ROOM, Fall, FallLoop, RAIN_DROPS, SNOW_FLAKES } from './fallSim.ts'
 
 const box = { min: [-1, 0, -1] as [number, number, number], span: [2, 2, 2] as [number, number, number] }
 const rows = (f: Fall) => { const b = new Float32Array(FALL_ROOM), n = f.write(b); return { b, n } }
@@ -76,4 +76,22 @@ test('with clouds over one half, rain comes in under them', () => {
   let under = 0, clear = 0
   for (let i = 0; i < n; i++) if (b[i * FALL_FLOATS + 6] === FALL_KIND.rain) { if (b[i * FALL_FLOATS] < -0.1) under++; else if (b[i * FALL_FLOATS] > 0.1) clear++ }
   assert.ok(under > 400 && clear < under * 0.05, `${under} under the cloud, ${clear} under clear sky`)
+})
+
+test('a loop of what falls joins: the moment before its end leads into its start as any two moments do', () => {
+  const loop = 6, now = (t: number) => ({ rain: 0.6, snow: 0.4, wind: [0.1 + 0.05 * Math.sin((t / loop) * 6.2831853), 0] as [number, number] })
+  const l = new FallLoop({ ...box, seed: 3 }, loop, now)
+  const at = (t: number) => { const b = new Float32Array(FALL_ROOM), n = l.write(t, b); return b.slice(0, n * FALL_FLOATS) }
+  assert.deepEqual(at(0), at(loop))
+  assert.deepEqual(at(1.25), at(1.25 + 2 * loop))
+  // how far things move in a twelfth of a second: the most any one moves among those that stay in the air, and how many come or go
+  const moved = (a: Float32Array, b: Float32Array) => {
+    let far = 0
+    const n = Math.min(a.length, b.length) / FALL_FLOATS
+    for (let i = 0; i < n; i++) if (a[i * 8 + 6] === FALL_KIND.snow && b[i * 8 + 6] === FALL_KIND.snow) far += Math.hypot(b[i * 8] - a[i * 8], b[i * 8 + 1] - a[i * 8 + 1], b[i * 8 + 2] - a[i * 8 + 2])
+    return far / n
+  }
+  const seam = moved(at(loop - 1 / 12), at(0)), inside = moved(at(2), at(2 + 1 / 12))
+  assert.ok(seam < inside * 2, `across the seam ${seam}, inside the loop ${inside}`)
+  assert.ok(Math.abs(at(loop - 1 / 12).length - at(0).length) / at(0).length < 0.05)
 })

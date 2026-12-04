@@ -1,5 +1,6 @@
 import { rng } from '../../splat-engine/body.ts'
 import type { Walker } from '../walkingElf.ts'
+import type { Season } from './plants.ts'
 
 /**
  * The forest's layout, without any drawing: where the path runs, which
@@ -22,6 +23,15 @@ export const HALF_WIDTH = 10
 export const ROAM = 6.5
 
 const TAU = Math.PI * 2
+
+/** Sky and mist, and the ground under the blobs, per season (sRGB). */
+export const AIR: Record<Season, { mist: number; ground: number }> = {
+  summer: { mist: 0xc9dccd, ground: 0x3d6b2b },
+  spring: { mist: 0xdde8dc, ground: 0x4f8034 },
+  autumn: { mist: 0xe0d2bb, ground: 0x66632c },
+}
+/** Where the mist starts and where nothing shows through it, meters in front of the camera. */
+export const MIST_NEAR = 9, MIST_FAR = 30
 
 /** The middle of the path at z: a wiggle that repeats every PERIOD. */
 export function pathX(z: number) {
