@@ -14,7 +14,7 @@ import { PathControls } from './diorama/PathControls.tsx'
 import { EXPORT_RATES, exportName } from './diorama/exportLoop.ts'
 import { DIORAMAS, described, type Diorama } from './diorama/scenes.ts'
 import { OPENED, meshScene, type OpenedMesh, type PixelCutDone, type PixelCutJob, type PixelModelDone } from './diorama/pixelCut.ts'
-import { densityOf, heldSpacing } from './diorama/phoneBudget.ts'
+import { LAPTOP_DISCS, PHONE_DISCS, densityOf, heldSpacing } from './diorama/phoneBudget.ts'
 import { TransitionOverlay } from './diorama/transitionOverlay.ts'
 import { TRANSITIONS, type TransitionKind } from '../splat-core/transition.ts'
 import type { SceneDoc } from '../splat-engine/sceneDoc.ts'
@@ -213,8 +213,11 @@ export function DioramaNext() {
     if (!checked) return
     const worker = new Worker(new URL('./diorama/pixelCut.worker.ts', import.meta.url), { type: 'module' })
     // on a touchscreen a heavy scene is cut only as fine as the phone holds (diorama/phoneBudget.ts)
-    const known = coarse && which !== OPENED ? densities.get(which) : undefined
-    let spacing = coarse ? heldSpacing(FINEST / by, known) : FINEST / by
+    // (and on anything else only as fine as a laptop holds, unless the address asks for a detail by number, as the
+    // scene shots and baked cuts do)
+    const most = coarse ? PHONE_DISCS : params.get('detailx') ? undefined : LAPTOP_DISCS
+    const known = most && which !== OPENED ? densities.get(which) : undefined
+    let spacing = most ? heldSpacing(FINEST / by, known, most) : FINEST / by
     // (a cut baked ahead of time stands only for the detail asked, never for one held back for a phone)
     const job: PixelCutJob = { id: 0, scene: which, doc: openDoc, mesh: openMesh, spacing, time: timeNow, lamps: lampsOn, by: spacing === FINEST / by ? by : undefined }
     setHeld(spacing > FINEST / by)
@@ -229,11 +232,11 @@ export function DioramaNext() {
       stop()
       if ('error' in m) { setFailed(m.error); return }
       if (!st) return
-      if (coarse) {
+      if (most && !m.baked) {
         const density = densityOf(m.scene.count, spacing)
         if (which !== OPENED) densities.set(which, density)
         // more than a phone is handed: it is never sent to the card, and the scene is cut again within the budget
-        const lighter = heldSpacing(spacing, density)
+        const lighter = heldSpacing(spacing, density, most)
         if (lighter > spacing * 1.01) {
           spacing = lighter
           setHeld(true)
@@ -676,7 +679,7 @@ export function DioramaNext() {
               <div className={TAB_SECTIONS}>
                 <Field label="Detail">
                   <Select testId="diorama-next-detail" value={detail} onChange={(id) => setDetail(id as typeof detail)} options={DETAILS.map((d) => ({ id: d.id, label: d.label }))} />
-                  {coarse && held && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-held">This scene is too heavy for a phone at this detail, so it is drawn as fine as a phone holds.</p>}
+                  {held && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-held">This scene is too heavy for {coarse ? 'a phone' : 'this page'} at this detail, so it is drawn as fine as {coarse ? 'a phone' : 'it'} holds.</p>}
                   {coarse && !held && detail !== 'standard' && <p className="mt-1.5 text-xs text-ink-faint" data-testid="diorama-next-detail-hint">Fine and Finest can be slow on a phone, or fail.</p>}
                 </Field>
                 <ViewButtons stage={stage} zoomBy={zoomBy} reset={reset} drag={drag} onDrag={setDrag} />

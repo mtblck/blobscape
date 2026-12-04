@@ -84,6 +84,7 @@ if (/\.json$/i.test(path)) {
 const review = doc ? reviewScene(doc, undefined, { composed: composedFrom }) : { problems, warnings: [] }
 const f = review.facts
 if (f) say(`${f.name}: ${f.parts} parts, ${f.bones} bones, ${f.blobs.toLocaleString('en-US')} blobs at the coarsest detail, ${f.colors} colors, a ${f.loop} s loop; values ${f.dark.toFixed(2)} to ${f.light.toFixed(2)}, ${Math.round(f.mud * 100)}% gray; cut in ${f.seconds.toFixed(1)} s`)
+if (f) say(`size  ${f.budget}`)
 for (const p of review.problems) say(`fix   ${p}`)
 for (const w of review.warnings) say(`look  ${w}`)
 if (!review.problems.length) say(review.warnings.length ? 'Sound, with things to look at.' : 'Sound.')

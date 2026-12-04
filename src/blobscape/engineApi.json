@@ -25602,6 +25602,16 @@
        "code": "inMortonOrder(scene: PixelScene): PixelScene"
       }
      ]
+    },
+    {
+     "name": "roundedCut",
+     "kind": "function",
+     "doc": "The same cut with its numbers rounded to steps far finer than can be seen: each middle to a 64th of the cut's spacing\nor finer, each half-axis to a 256th, glow and a surfel's two own numbers to a 256th. The steps are powers of two, so\nthe low bits of every such float are zero and a baked file of it is a third to a quarter the size (the lighthouse at\nthree times Standard: 30 MB exact, 6.9 MB rounded). A cut with no `spacing` is rounded by a 3,000th of its reach.\nWhole numbers in the record (bones, paint, ids, kind) are never touched, nor is a skin or a morph.",
+     "signatures": [
+      {
+       "code": "roundedCut(scene: PixelScene): PixelScene"
+      }
+     ]
     }
    ]
   },

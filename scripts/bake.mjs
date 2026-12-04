@@ -25,9 +25,9 @@ import { cutFrom } from '../src/blobscape/diorama/pixelCut.ts'
 import { DIORAMAS } from '../src/blobscape/diorama/scenes.ts'
 import { BAKED_LIST, bakedName, docKey, readBakedList, withBaked } from '../src/blobscape/diorama/baked.ts'
 import { TIMES } from '../src/splat-engine/timeOfDay.ts'
+import { FINEST_BY, MOST_DISCS, STANDARD_SPACING, densityOf, finestBy } from '../src/blobscape/diorama/phoneBudget.ts'
 
-/** The spacing Standard detail is cut at on the new Diorama page (the old page's Finest); `--detail k` is k times finer each way. */
-const FINEST = 0.017
+const FINEST = STANDARD_SPACING
 
 const args = process.argv.slice(2)
 const flag = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1] ?? '' }
@@ -52,7 +52,7 @@ if (args.includes('--list')) {
 const by = Number(flag('--detail') ?? 3)
 const time = flag('--time')
 if (!ids.length) { console.error('Which scenes? npm run bake -- <scene id…> [--detail 1-8] [--time morning|afternoon|night] [--lamps] [--out dir | --site] [--exact] [--morton]'); process.exit(2) }
-if (!(by >= 1 && by <= 8)) { console.error('--detail is 1 to 8 (times Standard each way)'); process.exit(2) }
+if (!(by >= 1 && by <= FINEST_BY)) { console.error('--detail is 1 to 8 (times Standard each way)'); process.exit(2) }
 if (time && !TIMES.some((t) => t.id === time)) { console.error(`--time is one of: ${TIMES.map((t) => t.id).join(', ')}`); process.exit(2) }
 for (const id of ids) if (!DIORAMAS.some((d) => d.id === id)) { console.error(`No scene '${id}'. npm run scene -- --list shows them.`); process.exit(2) }
 
@@ -66,6 +66,8 @@ for (const id of ids) {
   const began = performance.now()
   const { set, doc } = cutFrom(job)
   let cut = cutPixelScene({ make: (s) => set.make(s), compiled: doc ? compileScene(doc) : undefined, pose: set.pose, loop: set.loop }, { spacing: FINEST / by, live: true })
+  // the budget for a baked cut (diorama/phoneBudget.ts): more discs than some devices' textures hold is no use to anyone
+  if (cut.count > MOST_DISCS) { console.error(`${id}: ${cut.count.toLocaleString('en-US')} discs at ${by}x is more than a baked cut may have (${MOST_DISCS.toLocaleString('en-US')}). It fits to ${(Math.floor(finestBy(densityOf(cut.count, FINEST / by), MOST_DISCS) * 10) / 10).toFixed(1)}x. Nothing written.`); process.exit(1) }
   if (!args.includes('--exact')) cut = roundedCut(cut)
   if (args.includes('--morton')) cut = inMortonOrder(cut)
   const cutSeconds = (performance.now() - began) / 1000
