@@ -728,6 +728,18 @@ export type PaintDoc =
    * edge (a tide mark at a canal wall, rising damp). `seed` places it all.
    */
   | { kind: 'weathered'; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }
+  /**
+   * A small picture laid on a surface over another `paint`, a letter a pixel: a shop sign, a poster, a number on a
+   * door, a chalk mark, a face on a clock. `rows` are the picture from its top row down, all the same length (at most
+   * `DECAL_MOST` rows and letters a row); a letter in `colors` is that color (at most 15 of them), any other (a `.`)
+   * lets the paint under it show. It is thrown along the axis `on` onto faces turned toward that axis (`side` 1, when
+   * left out) or away from it (`side` -1), and reads the right way round from the side it faces (from above, with -z
+   * at its top). `at` is its middle, `size` its height in the scene, its width following from the rows, and it reaches
+   * `depth` either side of `at` along `on` (half its height when left out), so it marks one wall and not the next.
+   * The pixel renderer draws it a pixel at a time, so keep a letter at least a pixel of the picture
+   * (`size` over the rows about 0.013 or more); elsewhere it is as fine as the grid.
+   */
+  | { kind: 'decal'; paint: PaintDoc; rows: string[]; colors: Record<string, string>; on: 'x' | 'y' | 'z'; at: Vec3; size: number; side?: 1 | -1; depth?: number }
 
 /**
  * When in the loop a move happens: [from, to] as shares of the loop (0 to 1). The move's `times` then fit between the
@@ -885,9 +897,36 @@ const SMALL_SURFACE = 200
 /** Every paint kind, in the order the checker names them; the record fails to compile when `PaintDoc` gains or loses one. */
 const PAINT_KIND_SET: Record<Exclude<PaintDoc, string>['kind'], true> = {
   bands: true, bricks: true, boards: true, hex: true, speckle: true, patches: true, clumps: true, key: true,
-  faces: true, split: true, pieces: true, near: true, waves: true, weathered: true,
+  faces: true, split: true, pieces: true, near: true, waves: true, weathered: true, decal: true,
 }
 const PAINT_KINDS = Object.keys(PAINT_KIND_SET)
+/** The most rows a decal has, and letters a row. */
+export const DECAL_MOST = 48
+/** How squarely a face must be turned toward a decal's axis to take it (the facing's share along the axis). */
+export const DECAL_FACING = 0.3
+type DecalPaint = Extract<PaintDoc, { kind: 'decal' }>
+/** A decal's picture as numbers: each pixel 0 (clear) or one more than its color's place in `colors`, row by row from the top. */
+export function decalGrid(p: DecalPaint): { wide: number; high: number; cells: Uint8Array; colors: string[] } {
+  const keys = Object.keys(p.colors), wide = [...p.rows[0]].length, high = p.rows.length, cells = new Uint8Array(wide * high)
+  p.rows.forEach((row, j) => [...row].forEach((ch, i) => { if (i < wide) cells[j * wide + i] = keys.indexOf(ch) + 1 }))
+  return { wide, high, cells, colors: keys.map((k) => p.colors[k]) }
+}
+/**
+ * Which of a decal's pixels lies at `q` on a face turned `n`: its number in the grid (row by row from the top), or -1
+ * where the decal does not reach (off its picture, past its depth, or a face not turned its way). The pixel
+ * renderer's reader does the same arithmetic (`PAINT.decal` in pixel/paint.ts): change both.
+ */
+export function decalPixel(p: DecalPaint, wide: number, high: number, q: ArrayLike<number>, n: ArrayLike<number>): number {
+  const ax = IDX_OF[p.on], side = p.side ?? 1
+  if (n[ax] * side <= DECAL_FACING) return -1
+  const d = [q[0] - p.at[0], q[1] - p.at[1], q[2] - p.at[2]]
+  if (Math.abs(d[ax]) >= (p.depth ?? p.size / 2)) return -1
+  // across and up the picture, as read from the side it faces
+  const u = ax === 0 ? -d[2] * side : ax === 1 ? d[0] : d[0] * side, v = ax === 1 ? -d[2] * side : d[1]
+  const px = p.size / high, col = Math.floor(u / px + wide / 2), row = Math.floor(high / 2 - v / px)
+  return col < 0 || col >= wide || row < 0 || row >= high ? -1 : row * wide + col
+}
+const IDX_OF = { x: 0, y: 1, z: 2 } as const
 /** A `big` scene's room: reach, bones and surface. */
 const BIG = { reach: 8, bones: 128, surface: 800 }
 /** A `huge` scene's room. */
@@ -909,7 +948,7 @@ const keysIn = (p: unknown): Record<string, unknown>[] => {
   if (typeof p !== 'object' || p === null) return []
   const q = p as Record<string, unknown>
   if (q.kind === 'key') return [q]
-  return [q.top, q.side, q.under, q.below, q.above].flatMap(keysIn)
+  return [q.top, q.side, q.under, q.below, q.above, q.paint].flatMap(keysIn)
 }
 const show = (v: unknown) => (typeof v === 'string' ? `'${v.slice(0, 40)}'` : typeof v === 'number' || typeof v === 'boolean' ? String(v) : v === undefined ? 'nothing' : `a ${Array.isArray(v) ? 'list' : typeof v}`)
 /** Half the size of a sound shape's box, near enough: for adding up how much surface a scene has. */
@@ -1359,6 +1398,21 @@ export function checkScene(doc: unknown): string[] {
         opt(p.streaks, `${at}.streaks`, 0, 1); opt(p.every, `${at}.every`, 0.05, REACH); opt(p.long, `${at}.long`, 0.01, REACH)
         opt(p.mottle, `${at}.mottle`, 0, 1); opt(p.size, `${at}.size`, 0.01, REACH); opt(p.damp, `${at}.damp`, -REACH, REACH); opt(p.seed, `${at}.seed`, 0, 1e9)
         break
+      case 'decal': {
+        paint(p.paint, `${at}.paint`, depth + 1); axis(p.on, `${at}.on`); vec(p.at, `${at}.at`, -REACH, REACH, 3); num(p.size, `${at}.size`, 0.01, REACH)
+        if (p.side !== undefined && p.side !== 1 && p.side !== -1) bad(`${at}.side`, 'must be 1 or -1')
+        opt(p.depth, `${at}.depth`, 0.001, REACH)
+        if (!obj(p.colors) || !Object.keys(p.colors).length || Object.keys(p.colors).length > 15) bad(`${at}.colors`, 'must map 1 to 15 letters to colors')
+        else for (const [k, c] of Object.entries(p.colors)) { if ([...k].length !== 1) bad(`${at}.colors`, `${show(k)} is not one letter`); hex(c, `${at}.colors.${k}`) }
+        const rows = p.rows
+        if (!Array.isArray(rows) || !rows.length || rows.length > DECAL_MOST || rows.some((r) => typeof r !== 'string')) bad(`${at}.rows`, `must be 1 to ${DECAL_MOST} rows of letters, top row first`)
+        else {
+          const wide = [...(rows[0] as string)].length
+          if (!wide || wide > DECAL_MOST) bad(`${at}.rows[0]`, `must be 1 to ${DECAL_MOST} letters`)
+          rows.forEach((r, j) => { if ([...(r as string)].length !== wide) bad(`${at}.rows[${j}]`, `must be ${wide} letters, as the first row is`) })
+        }
+        break
+      }
       default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (${PAINT_KINDS.join(', ')})`)
     }
   }
@@ -1942,6 +1996,13 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
     case 'near': {
       const near = toPaint(p.near, cell, letterAt, pieceAt), far = toPaint(p.far, cell, letterAt, pieceAt), sh = toShape(p.shape, 0)
       return (q, n) => (sh.sdf(q[0], p.at ?? q[1], q[2]) < p.within ? near : far)(q, n)
+    }
+    case 'decal': {
+      const under = toPaint(p.paint, cell, letterAt, pieceAt), g = decalGrid(p), cs = g.colors.map(unit)
+      return (q, n) => {
+        const k = decalPixel(p, g.wide, g.high, q, n), c = k < 0 ? 0 : g.cells[k]
+        return c ? cs[c - 1] : under(q, n)
+      }
     }
     case 'weathered': {
       const under = toPaint(p.paint, cell, letterAt, pieceAt), stain = unit(p.stain)
@@ -2674,7 +2735,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       paint: paintOf(p), back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
       dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp, keeps: !!(p.keeps && !p.lit),
       near: (() => {
-        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
+        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : q.kind === 'weathered' || q.kind === 'decal' ? first(q.paint) : undefined
         const n = first(paintOf(p))
         if (!n) return undefined
         let sh: Shape | undefined

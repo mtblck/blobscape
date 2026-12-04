@@ -185,6 +185,11 @@ A part's `paint` is a color or a pattern. Patterns nest.
   `icicles`, `shell`, `land`, `butte`, `hoodoo`, `arch`, `mud`, `pebbles`, `frost`): each piece takes one of `colors`
   and the joints take `line`. `ordered` takes the colors in turn.
 - `key`: for a `blocks` shape only, a color for every letter its rows use.
+- `weathered` (years of weather over another `paint`: `stain` in streaks under ledges, blotches, and solid below
+  `damp`) and `decal` (a small picture over another `paint`, a letter a pixel: `rows` from the top down, `colors` for
+  up to 15 letters, any other letter clear; thrown along the axis `on` onto faces turned toward it, or away with
+  `side: -1`; `at` its middle, `size` its height, `depth` its reach either side). A sign, a poster, a door number.
+  Give each letter a pixel or more on screen: `size` over its rows about 0.013 at a scene's own view.
 
 Every pattern lists 1 to 8 colors (`bands`, `speckle` and `patches` need at least 2; `waves` exactly 3). Sizes are in
 scene units; a line or a stripe is never drawn thinner than a grid cell.
@@ -198,6 +203,7 @@ const paints: PaintDoc[] = [
   { kind: 'faces', top: { kind: 'clumps', size: 0.3, base: '#2c5a38', colors: ['#4a8048'] }, side: '#4a3020' },
   { kind: 'split', axis: 'y', at: 0.1, below: '#4a3020', above: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38'] } },
   { kind: 'near', shape: { kind: 'sweep', path: [[-1, 0, 0], [1, 0, 0.3]], r: 0.1 }, within: 0, at: 0, near: '#6e4a2e', far: '#2c5a38' },
+  { kind: 'decal', on: 'z', at: [0, 0.8, 0.2], size: 0.1, colors: { w: '#f4ecd0' }, rows: ['w.w.www', 'www..w.', 'w.w.www'], paint: '#8f2d1c' },
 ]
 ```
 

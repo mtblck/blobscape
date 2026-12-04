@@ -37,6 +37,7 @@ Work in a scratch folder (`scratch/` is git-ignored), on a `.json` file. The che
 6. **Fix one thing at a time** and run both again. Small changes are small edits. When stuck on the look, write three different takes on the weak part and keep the best.
 7. **The detail pass,** once the scene reads and not before (the guide's "The detail pass" has the whole of it). Draw it with `--detail 3` and go through the four `close-…` quarters and a `--close x,y,z` at each place an eye goes first, asking of each whether it would hold up as a picture of its own:
    - A stretch over about twenty pixels in one flat color gets a patterned paint (`bricks`, `boards`, `speckle`, `clumps`…). Paint is worked out a pixel at a time, so it costs no discs; size a pattern at three to eight pixels a piece (a pixel is about 0.013 units at a scene's starting view).
+   - Signs, posters, numbers and road markings are `decal` paints: a picture typed as rows of letters over another paint, each letter a pixel or more on screen (`size` over its rows at least 0.013).
    - Walls, roofs and ground get age: `weathered` over their paint, a darker `near` paint under eaves and round posts, `ink` on plain surfaces.
    - Scatter small things in loose bunches, each a little different in size, turn and color, each bunch a marked prop. Then draw `--detail 1` as well: what is fine at Finest can clump at Standard, which is what a phone starts on.
    - Give small things small motion: `rustle` and `sway` with `wind`, `smoke`, `dust` in lamp light.

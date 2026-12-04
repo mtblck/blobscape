@@ -4861,7 +4861,7 @@
      "name": "PaintDoc",
      "kind": "type",
      "doc": "A part's paint: one color, or a pattern of several.",
-     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] } | { kind: \"weathered\"; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }"
+     "type": "string | { kind: \"bands\"; axis: \"x\" | \"y\" | \"z\"; size: number; colors: string[] } | { kind: \"bricks\"; size: [number, number]; colors: string[]; line: string } | { kind: \"boards\"; size: [number, number]; colors: string[]; line: string; axis?: \"x\" | \"z\" } | { kind: \"hex\"; size: number; colors: string[]; line: string; deep?: string } | { kind: \"speckle\"; size: number; colors: string[] } | { kind: \"patches\"; size: number; colors: string[] } | { kind: \"clumps\"; size: number; base: string; colors: string[]; amount?: number; seed?: number } | { kind: \"key\"; colors: Record<string, string> } | { kind: \"faces\"; top?: PaintDoc; side: PaintDoc; under?: PaintDoc; up?: number } | { kind: \"split\"; axis: \"x\" | \"y\" | \"z\"; at: number; below: PaintDoc; above: PaintDoc } | { kind: \"pieces\"; colors: string[]; line?: string; ordered?: boolean } | { kind: \"near\"; shape: ShapeDoc; within: number; at?: number; near: PaintDoc; far: PaintDoc } | { kind: \"waves\"; size: number; colors: [string, string, string] } | { kind: \"weathered\"; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number } | { kind: \"decal\"; paint: PaintDoc; rows: string[]; colors: Record<string, string>; on: \"x\" | \"y\" | \"z\"; at: Vec3; size: number; side?: 1 | -1; depth?: number }"
     },
     {
      "name": "During",
@@ -5018,6 +5018,38 @@
        "optional": true,
        "type": "{ toward: Vec3; angle: number; soft?: number; air?: number }",
        "doc": "It shines one way only: a cone with its tip at the light, down the way `toward` points (any length), `angle`\ndegrees (5 to 85) from its middle to its edge, fading over the outer `soft` share of that (0.35 where left out).\n`air` is how much the air in the cone shows of it (1 where left out, 0 for none): a street lamp's cone on a damp\nnight, a headlight's beam. With `bone`, the cone turns with the bone. The pixel renderer draws it; the older blob\npages and Blocks light all round as if it were not said."
+      }
+     ]
+    },
+    {
+     "name": "DECAL_MOST",
+     "kind": "const",
+     "doc": "The most rows a decal has, and letters a row.",
+     "type": "48"
+    },
+    {
+     "name": "DECAL_FACING",
+     "kind": "const",
+     "doc": "How squarely a face must be turned toward a decal's axis to take it (the facing's share along the axis).",
+     "type": "0.3"
+    },
+    {
+     "name": "decalGrid",
+     "kind": "function",
+     "doc": "A decal's picture as numbers: each pixel 0 (clear) or one more than its color's place in `colors`, row by row from the top.",
+     "signatures": [
+      {
+       "code": "decalGrid(p: { kind: \"decal\"; paint: PaintDoc; rows: string[]; colors: Record<string, string>; on: \"z\" | \"x\" | \"y\"; at: Vec3; size: number; side?: 1 | -1; depth?: number }): { wide: number; high: number; cells: Uint8Array; colors: string[] }"
+      }
+     ]
+    },
+    {
+     "name": "decalPixel",
+     "kind": "function",
+     "doc": "Which of a decal's pixels lies at `q` on a face turned `n`: its number in the grid (row by row from the top), or -1\nwhere the decal does not reach (off its picture, past its depth, or a face not turned its way). The pixel\nrenderer's reader does the same arithmetic (`PAINT.decal` in pixel/paint.ts): change both.",
+     "signatures": [
+      {
+       "code": "decalPixel(p: { kind: \"decal\"; paint: PaintDoc; rows: string[]; colors: Record<string, string>; on: \"z\" | \"x\" | \"y\"; at: Vec3; size: number; side?: 1 | -1; depth?: number }, wide: number, high: number, q: ArrayLike<number>, n: ArrayLike<number>): number"
       }
      ]
     },
