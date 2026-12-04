@@ -53,8 +53,12 @@ export interface SnowCover {
   follows?: { from: Skeleton; index: Int16Array }
 }
 
-/** Where a spot of snow lies: the height, and the bone of the scene's that carries it. */
-export type Lying = { y: number; bone: number }
+/**
+ * Where a spot of snow lies: the height, and the bone of the scene's that carries it. Where that is something that
+ * moves about, `under` is the still ground beneath it, which takes snow of its own: the thing moves off and the
+ * ground it stood over at rest is as white as the rest (left out where there is none, or the top is the ground).
+ */
+export type Lying = { y: number; bone: number; under?: number }
 
 /** A number from 0 to 1 for two whole numbers, the same everywhere. */
 function hash2(i: number, j: number): number {
@@ -93,34 +97,47 @@ export function makeSnowCover(
   const sl = Math.hypot(sun[0], sun[1], sun[2]) || 1
   const n = Math.ceil(radius / spacing), clump = spacing * 7, r = spacing * 1.05
   const lyingAt = (px: number, pz: number): Lying => { const g = ground(px, pz, top, bottom); return typeof g === 'number' ? { y: g, bone: 0 } : g }
-  const height = (px: number, pz: number) => lyingAt(px, pz).y
+  // every spot first, then laid in the order of the bones that carry them: what rides one bone lies together in the
+  // layer, so a stage can send the snow on a thing that moved up again without the rest
+  const spots: { bone: number; rank: number; at: [number, number, number]; facing: [number, number, number]; size: number }[] = []
   for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {
     // a little off the grid, so the layer has no rows
     const px = x + (i + (hash2(i, j) - 0.5) * 0.6) * spacing, pz = z + (j + (hash2(j + 7, i) - 0.5) * 0.6) * spacing
     if (Math.hypot(px - x, pz - z) > radius) continue
-    const { y, bone } = lyingAt(px, pz)
-    if (!(y > bottom + 1e-6) || dry?.(px, y, pz)) continue
-    if (warm.some((w) => Math.hypot(px - w.at[0], y - w.at[1], pz - w.at[2]) < w.reach)) continue
-    // the face's slope from the ground round it; a step bigger than a blob is an edge, where snow does not lie flat
-    const e = spacing * 0.5
-    const dx = height(px + e, pz) - height(px - e, pz), dz = height(px, pz + e) - height(px, pz - e)
-    if (Math.abs(dx) > spacing * 1.5 || Math.abs(dz) > spacing * 1.5) continue
-    const nx = -dx / (2 * e), nz = -dz / (2 * e), nl = Math.hypot(nx, 1, nz)
-    const up = 1 / nl
-    if (up < STEEPEST) continue
-    const facing: [number, number, number] = [nx / nl, up, nz / nl]
-    // flat ground first, in clumps that spread and join
-    const flat = (up - STEEPEST) / (1 - STEEPEST)
-    carrier.push(bones && bone > 0 && bone < bones.length ? bone : 0)
-    rank.push(Math.min(0.999, 0.55 * valueNoise(px / clump, pz / clump) + 0.25 * (1 - flat) + 0.2 * hash2(i + 101, j - 33)))
-    at.push(px, y, pz)
-    normal.push(...facing)
-    const s = r * (0.85 + 0.3 * hash2(i - 5, j + 11))
-    size.push(s)
+    const top0 = lyingAt(px, pz)
+    // on a thing that moves about, and on the still ground under it
+    const layers: { y: number; bone: number; height: (qx: number, qz: number) => number }[] = [{ y: top0.y, bone: top0.bone, height: (qx, qz) => lyingAt(qx, qz).y }]
+    if (top0.under !== undefined && top0.under < top0.y - 1e-6) layers.push({ y: top0.under, bone: 0, height: (qx, qz) => { const g = lyingAt(qx, qz); return g.under ?? g.y } })
+    for (const [li, { y, bone, height }] of layers.entries()) {
+      if (!(y > bottom + 1e-6) || dry?.(px, y, pz)) continue
+      if (warm.some((w) => Math.hypot(px - w.at[0], y - w.at[1], pz - w.at[2]) < w.reach)) continue
+      // the face's slope from the ground round it; a step bigger than a blob is an edge, where snow does not lie flat
+      const e = spacing * 0.5
+      const dx = height(px + e, pz) - height(px - e, pz), dz = height(px, pz + e) - height(px, pz - e)
+      if (Math.abs(dx) > spacing * 1.5 || Math.abs(dz) > spacing * 1.5) continue
+      const nx = -dx / (2 * e), nz = -dz / (2 * e), nl = Math.hypot(nx, 1, nz)
+      const up = 1 / nl
+      if (up < STEEPEST) continue
+      // flat ground first, in clumps that spread and join
+      const flat = (up - STEEPEST) / (1 - STEEPEST)
+      spots.push({
+        bone: bones && bone > 0 && bone < bones.length ? bone : 0,
+        rank: Math.min(0.999, 0.55 * valueNoise(px / clump, pz / clump) + 0.25 * (1 - flat) + 0.2 * hash2(i + 101, j - 33 + li * 57)),
+        at: [px, y, pz], facing: [nx / nl, up, nz / nl], size: r * (0.85 + 0.3 * hash2(i - 5, j + 11)),
+      })
+    }
+  }
+  spots.sort((p, q) => p.bone - q.bone)
+  for (const sp of spots) {
+    carrier.push(sp.bone)
+    rank.push(sp.rank)
+    at.push(...sp.at)
+    normal.push(...sp.facing)
+    size.push(sp.size)
     // white, a shade blue on faces turned from the sun
-    const lit = Math.max(0, (facing[0] * sun[0] + facing[1] * sun[1] + facing[2] * sun[2]) / sl)
+    const lit = Math.max(0, (sp.facing[0] * sun[0] + sp.facing[1] * sun[1] + sp.facing[2] * sun[2]) / sl)
     const b = 0.8 + 0.2 * lit
-    blobs.push({ center: [px, y, pz], scale: [0, 0, 0], quat: quatFacing(facing), color: [0.9 * b, 0.93 * b, Math.min(1, 1.0 * b + 0.02)], opacity: 0.95 })
+    blobs.push({ center: sp.at, scale: [0, 0, 0], quat: quatFacing(sp.facing), color: [0.9 * b, 0.93 * b, Math.min(1, 1.0 * b + 0.02)], opacity: 0.95 })
   }
   // the scene's own bones, all roots: each takes its pose whole from the scene's (`followSnow`)
   const skeleton = new Skeleton(bones?.length ? bones.map((b) => ({ name: b.name, parent: -1, head: [...b.head] as [number, number, number] })) : [{ name: 'snow', parent: -1, head: [x, 0, z] }])

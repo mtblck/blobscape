@@ -2050,7 +2050,7 @@ export interface CompiledScene {
    * sail, a boat on the water, a walker), with the index of the bone that carries it (0 for the land or the water), so
    * the snow lying there can ride that bone (snowCover.ts `followSnow`). In the rest pose.
    */
-  lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number }
+  lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number; under?: number }
   /** The scene's water, if it has any, with its defaults filled in: what `SceneWater` plays. */
   water?: WaterPlan
   /** The scene's fires, with their defaults filled in: what `SceneFire` plays. */
@@ -2534,7 +2534,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   for (const m of moves) if (m.kind === 'pulse' || (m.kind === 'drift' && m.grow)) swelling.add(m.bone)
   // what floats rides the water, so it is no ground under it
   for (const f of doc.water?.floats ?? []) moved.add(f.bone)
-  for (const b of doc.bones ?? []) if (b.parent && moved.has(b.parent)) moved.add(b.name)
+  // what only visits (a `pass` kept to part of the loop: a car that drives through) gathers no snow: it is not there to
+  // be snowed on for most of the loop, and where it waits at rest the ground under it is as white as the rest
+  const visiting = new Set<string>()
+  for (const m of moves) if (m.kind === 'pass' && m.during) visiting.add(m.bone)
+  for (const b of doc.bones ?? []) {
+    if (b.parent && moved.has(b.parent)) moved.add(b.name)
+    if (b.parent && visiting.has(b.parent)) visiting.add(b.name)
+  }
   // a part written somewhere else and set down here (PartDoc.placed): its shape and paint are read where it was written
   const placers = doc.parts.map((p) => (p.placed ? placer(p.placed.foot, p.placed) : undefined))
   const solidShapes = (thin: number) => {
@@ -2546,7 +2553,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const sh = t ? placedShape(toShape(p.shape, thin / t.size), t) : toShape(p.shape, thin, (x, z) => groundUnder(still, x, z, 4, -1))
       out.push(sh)
       if (!p.glow && !(p.bone && moved.has(p.bone))) still.push(sh)
-      if (!p.glow && !p.bone?.startsWith('~') && !(p.bone && swelling.has(p.bone))) { lie.push(sh); lieBone.push(p.bone ? bones.findIndex((b) => b.name === p.bone) : 0) }
+      if (!p.glow && !p.bone?.startsWith('~') && !(p.bone && (swelling.has(p.bone) || visiting.has(p.bone)))) { lie.push(sh); lieBone.push(p.bone ? bones.findIndex((b) => b.name === p.bone) : 0) }
     }
     return { out, still, lie, lieBone }
   }
@@ -2570,6 +2577,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     // nothing between the sky and the water there: the water is what it lands on
     return pond && g < pond.level && wetAt(x, z) ? pond.level : g
   }
+  const movedBone = bones.map((b) => moved.has(b.name))
   /** Like `groundAt`, but over moving parts too, and with the bone that carries what is met (0 for the land or water). */
   const lyingAt = (x: number, z: number, top: number, bottom: number) => {
     const { lie, lieBone } = (solid ??= solidShapes(0.02))
@@ -2583,7 +2591,13 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const d = sh.sdf(x, y, z)
       if (d < best) { best = d; bone = lieBone[k] }
     }
-    return { y, bone: Math.max(0, bone) }
+    bone = Math.max(0, bone)
+    // on something that moves about, the still ground under it takes snow too (it is bare there once the thing has gone)
+    if (bone > 0 && movedBone[bone]) {
+      const under = groundAt(x, z, top, bottom)
+      if (under > bottom && under < y - 1e-6) return { y, bone, under }
+    }
+    return { y, bone }
   }
   const specks = planSpecks(doc.air, doc.loop, under ?? groundAt, under ? level : pond?.level)
   const water = pond && pondBox ? planWater(pond, pondBox, doc, specks, bones, wetAt, standsAt) : undefined

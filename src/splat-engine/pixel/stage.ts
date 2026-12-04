@@ -8,7 +8,7 @@ import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
 import type { PixelMelt } from './melt.ts'
 import type { ScreenLook } from './screens.ts'
-import { KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
+import { KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, looseBones, looseSlots, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
 import { blockTable } from './blocks.ts'
 import { SKIN_FLOATS, morphTargetWeights, skinnedSurfel } from './creature.ts'
@@ -239,6 +239,17 @@ export const DEFAULT_PIXEL_LOOK: PixelStageLook = {
   screen: undefined,
 }
 
+/**
+ * A lying thing's blobs by the bone that carries them (first and last blob too, for the rows to send), with room for
+ * each bone's matrix as it stood when its blobs were last written.
+ */
+function lyingOn(a: LooseActor) {
+  const bones = looseBones(a), lists = new Map<number, number[]>()
+  bones.forEach((b, i) => { const l = lists.get(b); if (l) l.push(i); else lists.set(b, [i]) })
+  const groups = [...lists].map(([bone, l]) => ({ bone, blobs: Uint32Array.from(l), from: l[0], to: l[l.length - 1] }))
+  return { count: a.blobs.count, groups, at: new Float32Array(a.skeleton.matrix.length), shown: 0 }
+}
+
 /** What lies on the scene is read afresh once in this many frames while nothing changed it (it only rides the bones it lies on). */
 const LIES_EVERY = 4
 /**
@@ -380,6 +391,8 @@ export class PixelStage {
   private looseEnds = new Map<LooseActor, number>()
   private changed = new Set<LooseActor>()
   private looseTick = 0
+  /** For each thing that lies on the scene: its blobs by the bone that carries them, and each bone's matrix when its blobs were last written. */
+  private lying = new WeakMap<LooseActor, ReturnType<typeof lyingOn>>()
   private last = 0
   private standOut = new Float32Array(0)
   private standAll = new Float32Array(0)
@@ -1075,7 +1088,30 @@ export class PixelStage {
         const first = lay[i] * LOOSE_ROW, was = this.looseEnds.get(a)
         // (even while it is changing: snow deepens slowly, and sending tens of thousands of surfels up every frame
         // outran a phone's graphics card at a small pixel size until the browser dropped the context)
-        if (a.lies && was !== undefined && this.looseTick % LIES_EVERY !== 0) { shown += was - first; return }
+        if (a.lies) {
+          // what lies on the scene has a record a blob, so the blobs one bone carries can be written again alone:
+          // all of it once in `LIES_EVERY` frames, and between those only what rides a bone that has moved since it
+          // was written (snow on a car driving by trailed the car by up to three frames, and seemed to slide about on it)
+          let k = this.lying.get(a)
+          if (!k || k.count !== a.blobs.count) this.lying.set(a, (k = lyingOn(a)))
+          const m = a.skeleton.matrix
+          if (was === undefined || this.looseTick % LIES_EVERY === 0) {
+            k.shown = looseSlots(a, this.loose, first)
+            k.at.set(m as ArrayLike<number>)
+            sent.push([lay[i], Math.ceil((first + a.blobs.count) / LOOSE_ROW)])
+          } else for (const g of k.groups) {
+            const o = g.bone * 16
+            let moved = false
+            for (let c = 0; c < 16; c++) if (m[o + c] !== k.at[o + c]) { moved = true; break }
+            if (!moved) continue
+            for (let c = 0; c < 16; c++) k.at[o + c] = m[o + c]
+            looseSlots(a, this.loose, first, g.blobs)
+            sent.push([lay[i] + Math.floor(g.from / LOOSE_ROW), lay[i] + Math.ceil((g.to + 1) / LOOSE_ROW)])
+          }
+          this.looseEnds.set(a, first + a.blobs.count)
+          shown += k.shown
+          return
+        }
         const end = looseSurfels(a, this.loose, first)
         // what it no longer fills is put on the bone that hides it
         for (let k = end; k < (was ?? first + a.blobs.count); k++) this.loose[k * SURFEL_FLOATS + 3] = packBones(1, 1, 1)

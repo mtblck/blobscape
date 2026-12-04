@@ -531,3 +531,23 @@ test('a light a bone carries goes round with it, and a light on a bone the scene
   assert.ok(checkScene({ ...doc, lights: [{ ...doc.lights[0], bone: 'nobody' }] }).some((e) => e.startsWith('lights[0].bone')))
   assert.ok(checkScene({ ...doc, lights: [{ ...doc.lights[0], shadows: true }] }).some((e) => e.startsWith('lights[0].shadows')))
 })
+
+test('snow lies on what moves about and on the ground under it, but not on what only visits', () => {
+  const make = (during?: [number, number]) => {
+    const doc = sound()
+    doc.bones!.push({ name: 'cart', at: [0.5, 0, 0.5] })
+    doc.parts.push({ shape: { kind: 'box', at: [0.5, 0.2, 0.5], half: [0.15, 0.05, 0.15] }, paint: '#f4f1e4', bone: 'cart' })
+    doc.moves!.push({ kind: 'pass', bone: 'cart', by: [-2, 0, 0], times: 1, ...(during ? { during } : {}) })
+    assert.deepEqual(checkScene(doc), [])
+    return compileScene(doc)
+  }
+  // always about: snow on its top, carried by its bone, and the ground under it named
+  const about = make(), cart = about.bones.findIndex((b) => b.name === 'cart')
+  const on = about.lying(0.5, 0.5, 2, -1)
+  assert.equal(on.bone, cart)
+  assert.ok(on.y > 0.2 && on.under !== undefined && on.under < on.y - 0.05, JSON.stringify(on))
+  // there for a part of the loop only: the ground under where it waits is all the snow finds
+  const visits = make([0.3, 0.5]).lying(0.5, 0.5, 2, -1)
+  assert.equal(visits.bone, 0)
+  assert.ok(Math.abs(visits.y - on.under!) < 1e-6 && visits.under === undefined, JSON.stringify(visits))
+})

@@ -50,3 +50,19 @@ test('given no bones, snow lies on one still bone as before', () => {
   assert.equal(c.skeleton.count, 1)
   for (let k = 0; k < c.blobs.count; k++) if (c.skin.joints[k * 4] !== 0) assert.fail(`blob ${k}`)
 })
+
+test('the blobs one bone carries lie together in the layer, and a thing that moves about has snow on the ground under it too', () => {
+  // the slab moves about over the floor: snow on it, and on the floor under where it rests
+  const c = makeSnowCover((x) => (x > 0.1 ? { y: 0.2, bone: 1, under: 0 } : { y: 0, bone: 0 }), { x: 0, z: 0, radius: 1, top: 2, bottom: -1, spacing: 0.05, bones })
+  const plain = cover()
+  let last = 0, under = 0, onSlab = 0
+  for (let k = 0; k < c.blobs.count; k++) {
+    const b = c.skin.joints[k * 4]
+    assert.ok(b >= last, 'sorted by bone')
+    last = b
+    if (b === 1) onSlab++
+    else if (c.at[k * 3] > 0.2) { under++; assert.ok(Math.abs(c.at[k * 3 + 1]) < 1e-9) }
+  }
+  assert.ok(onSlab > 100 && under > onSlab * 0.8, `${onSlab} on the slab, ${under} under it`)
+  assert.ok(c.blobs.count > plain.blobs.count + under * 0.9)
+})
