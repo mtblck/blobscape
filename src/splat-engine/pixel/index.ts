@@ -23,6 +23,7 @@ export { pixelSettingStart, pixelStyleSettings, settingFromText, settingText, so
 export { cutPixelScene, pixelSceneBuffers, withPixelWater, type PixelCutOptions, type PixelCutSource, type PixelPond, type PixelScene } from './cut.ts'
 export { cutPixelCreature, morphTargetWeights, MAX_PIXEL_MORPH_TARGETS, type PixelCreature, type PixelCreatureOptions, type PixelFace, type PixelFloor } from './creature.ts'
 export { joinPixelScenes, type JoinedScene } from './join.ts'
+export { MAX_MELT_SHAPES, MELT_FLOATS, MELT_RADII, MELT_WOBBLE, meltDistance, meltRadius, type PixelMelt } from './melt.ts'
 export { placePixelScene } from './place.ts'
 export { basisOf, eyeOf, panned, perspectiveOf, pixelOf, projectView, sightOf, snapped, turnStep, unprojectView, type Basis, type IsoView, type Perspective, type Vec3 } from './camera.ts'
 export { ENGRAVINGS } from './renderer.ts'

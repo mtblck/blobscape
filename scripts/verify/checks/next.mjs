@@ -455,6 +455,60 @@ export default [
     },
   },
   {
+    name: 'lava-lamp-next',
+    about: 'Lava Lamp on the new pixel renderer (?engine=new): the lamp and its wax drawn, one moment drawn twice alike, a later moment differs, columns risen and masses up after warming, another wax color changes the picture, axe',
+    entries: ['src/blobscape/LavaLampNext.tsx', 'src/blobscape/lavalamp/pixelLamp.ts', 'src/blobscape/lavalamp/waxFlow.ts', 'src/splat-engine/pixel/melt.ts'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      const c = await open('/experiments/lava-lamp/?engine=new&offscreen=1&detail=standard&wax=lava', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__lavaNext?.ready && !document.querySelector('[data-testid=lava-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`lava-lamp-next: never ready (status "${await p.getByTestId('lava-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      const look = (s) => p.evaluate((s) => {
+        const h = window.__lavaNext
+        h.frame(s)
+        const px = h.read(), colors = new Set()
+        let warm = 0
+        for (let i = 0; i < px.length; i += 4) {
+          if (px[i] > 150 && px[i] > px[i + 2] + 60) warm++
+          if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        }
+        const n = px.length / 4, w = h.wax()
+        window.__last = { w: n, h: 1, px }
+        return { colors: colors.size, warm: warm / n, blobs: w.blobs, events: w.events }
+      }, s)
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(20)
+      if (!(first.colors > 24 && first.warm > 0.01)) fails.push(`lava-lamp-next: the lamp looks blank ${JSON.stringify(first)}`)
+      else ok(`lava-lamp-next: the lamp and its wax drawn (${first.colors} colors, ${pct(first.warm)} warm pixels)`)
+      await keep('__once')
+      await look(20)
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`lava-lamp-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('lava-lamp-next: one moment drawn twice is the same picture')
+      const later = await look(35)
+      const moved = await differ('__once')
+      if (!(moved > 0.002)) fails.push(`lava-lamp-next: the wax did not move between 20 s and 35 s (${pct(moved)})`)
+      else ok(`lava-lamp-next: 15 s on the picture has moved (${pct(moved)} of pixels)`)
+      if (!(later.blobs >= 1 && later.events.buds >= 3 && later.events.joins >= 1)) fails.push(`lava-lamp-next: ${later.blobs} masses up after warming ${JSON.stringify(later.events)}`)
+      else ok(`lava-lamp-next: ${later.blobs} masses up after warming (${later.events.buds} columns pinched off, ${later.events.joins} joins)`)
+      await p.screenshot({ path: join(shots, 'blobscape-lava-lamp-next.png') })
+      await keep('__red')
+      await p.evaluate(() => window.__lavaNext.color('acid'))
+      await p.waitForTimeout(300)
+      await look(35)
+      const recolored = await differ('__red')
+      if (!(recolored > 0.02)) fails.push(`lava-lamp-next: another wax color hardly changed the picture (${pct(recolored)})`)
+      else ok(`lava-lamp-next: acid green changes ${pct(recolored)} of pixels`)
+      if (await p.getByTestId('lava-next-failed').count()) fails.push(`lava-lamp-next: the failure line shows "${await p.getByTestId('lava-next-failed').innerText()}"`)
+      await axe(p, 'lava-lamp-next')
+      await c.ctx.close()
+    },
+  },
+  {
     name: 'creature-next',
     about: 'Splat Creatures on the new pixel renderer (?engine=new): the fox drawn as surfels, one moment twice is one picture, another moment of its move and another move change the picture, the frog bends its legs, axe',
     entries: ['src/blobscape/CreatureNext.tsx'],
@@ -655,6 +709,58 @@ export default [
       await p.screenshot({ path: join(shots, 'blobscape-pond-next-chase.png') })
       if (await p.getByTestId('pond-next-failed').count()) fails.push(`pond-next: the failure line shows "${await p.getByTestId('pond-next-failed').innerText()}"`)
       await axe(p, 'pond-next')
+      await c.ctx.close()
+    },
+  },
+  {
+    name: 'snow-globe-next',
+    about: 'Snow Globe on the new pixel renderer (?engine=new): the scene, its glass and its plinth drawn, one moment twice is one picture, a shake lifts the snow through the dome and it stays inside the glass, it settles again, axe',
+    entries: ['src/blobscape/SnowGlobeNext.tsx'],
+    async run({ shots, join, fails, ok, open, axe }) {
+      const c = await open('/experiments/snow-globe/?engine=new&offscreen=1&detail=standard', { viewport: { width: 1280, height: 900 } })
+      const p = c.page
+      const up = await p.waitForFunction(() => window.__globeNext?.ready && !document.querySelector('[data-testid=globe-next-loading]'), null, { timeout: 300000 }).then(() => true, () => false)
+      if (!up) {
+        fails.push(`snow-globe-next: never ready (status "${await p.getByTestId('globe-next-status').innerText().catch(() => '')}")`)
+        return
+      }
+      // move on `s` seconds, draw, keep the picture as `window.__last`, and say how varied it is and where the snow is
+      const look = (s) => p.evaluate((s) => {
+        const h = window.__globeNext
+        h.frame(s)
+        const px = h.read(), colors = new Set()
+        for (let i = 0; i < px.length; i += 4) if (colors.size < 5000) colors.add((px[i] << 16) | (px[i + 1] << 8) | px[i + 2])
+        window.__last = { w: px.length / 4, h: 1, px }
+        const { snow, globe } = h, [cx, cy, cz] = globe.center
+        let out = 0, high = 0
+        for (let i = 0; i < snow.count; i++) {
+          const x = snow.pos[i * 3], y = snow.pos[i * 3 + 1], z = snow.pos[i * 3 + 2]
+          if (Math.hypot(x - cx, y - cy, z - cz) > globe.radius * 1.0001) out++
+          if (y > cy) high++
+        }
+        return { colors: colors.size, surfels: h.surfels, count: snow.count, lying: snow.settled, out, high }
+      }, s)
+      const keep = (name) => p.evaluate((name) => { window[name] = window.__last }, name)
+      const differ = (name) => p.evaluate(differIn, name)
+      const first = await look(0)
+      if (!(first.colors > 24)) fails.push(`snow-globe-next: the globe looks blank ${JSON.stringify(first)}`)
+      else ok(`snow-globe-next: the globe drawn from ${first.surfels} surfels (${first.colors} colors), ${first.lying} of ${first.count} flakes lying`)
+      await keep('__once')
+      await look(0)
+      const twice = await differ('__once')
+      if (twice !== 0) fails.push(`snow-globe-next: one moment drawn twice differs in ${pct(twice)} of pixels`)
+      else ok('snow-globe-next: one moment drawn twice is the same picture')
+      await p.evaluate(() => window.__globeNext.shake(1))
+      const shaken = await look(1.5)
+      const moved = await differ('__once')
+      if (!(shaken.lying < shaken.count * 0.3 && shaken.high > shaken.count * 0.2 && shaken.out === 0 && moved > 0.05)) fails.push(`snow-globe-next: a shake ${JSON.stringify({ ...shaken, moved })}`)
+      else ok(`snow-globe-next: a shake lifts the snow (${shaken.lying} lying, ${shaken.high} over the dome's middle, none outside the glass) and changes ${pct(moved)} of pixels`)
+      await p.screenshot({ path: join(shots, 'blobscape-snow-globe-next.png') })
+      const settled = await look(90)
+      if (!(settled.lying >= settled.count * 0.98 && settled.out === 0)) fails.push(`snow-globe-next: after a minute and a half ${settled.lying} of ${settled.count} flakes lie (${settled.out} outside the glass)`)
+      else ok(`snow-globe-next: the snow settles again (${settled.lying} of ${settled.count} lying)`)
+      if (await p.getByTestId('globe-next-failed').count()) fails.push(`snow-globe-next: the failure line shows "${await p.getByTestId('globe-next-failed').innerText()}"`)
+      await axe(p, 'snow-globe-next')
       await c.ctx.close()
     },
   },

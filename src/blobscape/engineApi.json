@@ -23103,6 +23103,12 @@
        "doc": "How far it is zoomed in: 1 as the scene starts, 2 for twice as close."
       },
       {
+       "name": "roll",
+       "optional": true,
+       "type": "number",
+       "doc": "Degrees the picture is tipped about the way the view looks, so what it shows leans clockwise: a thing picked up and\ntilted in the hand. Left out or 0, upright. While tipped, the grid of art pixels is tipped with it, so fine detail\nshimmers until the view is upright again."
+      },
+      {
        "name": "fov",
        "optional": true,
        "type": "number",
@@ -23500,6 +23506,15 @@
        "signatures": [
         {
          "code": "setHaze(haze: { color: Vec3; from: number; to: number } | undefined): void"
+        }
+       ]
+      },
+      {
+       "name": "setMelt",
+       "doc": "A melt as it stands now (melt.ts: the wax of a lava lamp, any soft shapes joined smoothly), drawn by marching each\nart pixel's line of sight through its distance, so its surface is round to the pixel and changes every frame with\nnothing cut again. It is lit, tinted by glass in front of it and drawn in every style as any surface is, and its hot\nparts glow. Set it whenever it moves; kept until set again (`undefined` for none), whatever scene is on show.",
+       "signatures": [
+        {
+         "code": "setMelt(melt: PixelMelt | undefined): void"
         }
        ]
       },
@@ -25186,6 +25201,140 @@
    ]
   },
   {
+   "id": "pixel-melt",
+   "title": "Melted shapes drawn by marching",
+   "group": "pixel",
+   "doc": "A melt (pure): soft shapes joined smoothly into one surface that changes every frame, such as the wax of a lava lamp,\ndrawn by the pixel renderer by marching each art pixel's line of sight through its distance (renderer.ts\n`MELT_FRAG`), so it is round to the pixel with no surfels to cut again. It is written into the picture's buffers\nbefore the light, as any surface is: lit a pixel at a time, behind glass and tinted by it, and glowing where it is\nhot. `meltDistance` is the CPU twin of the shader's distance (change both).\n\nShapes are `MELT_FLOATS` numbers each, in the melt's own frame (`PixelMelt.at` is its origin in the scene):\n\n  ellipsoid (kind 0): middle xyz, kind | the way it is drawn out xyz (unit), its radius that way |\n                      its radius across, how far its join reaches, its heat (0 to 1), its wobble's phase\n  tube (kind 1):      one end xyz, kind | the other end xyz, its radius at the first |\n                      its radius at the second, how far its join reaches, its heat, 0\n\nEvery shape is joined to those before it by a smooth minimum over its own reach (the pool first; a cubic one, so the\nsurface's curvature runs on smoothly across a join and no band of light shows where the join starts), and the whole\nis kept inside an upright container (a radius a height, `container`).",
+   "entries": [
+    {
+     "name": "MAX_MELT_SHAPES",
+     "kind": "const",
+     "doc": "The most shapes a melt has.",
+     "type": "32"
+    },
+    {
+     "name": "MELT_FLOATS",
+     "kind": "const",
+     "doc": "Numbers a shape.",
+     "type": "12"
+    },
+    {
+     "name": "MELT_RADII",
+     "kind": "const",
+     "doc": "How many radii the container's profile is given as, evenly from its floor to its top.",
+     "type": "24"
+    },
+    {
+     "name": "MELT_WOBBLE",
+     "kind": "const",
+     "doc": "How deep a shape's wobble runs, as a share of its radius across, and how fine it is (waves a unit).",
+     "type": "0.07"
+    },
+    {
+     "name": "PixelMelt",
+     "kind": "interface",
+     "doc": "A melt as it stands at a moment (`PixelStage.setMelt`). Lengths are in the scene's units, in the melt's own frame.",
+     "props": [
+      {
+       "name": "at",
+       "type": "Vec3",
+       "doc": "Where the melt's own frame stands in the scene (its floor's middle)."
+      },
+      {
+       "name": "shapes",
+       "type": "Float32Array",
+       "doc": "The shapes, `MELT_FLOATS` numbers each (see melt.ts)."
+      },
+      {
+       "name": "count",
+       "type": "number",
+       "doc": "How many shapes there are, at most `MAX_MELT_SHAPES`."
+      },
+      {
+       "name": "pool",
+       "optional": true,
+       "type": "{ depth: number; heat: number; swell: number; edge?: number }",
+       "doc": "A layer of it on the container's floor: how deep it lies, how hot it is (0 to 1), how much its top swells, and how\nfar in from the wall its top rounds down to meet the wall (left out or 0, it meets it square). Left out, none."
+      },
+      {
+       "name": "container",
+       "type": "{ height: number; radii: ArrayLike<number>; inset: number }",
+       "doc": "The upright container it is kept in: its height, its radius at `MELT_RADII` even heights from its floor to its top, and how far in from the wall the melt stops."
+      },
+      {
+       "name": "cool",
+       "type": "Vec3",
+       "doc": "Its color where it is cold (sRGB, 0 to 1)."
+      },
+      {
+       "name": "hot",
+       "type": "Vec3",
+       "doc": "Its color where it is hottest (sRGB, 0 to 1)."
+      },
+      {
+       "name": "glow",
+       "type": "number",
+       "doc": "How much of its own light its hottest part gives, 0 to 1."
+      },
+      {
+       "name": "core",
+       "type": "number",
+       "doc": "How thick (the scene's units) it must be along a line of sight for that line to see its hot core."
+      },
+      {
+       "name": "time",
+       "type": "number",
+       "doc": "The seconds its skin's wobble and the pool's swell are at."
+      },
+      {
+       "name": "part",
+       "optional": true,
+       "type": "number",
+       "doc": "The part number its pixels carry, for the lines drawn between things. Left out, one no scene uses."
+      },
+      {
+       "name": "wobble",
+       "optional": true,
+       "type": "number",
+       "doc": "How deep its skin's wobble runs, as a share of a shape's radius across. Left out, `MELT_WOBBLE`."
+      },
+      {
+       "name": "shine",
+       "optional": true,
+       "type": "number",
+       "doc": "How far its hot core whitens it where a line of sight runs through it thickly, 0 to 1. Left out, 0.45."
+      },
+      {
+       "name": "rim",
+       "optional": true,
+       "type": "number",
+       "doc": "How much darker it is where its skin is seen at a slant, 0 to 1. Left out, 0.3."
+      }
+     ]
+    },
+    {
+     "name": "meltRadius",
+     "kind": "function",
+     "doc": "The container's radius at a height over its floor.",
+     "signatures": [
+      {
+       "code": "meltRadius(m: PixelMelt, y: number): number"
+      }
+     ]
+    },
+    {
+     "name": "meltDistance",
+     "kind": "function",
+     "doc": "How far a point (in the melt's own frame) is from the melt's surface, negative inside, and how hot the nearest shape is.",
+     "signatures": [
+      {
+       "code": "meltDistance(m: PixelMelt, x: number, y: number, z: number): { distance: number; heat: number }"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "id": "pixel-join",
    "title": "Joining cut scenes",
    "group": "pixel",
@@ -26348,6 +26497,12 @@
        "name": "unit",
        "type": "number",
        "doc": "World units one art pixel covers."
+      },
+      {
+       "name": "roll",
+       "optional": true,
+       "type": "number",
+       "doc": "Degrees the picture is tipped about the way the view looks, clockwise as seen; left out, upright."
       }
      ]
     },
@@ -26376,10 +26531,10 @@
     {
      "name": "basisOf",
      "kind": "function",
-     "doc": "The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees.",
+     "doc": "The ways of a view turned `azimuth` round the upright and `elevation` above the level, in degrees, and tipped `roll`\ndegrees about the way it looks (what it shows leans clockwise).",
      "signatures": [
       {
-       "code": "basisOf(azimuth: number, elevation: number): Basis"
+       "code": "basisOf(azimuth: number, elevation: number, roll?: number): Basis"
       }
      ]
     },

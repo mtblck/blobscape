@@ -6,6 +6,7 @@ import { basisOf, panned, perspectiveOf, projectView, sightOf, snapped, turnStep
 import type { Rgb } from '../../splat-core/pixel.ts'
 import { gradeLut } from './grade.ts'
 import { LOOSE_ROW, SurfelView, type PixelCutoutLook, type EngravingLook, type StrokeLook, type PixelGlassLook, type PixelLamp, type Lighting, type LineLook, type WaterBody, type WaterDrop, type PixelWaterLook } from './renderer.ts'
+import type { PixelMelt } from './melt.ts'
 import type { ScreenLook } from './screens.ts'
 import { KIND, MAX_IDS, MAX_STAND_INS, SURFEL_FLOATS, looseSurfels, packBones, packColor, type LooseActor, type WaterInfo } from './surfels.ts'
 import type { PixelScene } from './cut.ts'
@@ -172,6 +173,12 @@ export interface PixelView {
   elevation: number
   /** How far it is zoomed in: 1 as the scene starts, 2 for twice as close. */
   zoom: number
+  /**
+   * Degrees the picture is tipped about the way the view looks, so what it shows leans clockwise: a thing picked up and
+   * tilted in the hand. Left out or 0, upright. While tipped, the grid of art pixels is tipped with it, so fine detail
+   * shimmers until the view is upright again.
+   */
+  roll?: number
   /**
    * Perspective: the field of view up the picture, in degrees; left out or 0, the view is flat (every line of sight runs
    * the same way, and the picture is snapped to whole art pixels so still things never shimmer). With perspective nothing
@@ -379,6 +386,7 @@ export class PixelStage {
   private field: { heights: Float32Array; foam?: Float32Array; glow?: Float32Array; swell?: Float32Array } | undefined
   private swing = 0
   private aurora: PixelAurora | undefined
+  private melt: PixelMelt | undefined
   private clouds: PixelClouds | undefined
   private falling: PixelFalling | undefined
   private fallSim: { key: string; sim: Fall; rows: Float32Array; count: number; at: number | undefined } | undefined
@@ -408,6 +416,8 @@ export class PixelStage {
     this.renderer = new SurfelView(canvas)
     canvas.style.position = 'absolute'
     canvas.style.imageRendering = 'pixelated'
+    // out of sight until the first frame is drawn: a canvas not yet drawn into is a black box of its default size
+    canvas.style.visibility = 'hidden'
     canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.fail('the graphics context was lost (the device may be short of graphics memory)') })
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.seen)
   }
@@ -624,6 +634,18 @@ export class PixelStage {
   }
 
   /**
+   * A melt as it stands now (melt.ts: the wax of a lava lamp, any soft shapes joined smoothly), drawn by marching each
+   * art pixel's line of sight through its distance, so its surface is round to the pixel and changes every frame with
+   * nothing cut again. It is lit, tinted by glass in front of it and drawn in every style as any surface is, and its hot
+   * parts glow. Set it whenever it moves; kept until set again (`undefined` for none), whatever scene is on show.
+   */
+  setMelt(melt: PixelMelt | undefined) {
+    if (!melt && !this.melt) return
+    this.melt = melt
+    this.dirty = true
+  }
+
+  /**
    * The aurora behind the scene as it stands now, worked out by what plays the scene (aurora.ts, a scene player's
    * `aurora`): drawn softly on the backdrop, turning with the view. Set every frame; `undefined` or `out` 0 for none.
    */
@@ -802,7 +824,7 @@ export class PixelStage {
       const way = sightOf([across, up], dv.b, dv.persp), l = Math.hypot(way[0], way[1], way[2])
       return { origin: unprojectView([across, up], -dv.distance, dv.origin, dv.b, dv.unit, dv.persp), dir: way.map((c) => c / l) as Vec3 }
     }
-    const b = basisOf(this.at.azimuth, this.at.elevation)
+    const b = basisOf(this.at.azimuth, this.at.elevation, this.at.roll)
     return { origin: [0, 1, 2].map((i) => this.at.target[i] + (b.right[i] * across + b.up[i] * up) * this.state.unit) as Vec3, dir: [...b.fwd] as Vec3 }
   }
 
@@ -817,7 +839,7 @@ export class PixelStage {
       if (along <= -dv.distance * 0.99) return undefined
       return { x: r.left + r.width / 2 + x * px, y: r.top + r.height / 2 - y * px }
     }
-    const b = basisOf(this.at.azimuth, this.at.elevation)
+    const b = basisOf(this.at.azimuth, this.at.elevation, this.at.roll)
     const d = [0, 1, 2].map((i) => p[i] - this.at.target[i])
     const dot = (v: readonly number[]) => d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
     return { x: r.left + r.width / 2 + (dot(b.right) / this.state.unit) * px, y: r.top + r.height / 2 - (dot(b.up) / this.state.unit) * px }
@@ -982,8 +1004,8 @@ export class PixelStage {
     const unit = view ? view.unit : p.view.height / (el.clientHeight / px) / this.at.zoom
     // the view rocks to either side once a loop, where it is asked to: by the scene's own time, so a loop still joins
     const rocked = this.at.azimuth + (this.swing ? Math.sin((live / p.loop) * Math.PI * 2) * this.swing : 0)
-    const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit }
-    const b = basisOf(iso.azimuth, iso.elevation), s = snapped(iso, b)
+    const iso: IsoView = { target: this.at.target, azimuth: rocked, elevation: this.at.elevation, unit, roll: this.at.roll }
+    const b = basisOf(iso.azimuth, iso.elevation, iso.roll), s = snapped(iso, b)
     // a followed view is moved onto whole art pixels: the picture is never slid by part of one. With perspective nothing
     // is snapped: the picture is drawn about the target itself, and the dither is laid on the picture
     if (follow || view) s.shift = [0, 0]
@@ -1085,7 +1107,7 @@ export class PixelStage {
     this.lastDrawn = now
     v.setWaterBase(this.field?.heights, this.field?.foam, this.field?.glow, this.field?.swell)
     v.draw(w, h, s.origin, b, unit, {
-      persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
+      melt: this.melt, persp: this.drawn.persp, paint: o.paint, flat: o.flat, levels: o.levels, dither: o.dither, reach: o.reach, settle: o.settle, thin: o.thin, sky: p.sky, lines: o.lines, halo: o.halo, grade: this.grade, water: o.water, glass: o.glass, cutout: o.cutout, engraving: o.engraving, strokes: o.strokes,
       screen: o.screen ? { look: o.screen, scale: Math.max(1, Math.round(px * devicePixelRatio)), ratio: devicePixelRatio, time: at ?? (this.playing ? (now - this.began) / 1000 : 0) } : undefined,
       clouds: this.clouds && { ...this.clouds, scale: Math.max(1, Math.round(px * devicePixelRatio)) },
       falling: fell,
@@ -1100,6 +1122,7 @@ export class PixelStage {
     c.style.top = `${(el.clientHeight - h * px) / 2}px`
     // the part of a pixel the snapped camera left over: the finished picture slides by it
     c.style.transform = `translate(${-s.shift[0] * px}px, ${s.shift[1] * px}px)`
+    c.style.visibility = ''
     Object.assign(this.state, { art: [w, h], unit, shift: s.shift, distance: this.drawn.distance })
   }
 

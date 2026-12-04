@@ -295,7 +295,7 @@ export function facing(n: Vec3): [number, number, number, number] {
 }
 
 /** The flakes: small flat white discs each turned its own way, placed where the snow is (`placeFlakes`). */
-export function flakeBlobs(snow: Snow, seed = 3): Blobs {
+export function flakeBlobs(snow: Pick<Snow, 'count' | 'pos' | 'size'>, seed = 3): Blobs {
   const random = rng(seed), b = new Blobs(snow.count)
   const s = snow.size
   for (let i = 0; i < snow.count; i++) {
@@ -308,7 +308,7 @@ export function flakeBlobs(snow: Snow, seed = 3): Blobs {
 }
 
 /** Copies where the snow is onto its blobs. */
-export function placeFlakes(snow: Snow, blobs: Blobs) {
+export function placeFlakes(snow: Pick<Snow, 'count' | 'pos'>, blobs: Blobs) {
   blobs.center.set(snow.pos.subarray(0, snow.count * 3))
 }
 

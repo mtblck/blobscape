@@ -369,7 +369,9 @@ const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
-uniform sampler2D uArt, uDepthMap, uIds, uData;
+uniform sampler2D uArt, uDepthMap, uIds, uData, uPane;
+// whether the scene has glass drawn this frame (uPane is then the nearest glass's depth, 1 where there is none)
+uniform float uHasPane;
 // the canvas in device pixels, the device pixels an art pixel covers, the device pixels a CSS pixel covers, the time
 uniform vec2 uSize;
 uniform float uScale, uRatio, uTime;
@@ -413,12 +415,19 @@ float between(ivec2 a, ivec2 b) {
   if (abs(da - db) > 0.004) return 1.;
   return partAt(a) != partAt(b) ? 0.6 : 0.;
 }
+bool glassAt(ivec2 p) { return uHasPane > 0.5 && texelFetch(uPane, p, 0).r < 1.; }
+// where glass ends, on the glass's own side: glass is in none of the scene's own buffers, so its outline is looked for here
+float rimAt(ivec2 p, ivec2 top) {
+  if (!glassAt(p)) return 0.;
+  return glassAt(max(p - ivec2(1, 0), ivec2(0))) && glassAt(min(p + ivec2(1, 0), top)) && glassAt(max(p - ivec2(0, 1), ivec2(0))) && glassAt(min(p + ivec2(0, 1), top)) ? 0. : 1.;
+}
 float lineAt(ivec2 p) {
   ivec2 top = textureSize(uArt, 0) - 1;
   p = clamp(p, ivec2(0), top);
-  if (depthAt(p) >= 1.) return 0.;
+  float rim = rimAt(p, top);
+  if (depthAt(p) >= 1.) return rim;
   if (depthAt(max(p - ivec2(1, 0), ivec2(0))) >= 1. || depthAt(max(p - ivec2(0, 1), ivec2(0))) >= 1.) return 1.;
-  return max(between(p, min(p + ivec2(1, 0), top)), between(p, min(p + ivec2(0, 1), top)));
+  return max(rim, max(between(p, min(p + ivec2(1, 0), top)), between(p, min(p + ivec2(0, 1), top))));
 }
 // smooth noise, 0 to 1
 float noise(vec2 p) {
