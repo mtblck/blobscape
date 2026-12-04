@@ -1,4 +1,5 @@
 import { keepWaiting } from './pace.ts'
+import { CONE_GAIN, CONE_LOOKS, CONE_NEAR, CONE_SPILL, NO_CONE, coneEdges } from './cone.ts'
 import { SCREEN_COLORS, SCREEN_FRAG, SCREEN_INTS, screenData, screenUniforms, type ScreenLook } from './screens.ts'
 import { FLAG, KIND, MAX_IDS, MAX_PIXEL_MORPH_TARGETS, MAX_STAND_INS, MORPH_FLOATS, SKIN_FLOATS, SURFEL_FLOATS, type DistanceField, type WaterInfo } from './surfels.ts'
 import type { Basis, Vec3 } from './camera.ts'
@@ -112,6 +113,8 @@ export interface PixelLamp {
   color: readonly number[]
   /** How far its light reaches, in the scene's units. */
   range: number
+  /** It shines one way only (the engine's `LightCone`): what is outside the cone gets `CONE_SPILL` of it, and the air inside shows it. */
+  cone?: { toward: readonly number[]; angle: number; soft: number; air: number }
 }
 
 export interface Lighting {
@@ -124,6 +127,8 @@ export interface Lighting {
   /** How hard the sun's shadows are: 1 keeps all of the sun out of them. */
   shadow: number
   lamps: PixelLamp[]
+  /** How much thicker than clear air the air is for the light of lamps that shine in a cone (rain, snow and fog show a beam more): 1 left out. */
+  lampAir?: number
   /** How many times its own color a glowing thing is drawn. */
   glow: number
   /** How much of a lamp's light what stands in its way takes, 0 to 1 (it needs the scene's distance field). */
@@ -1073,6 +1078,20 @@ void main() {
 const FULL_VERT = `#version 300 es
 void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1., 0., 1.); }`
 
+// A lamp that shines one way (cone.ts is the CPU twin: change both): its way and the cosine of its edge (`NO_CONE` for
+// a lamp that shines all round), then the cosine where its light is whole and how much the air shows of it.
+/** A lamp's cone as the light pass takes it: its way and its edge's cosine; then where its light is whole and how much the air shows. */
+const coneWay = (l: PixelLamp): number[] => (l.cone ? [l.cone.toward[0], l.cone.toward[1], l.cone.toward[2], coneEdges(l.cone.angle, l.cone.soft)[0]] : [0, -1, 0, NO_CONE])
+const coneBeam = (l: PixelLamp): number[] => (l.cone ? [coneEdges(l.cone.angle, l.cone.soft)[1], l.cone.air] : [1, 0])
+const CONE_GLSL = `
+uniform vec4 uLampCone[${MAX_LAMPS}];
+uniform vec2 uLampBeam[${MAX_LAMPS}];
+// how much of lamp i reaches a point, \`to\` being the way from the point to the lamp
+float inCone(int i, vec3 to, float d2) {
+  if (uLampCone[i].w < -1.5) return 1.;
+  return mix(${CONE_SPILL.toFixed(3)}, 1., smoothstep(uLampCone[i].w, uLampBeam[i].x, -dot(to, uLampCone[i].xyz) * inversesqrt(max(d2, 1e-8))));
+}`
+
 const LIGHT_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
@@ -1102,6 +1121,8 @@ uniform float uSunUnit, uSunDepth, uSunHalf, uShade, uLive, uGlow;
 uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
+${CONE_GLSL}
+uniform float uLampAir;
 uniform vec3 uTop, uBottom;
 uniform float uSteps, uStepDither, uShift, uShafts, uAirReach, uMist, uMistTop;
 uniform vec4 uHaze;
@@ -1110,9 +1131,12 @@ uniform int uWindows;
 uniform vec4 uWinAt[4], uWinHalf[4];
 uniform vec3 uWinColor[4];
 uniform sampler2D uSim, uBase;
-uniform float uHasBase;
-// the water's height in a cell: what the stage stepped itself, over what the scene's own water was worked out to be
-float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
+uniform float uHasBase, uIced;
+// how frozen the water is at a place on its grid (ice.ts), where the scene's own water is handed in with its ice
+float iceAt(vec2 uv) { return uIced > 0. ? texture(uBase, uv).a : 0.; }
+// the water's height in a cell: what the stage stepped itself (a tap's rings, stilled by ice), over what the scene's
+// own water was worked out to be (which comes stilled already)
+float waterH(vec2 uv) { return texture(uSim, uv).r * (1. - iceAt(uv)) + texture(uBase, uv).r * uHasBase; }
 uniform vec4 uWaterGrid;
 uniform vec2 uWaterCells;
 uniform float uWaterLevel, uCaustics, uRipple;
@@ -1269,6 +1293,66 @@ vec3 beamsAlong(vec3 from, float until) {
   }
   return sum;
 }
+// how much of a lamp reaches a point in the air: the lamps' march through the distance field, with no surface to start off
+float airReaches(vec3 q, vec3 lamp) {
+  vec3 to = lamp - q;
+  float far = length(to);
+  vec3 way = to / max(far, 1e-5);
+  float end = far - uFieldCell * 2.5, t = 0., open = 1.;
+  for (int i = 0; i < 16; i++) {
+    if (t >= end) break;
+    float d = nearest(q + way * t);
+    if (d < uFieldCell * 0.3) return 0.;
+    open = min(open, 6. * d / (t + uFieldCell * 2.));
+    t += max(d, uFieldCell * 0.6);
+  }
+  return clamp(open, 0., 1.);
+}
+// Cones of light: the light of each lamp that shines one way, seen in the air it passes through. The stretch of a
+// pixel's line of sight inside the lamp's reach and its cone is found outright (a ball and a cone are both convex, so
+// it is one stretch: cone.ts \`coneStretch\` is the twin), and a few looks along it add up the light there: the lamp's
+// own falloff, eased at the cone's edge, less what stands between the look and the lamp (the distance field and the
+// moving things' stand-ins, so a post or a car passing through cuts a shadow in the beam). Each pixel of the pattern
+// starts a different share of a step in, which hides the steps.
+vec3 conesAlong(vec3 from, float until) {
+  vec3 sum = vec3(0.);
+  float ww = dot(gWay, gWay);
+  for (int i = 0; i < uLamps; i++) {
+    float air = uLampBeam[i].y;
+    if (uLampCone[i].w < -1.5 || air <= 0.) continue;
+    vec3 tip = uLampAt[i].xyz, v = uLampCone[i].xyz, co = from - tip;
+    float far = uLampAt[i].w * 2., r2 = uLampAt[i].w * uLampAt[i].w;
+    float b = dot(co, gWay) / ww, c = (dot(co, co) - far * far) / ww, disc = b * b - c;
+    if (disc <= 0.) continue;
+    float root = sqrt(disc), enter = -b - root, leave = min(-b + root, until);
+    if (uPersp > 0.) enter = max(enter, -uUnit / uPersp);
+    float c2 = uLampCone[i].w * uLampCone[i].w, wv = dot(gWay, v), cv = dot(co, v);
+    float A = wv * wv - c2 * ww, B = wv * cv - c2 * dot(gWay, co), C = cv * cv - c2 * dot(co, co);
+    if (abs(A) > 1e-9) {
+      float dd = B * B - A * C;
+      if (dd <= 0. && A < 0.) continue;
+      float r = sqrt(max(dd, 0.)), r1 = (-B - r) / A, r2x = (-B + r) / A, lo = min(r1, r2x), hi = max(r1, r2x);
+      if (A < 0.) {
+        if (cv + wv * (lo + hi) * 0.5 <= 0.) continue;
+        enter = max(enter, lo); leave = min(leave, hi);
+      } else if (wv > 0.) enter = max(enter, hi);
+      else leave = min(leave, lo);
+    }
+    if (leave <= enter) continue;
+    float step = (leave - enter) / ${CONE_LOOKS}., got = 0., near2 = r2 * ${(CONE_NEAR * CONE_NEAR).toFixed(4)};
+    for (int k = 0; k < ${CONE_LOOKS}; k++) {
+      vec3 q = from + gWay * (enter + (float(k) + 0.5 + bayerAt(uCell)) * step);
+      vec3 to = tip - q;
+      float d2 = dot(to, to), fade = max(1. - d2 / (r2 * 4.), 0.);
+      float g = fade * fade / (1. + d2 / near2) * smoothstep(uLampCone[i].w, uLampBeam[i].x, -dot(to, v) * inversesqrt(max(d2, 1e-8)));
+      if (g > 0.002 && uLampShadow > 0.) g *= mix(1., (uFieldReach > 0. ? airReaches(q, tip) : 1.) * (uStandIns > 0 ? standInsLeave(q, vec3(0.), tip) : 1.), uLampShadow);
+      got += g;
+    }
+    // (by the cone's width at its near reach, so a lamp of any reach shows as much of itself)
+    sum += uLampColor[i] * got * step * sqrt(ww) * air * ${CONE_GAIN.toFixed(3)} / (uLampAt[i].w * ${CONE_NEAR.toFixed(3)});
+  }
+  return sum * uLampAir;
+}
 // Ground mist: how much of a pixel's line of sight, inside the scene's ball, runs under the mist's top
 float mistAlong(vec3 from, float until) {
   // (the line's way need not be of unit length: with perspective it goes one unit along the view a unit)
@@ -1310,8 +1394,9 @@ void main() {
   float reach = depth >= 1. ? 1e4 : (depth * 2. - 1.) / uDepth;
   gPx = pixelAt(depth >= 1. ? 0. : reach, uUnit);
   if (uLive > 0.5 && uShafts > 0. && uWindows > 0) beams = uSunColor * uShafts * beamsAlong(eye, reach);
+  vec3 cones = uLive > 0.5 && uLamps > 0 ? conesAlong(eye, reach) : vec3(0.);
   // a beam is seen against the backdrop too, where a line of sight passes through it and out the other side
-  if (depth >= 1.) { color = vec4(1. - (1. - mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.))) * (1. - clamp(beams, 0., 1.)), 0.); return; }
+  if (depth >= 1.) { color = vec4(1. - (1. - mix(uBottom, uTop, clamp(gl_FragCoord.y / (uHalf.y * 2.), 0., 1.))) * (1. - clamp(beams + cones, 0., 1.)), 0.); return; }
   vec4 paint = texelFetch(uPaint, p, 0);
   const float line = 1.;
   if (uLive < 0.5) { color = vec4(paint.rgb * line, paint.a); return; }
@@ -1331,7 +1416,8 @@ void main() {
         vec2 uv = at / uWaterCells, e = 1. / uWaterCells;
         float h = waterH(uv);
         float curve = waterH(uv + vec2(e.x, 0.)) + waterH(uv - vec2(e.x, 0.)) + waterH(uv + vec2(0., e.y)) + waterH(uv - vec2(0., e.y)) - 4. * h;
-        sun *= clamp(1. - curve * uRipple * uCaustics / uWaterGrid.z, 0.35, 3.);
+        // (ice gathers no light on the bed)
+        sun *= mix(clamp(1. - curve * uRipple * uCaustics / uWaterGrid.z, 0.35, 3.), 1., iceAt(uv));
       }
     }
     if (uGlassShade > 0. && sun > 0.) light += uSunColor * sun * throughGlass(w, n);
@@ -1342,7 +1428,7 @@ void main() {
     float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w;
     float fade = max(1. - d2 / (r2 * 4.), 0.);
     // the engine's falloff; facing wrapped a little, since a lamp is not a point
-    float got = (fade * fade / (1. + d2 / r2)) * max(dot(n, to) * inversesqrt(max(d2, 1e-6)) * 0.8 + 0.2, 0.);
+    float got = (fade * fade / (1. + d2 / r2)) * max(dot(n, to) * inversesqrt(max(d2, 1e-6)) * 0.8 + 0.2, 0.) * inCone(i, to, d2);
     if (got > 0.004 && uLampShadow > 0.) got *= mix(1., (uFieldReach > 0. ? lampReaches(w, n, uLampAt[i].xyz) : 1.) * (uStandIns > 0 ? standInsLeave(w, n, uLampAt[i].xyz) : 1.), uLampShadow);
     light += uLampColor[i] * got * mix(1., open, 0.5);
     // the same lamp seen in the water: its light thrown back up off the surface onto quay walls, posts and the underside
@@ -1365,8 +1451,9 @@ void main() {
           // back the engine's falloff leaves a lamp's reflection too faint to see on a wall a hand above the water
           vec3 down = uLampAt[i].xyz - hit;
           float g2 = dot(down, down), fade2 = max(1. - g2 / (r2 * 4.), 0.), near = 1. - thrown / uGlints.y;
-          float came = (fade2 * fade2 / (1. + g2 / r2)) * max(dot(n, seen) * inversesqrt(max(dot(seen, seen), 1e-6)) * 0.8 + 0.2, 0.);
-          light += uLampColor[i] * came * ${CAUSTIC_REFLECT.toFixed(3)} * uGlints.x * focus * near * near * ${GLINT_BRIGHT.toFixed(3)};
+          float came = inCone(i, down, g2) * (fade2 * fade2 / (1. + g2 / r2)) * max(dot(n, seen) * inversesqrt(max(dot(seen, seen), 1e-6)) * 0.8 + 0.2, 0.);
+          // (ice is matte: it throws no lines of light back)
+          light += uLampColor[i] * came * ${CAUSTIC_REFLECT.toFixed(3)} * uGlints.x * focus * near * near * ${GLINT_BRIGHT.toFixed(3)} * (1. - iceAt(uv));
         }
       }
     }
@@ -1408,6 +1495,8 @@ void main() {
   if (uMist > 0.) lit = mix(lit, (uAmbient + uSunColor * 0.25) * 0.85, 1. - exp(-uMist * mistAlong(eye, reach)));
   // haze: what is far off fades into the air's color, by how far past the view's target it lies (never what glows)
   if (uHaze.a > 0. && depth < 1.) lit = mix(lit, uHaze.rgb, uHaze.a * smoothstep(uHazeRange.x, uHazeRange.y, dot(eye, uFwd) + reach - uHazeRange.z) * (1. - paint.a));
+  // the lamps' cones are light in the air this side of the surface: the haze over the surface does not take them
+  lit += cones;
   color = vec4(toDisplay(rolledOff(lit)) * line, paint.a);
 }`
 
@@ -1457,15 +1546,19 @@ precision highp float;
 precision highp int;
 precision highp sampler2D;
 uniform sampler2D uLit, uDepthMap, uSim, uWet, uBase;
-uniform float uHasBase;
-float waterH(vec2 uv) { return texture(uSim, uv).r + texture(uBase, uv).r * uHasBase; }
+uniform float uHasBase, uIced;
+// the light from all round and the sun together, for ice (which is lit, where water mirrors)
+uniform vec3 uLightAll;
+// (the light pass's twins: a tap's rings are stilled by ice)
+float iceAt(vec2 uv) { return uIced > 0. ? texture(uBase, uv).a : 0.; }
+float waterH(vec2 uv) { return texture(uSim, uv).r * (1. - iceAt(uv)) + texture(uBase, uv).r * uHasBase; }
 float foamHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float foamNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(foamHash(i), foamHash(i + vec2(1., 0.)), f.x), mix(foamHash(i + vec2(0., 1.)), foamHash(i + vec2(1., 1.)), f.x), f.y);
 }
 uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
-uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
+uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uMirrorReach, uFoam, uTime;
 uniform vec2 uHalf, uWaterCells;
 ${VIEW_GLSL}
 uniform vec4 uWaterGrid;
@@ -1597,7 +1690,10 @@ void main() {
   // the mirror: a walk from the surface along the mirrored line, looking for something drawn that stands in it
   vec3 r = reflect(look, n);
   vec3 seen = mix(uSkyLow, uSkyUp, clamp(r.y, 0., 1.));
-  for (int i = 1; i <= 40; i++) {
+  // (40 looks, or as many times that as the scene's water asks to look further: WaterInfo.mirror.reach)
+  int looks = int(40. * uMirrorReach + 0.5);
+  for (int i = 1; i <= 160; i++) {
+    if (i > looks) break;
     vec3 v = viewOf(at + r * (float(i) * 2.5 * px), uUnit);
     ivec2 q = ivec2(floor(v.xy + uHalf));
     if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y || (uPersp > 0. && v.z < -uUnit / uPersp)) break;
@@ -1626,8 +1722,38 @@ void main() {
       c = mix(c, vec3(0.9, 0.95, 0.96), 0.9 * smoothstep(0.25, 0.85, froth * (0.45 + 1.1 * lace)));
     }
   }
-  // what glows under the water is seen through it: little of its halo comes up
-  color = vec4(toDisplay(c), lit.a * keep * 0.25);
+  // Ice (ice.ts): where the cell has frozen the surface is a pale matte sheet. Its edge is ragged, not a fade (the
+  // ice is known a cell at a time; smooth noise fixed on the water breaks the line up); what is under shows through
+  // dimly, hardly anything is mirrored in it, and cracks fixed in the world run through it. It has no light of its
+  // own to go by here, so it takes the light that reaches the bed under it, paled, and the light from all round.
+  float sheet = 0.;
+  float ice = iceAt(uv);
+  if (ice > 0.003) {
+    sheet = smoothstep(0.42, 0.58, ice + (foamNoise(g * 0.9 + 3.) - 0.5) * 0.35);
+    if (sheet > 0.) {
+      vec3 bedLit = toLinear(lit.rgb);
+      float most = max(bedLit.r, max(bedLit.g, bedLit.b));
+      vec3 reached = mix(vec3(most), bedLit, 0.6);
+      vec3 frozen = vec3(0.74, 0.84, 0.92) * (reached * 1.5 + uLightAll * 0.42) + bedLit * 0.25;
+      // thicker ice is whiter
+      frozen = mix(frozen, vec3(0.86, 0.92, 0.97) * (reached * 1.2 + uLightAll * 0.6), 0.35 * smoothstep(0.6, 1., ice));
+      // cracks: the borders between cells of points scattered over the ice
+      vec2 q = at.xz / (uWaterGrid.z * 7.), qi = floor(q), qf = fract(q);
+      float d1 = 9., d2 = 9.;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec2 o = vec2(float(i), float(j)), pt = o + vec2(foamHash(qi + o), foamHash(qi + o + 17.3)) - qf;
+        float d = dot(pt, pt);
+        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+      }
+      float crack = 1. - smoothstep(0., max(1.2 * px / (uWaterGrid.z * 7.), 0.03), sqrt(d2) - sqrt(d1));
+      frozen *= 1. - 0.2 * crack;
+      // a dull sheen: a tenth of what the water mirrored
+      frozen = mix(frozen, seen, mirror * 0.12);
+      c = mix(c, frozen, sheet);
+    }
+  }
+  // what glows under the water is seen through it: little of its halo comes up (and less through ice)
+  color = vec4(toDisplay(c), lit.a * keep * 0.25 * (1. - 0.7 * sheet));
 }`
 
 // The lines: one pass over the lit picture that reads the depths, facings and ids round each pixel and decides which
@@ -1751,6 +1877,7 @@ ${VIEW_GLSL}
 uniform int uLamps;
 uniform vec4 uLampAt[${MAX_LAMPS}];
 uniform vec3 uLampColor[${MAX_LAMPS}];
+${CONE_GLSL}
 out vec4 color;
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
 vec3 toDisplay(vec3 c) { return pow(clamp(c, 0., 1.), vec3(1. / 2.2)); }
@@ -1785,7 +1912,7 @@ void main() {
   for (int i = 0; i < uLamps; i++) {
     vec3 to = uLampAt[i].xyz - w;
     float d2 = dot(to, to), r2 = uLampAt[i].w * uLampAt[i].w, fade = max(1. - d2 / (r2 * 4.), 0.);
-    float got = fade * fade / (1. + d2 / r2);
+    float got = fade * fade / (1. + d2 / r2) * inCone(i, to, d2);
     vec3 way = to * inversesqrt(max(d2, 1e-6));
     light += uLampColor[i] * got * max(dot(n, way) * 0.8 + 0.2, 0.);
     glint += uLampColor[i] * min(got * 3., 1.5) * pow(max(dot(r, way), 0.), 40.);
@@ -1995,6 +2122,8 @@ export class SurfelView {
   private lag = 0
   private base!: WebGLTexture
   private hasBase = false
+  /** Whether the base's fourth number is how frozen each cell is (plain water handed in with its ice). */
+  private iced = false
   private baseData = new Float32Array(0)
   private baseSize = [0, 0]
   private waited = 0
@@ -2297,7 +2426,7 @@ export class SurfelView {
    * rings, what swims in it), a height a cell and how much foam lies there: the surface drawn is this plus whatever the
    * stage stepped itself (a tap's ring). `undefined` for none. The grid must be the water's own.
    */
-  setWaterBase(heights?: Float32Array, foam?: Float32Array, glow?: Float32Array, swell?: Float32Array) {
+  setWaterBase(heights?: Float32Array, foam?: Float32Array, glow?: Float32Array, swell?: Float32Array, ice?: Float32Array) {
     const gl = this.gl, w = this.water
     this.hasBase = !!(heights && w && heights.length === w.nx * w.nz)
     if (!this.hasBase || !w || !heights) return
@@ -2306,12 +2435,14 @@ export class SurfelView {
     const d = this.baseData
     // a cell: its height, its foam (a potion's swell under a bubble about to pop), and where the pool is molten its
     // glow (lava), or its dye and froth (a potion: `glow` holds the dye of every cell, then the froth of every cell)
-    const two = !!glow && glow.length >= n * 2
+    // (plain water has no glow: its fourth number is how frozen the cell is)
+    const two = !!glow && glow.length >= n * 2, iced = !glow && !!ice && ice.length === n
+    this.iced = iced
     for (let i = 0; i < n; i++) {
       d[i * 4] = heights[i]
       d[i * 4 + 1] = swell ? swell[i] : foam ? foam[i] : 0
       d[i * 4 + 2] = glow ? glow[i] : 0
-      d[i * 4 + 3] = two ? glow![n + i] : 0
+      d[i * 4 + 3] = two ? glow![n + i] : iced ? ice![i] : 0
     }
     gl.bindTexture(gl.TEXTURE_2D, this.base)
     // half floats can be read smoothly between cells everywhere, which whole floats cannot
@@ -2703,6 +2834,7 @@ export class SurfelView {
     gl.bindTexture(gl.TEXTURE_2D, this.base)
     gl.uniform1i(this.u(p, 'uBase'), 14)
     gl.uniform1f(this.u(p, 'uHasBase'), this.hasBase ? 1 : 0)
+    gl.uniform1f(this.u(p, 'uIced'), this.hasBase && this.iced ? 1 : 0)
     gl.uniform1f(this.u(p, 'uCaustics'), w && !w.molten && look && this.simAt.length ? look.caustics : 0)
     gl.uniform2f(this.u(p, 'uGlints'), w?.glints && this.simAt.length ? w.glints.strength : 0, w?.glints?.reach ?? 1)
     if (w) {
@@ -2792,6 +2924,9 @@ export class SurfelView {
       if (lamps.length) {
         gl.uniform4fv(this.u(p, 'uLampAt'), lamps.flatMap((l) => [l.position[0], l.position[1], l.position[2], Math.max(1e-3, l.range)]))
         gl.uniform3fv(this.u(p, 'uLampColor'), lamps.flatMap((l) => [l.color[0], l.color[1], l.color[2]]))
+        gl.uniform4fv(this.u(p, 'uLampCone'), lamps.flatMap(coneWay))
+        gl.uniform2fv(this.u(p, 'uLampBeam'), lamps.flatMap(coneBeam))
+        gl.uniform1f(this.u(p, 'uLampAir'), lighting.lampAir ?? 1)
       }
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -2838,6 +2973,8 @@ export class SurfelView {
         if (lamps.length) {
           gl.uniform4fv(this.u(gp, 'uLampAt'), lamps.flatMap((l) => [l.position[0], l.position[1], l.position[2], Math.max(1e-3, l.range)]))
           gl.uniform3fv(this.u(gp, 'uLampColor'), lamps.flatMap((l) => [l.color[0], l.color[1], l.color[2]]))
+          gl.uniform4fv(this.u(gp, 'uLampCone'), lamps.flatMap(coneWay))
+          gl.uniform2fv(this.u(gp, 'uLampBeam'), lamps.flatMap(coneBeam))
         }
         gl.uniform1f(this.u(gp, 'uSide'), side)
         if (w) {
@@ -3010,9 +3147,13 @@ export class SurfelView {
       gl.uniform1f(this.u(wp, 'uRipple'), this.simAt.length ? w.ripple : 1e-6)
       gl.uniform1f(this.u(wp, 'uRefract'), look.refract)
       gl.uniform1f(this.u(wp, 'uMurk'), look.murk)
-      gl.uniform1f(this.u(wp, 'uMirror'), look.mirror)
-      gl.uniform1f(this.u(wp, 'uFoam'), look.foam)
+      // a scene's water may say for itself how it mirrors and where its shore foam lies (a puddle: more, further, none)
+      gl.uniform1f(this.u(wp, 'uMirror'), look.mirror * (w.mirror?.strength ?? 1))
+      gl.uniform1f(this.u(wp, 'uMirrorReach'), w.mirror?.reach ?? 1)
+      gl.uniform1f(this.u(wp, 'uFoam'), w.shore ?? look.foam)
       gl.uniform1f(this.u(wp, 'uHasBase'), this.hasBase ? 1 : 0)
+      gl.uniform1f(this.u(wp, 'uIced'), this.hasBase && this.iced && !w.molten ? 1 : 0)
+      gl.uniform3fv(this.u(wp, 'uLightAll'), lighting ? [lighting.ambient[0] + lighting.sunColor[0] * 0.6, lighting.ambient[1] + lighting.sunColor[1] * 0.6, lighting.ambient[2] + lighting.sunColor[2] * 0.6] : [1, 1, 1])
       gl.uniform3fv(this.u(wp, 'uBody'), w.body)
       gl.uniform3fv(this.u(wp, 'uSkyUp'), w.sky)
       gl.uniform3fv(this.u(wp, 'uSkyLow'), w.horizon)

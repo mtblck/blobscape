@@ -128,6 +128,8 @@ function waterOf(c: CompiledScene): WaterInfo | undefined {
     body: [...w.body] as WaterInfo['body'], sky: [...w.sky] as WaterInfo['sky'], horizon: [...w.horizon] as WaterInfo['horizon'], wet,
     bodies: w.bodies.map((b) => ({ bone: b.bone, at: [...b.at] as [number, number, number], r: b.r })),
     ...(w.caustics && !molten ? { glints: { strength: w.caustics.strength ?? 1, reach: w.caustics.reach ?? CAUSTIC_REACH } } : {}),
+    ...(w.shore !== undefined ? { shore: w.shore } : {}),
+    ...(w.mirror ? { mirror: { ...w.mirror } } : {}),
     ...(molten ? { molten } : {}),
   }
 }

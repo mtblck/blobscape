@@ -1,0 +1,1 @@
+For scene authors: `npm run scene -- <file> --shots <folder>` now draws on the new pixel renderer, with a side, the back and the front in four close-up quarters, and takes `--detail` (cut up to 8 times finer than Standard) and `--close x,y,z`.

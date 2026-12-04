@@ -1,4 +1,4 @@
-import type { PaintDoc } from '../sceneDoc.ts'
+import { DECAL_FACING, decalGrid, type PaintDoc } from '../sceneDoc.ts'
 import type { AnyPaint, CreaturePaint, PaintTest } from '../creaturePaint.ts'
 
 /**
@@ -22,8 +22,10 @@ import type { AnyPaint, CreaturePaint, PaintTest } from '../creaturePaint.ts'
  */
 export const PAINT_WIDTH = 256
 /** A node's kind. */
-export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12, weathered: 13, weatherOf: 14, own: 15, when: 16, scales: 17, rows: 18, shine: 19, blend: 20, dots: 21, around: 22 } as const
+export const PAINT = { plain: 1, bands: 2, bricks: 3, boards: 4, speckle: 5, hex: 6, faces: 7, split: 8, patches: 9, clumps: 10, waves: 11, near: 12, weathered: 13, weatherOf: 14, own: 15, when: 16, scales: 17, rows: 18, shine: 19, blend: 20, dots: 21, around: 22, decal: 23 } as const
 
+/** How many of a decal's pixels one float of the table holds, four bits each (24 bits, which a float keeps whole). */
+const DECAL_PACK = 6
 /** A part's paint and how to get from the scene to where it was written. */
 export interface PaintSource { paint: AnyPaint; back?: (p: [number, number, number]) => [number, number, number]; dressed?: boolean; ramp?: [string, string] }
 
@@ -110,7 +112,7 @@ export function paintable(q: AnyPaint, depth = 0): boolean {
     case 'near': return paintable(p.near, depth + 1) && paintable(p.far, depth + 1)
     case 'faces': return paintable(p.side, depth + 1) && (p.top === undefined || paintable(p.top, depth + 1)) && (p.under === undefined || paintable(p.under, depth + 1))
     case 'split': return paintable(p.below, depth + 1) && paintable(p.above, depth + 1)
-    case 'weathered': return paintable(p.paint, depth + 1)
+    case 'weathered': case 'decal': return paintable(p.paint, depth + 1)
     default: return false
   }
 }
@@ -179,6 +181,13 @@ export function paintTable(sources: readonly PaintSource[]): PaintTable {
         const under = node(p.paint), stain = color(p.stain)
         const more = body.push([PAINT.weatherOf, p.size ?? 0.08, p.damp ?? 0, (p.seed ?? 0) % 9973], [0, -1, -1, -1], [-1, p.damp === undefined ? 0 : 1, -1, -1]) - 3
         return body.push([PAINT.weathered, p.streaks ?? 0.35, p.every ?? 0.5, p.long ?? 0.3], [0, under, more, -1], [stain, p.mottle ?? 0.25, -1, -1]) - 3
+      }
+      case 'decal': {
+        // the paint under it, its colors, then texels of plain numbers that are never moved: where it lies, and its
+        // picture, a pixel four bits (0 clear, else one more than its color's place), six to a float so each is a whole number a float holds
+        const under = node(p.paint), g = decalGrid(p), c = colors(g.colors), raw: number[][] = []
+        for (let i = 0; i < g.cells.length; i += DECAL_PACK * 4) raw.push([0, 1, 2, 3].map((f) => { let v = 0; for (let k = DECAL_PACK - 1; k >= 0; k--) v = v * 16 + (g.cells[i + f * DECAL_PACK + k] ?? 0); return v }))
+        return body.push([PAINT.decal, g.wide, g.high, p.size], [0, under, -1, -1], [c, g.colors.length, -1, -1], [p.at[0], p.at[1], p.at[2], AXIS[p.on]], [p.side ?? 1, p.depth ?? p.size / 2, 0, 0], ...raw) - 5 - raw.length
       }
       default: throw new Error(`a ${p.kind} paint is not worked out a pixel at a time`)
     }
@@ -404,6 +413,23 @@ vec3 paintRaw(int m, vec3 w, vec3 facing, float near, out float stain, out vec3 
     // years of weather over another paint: the stain worked out here, then the paint under it (never in flat paint)
     if (kind == ${PAINT.weathered}) {
       if (uPaintFlat < 0.5) { int e = int(b.z); stain = stainOf(a, c, px(e), px(e + 2), q, n, cell); stained = px(int(c.x)).rgb; }
+      node = int(b.y); continue;
+    }
+    // a small picture laid on the surface (\`decalPixel\` in sceneDoc.ts is the twin): its pixel's color, or on to the paint under it
+    if (kind == ${PAINT.decal}) {
+      vec4 e = px(node + 3), g = px(node + 4);
+      int ax = int(e.w);
+      vec3 d = q - e.xyz;
+      if ((ax == 0 ? n.x : ax == 1 ? n.y : n.z) * g.x > ${DECAL_FACING.toFixed(2)} && abs(ax == 0 ? d.x : ax == 1 ? d.y : d.z) < g.y) {
+        float u = ax == 0 ? -d.z * g.x : ax == 1 ? d.x : d.x * g.x, v = ax == 1 ? -d.z * g.x : d.y;
+        float one = a.w / a.z, col = floor(u / one + a.y * 0.5), row = floor(a.z * 0.5 - v / one);
+        if (col >= 0. && col < a.y && row >= 0. && row < a.z) {
+          int k = int(row) * int(a.y) + int(col), r = k % ${6*4};
+          vec4 t = px(node + 5 + k / ${6*4});
+          int at = (int(r < 6 ? t.x : r < 12 ? t.y : r < 18 ? t.z : t.w) >> (4 * (r % 6))) & 15;
+          if (at > 0) return px(int(c.x) + at - 1).rgb;
+        }
+      }
       node = int(b.y); continue;
     }
     // flat paint: a pattern is its commonest color alone (a clump paint's is its base), as a cel painter fills a shape

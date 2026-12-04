@@ -3,7 +3,7 @@ import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
 import { MAX_PALETTE_SIZE, darkest, heatPace, type PixelLook, type Rgb } from '../splat-core/pixel.ts'
-import type { PointLight } from './engine.ts'
+import type { LightCone, PointLight } from './engine.ts'
 import { axisAngle, mulQ, Skeleton, type Bone } from './rig.ts'
 import { INK_MARKS, LETTERS, MAX_LAMPS, PAINTED, blend, box, many, lathe, letterGrid, pixelText, sweep, cone, cut, cylinder, displace, ellipsoid, roof, sphere, torus, union, type LooseBlob, type Shape, type VoxelPart, type VoxelSpec } from './voxel.ts'
 import { PUFFS } from './poke.ts'
@@ -222,6 +222,17 @@ export interface WaterDoc {
    * own colors, so every style but Blocks shows it.
    */
   caustics?: true | { strength?: number; reach?: number }
+  /**
+   * How deep the water is where the pixel renderer lays pale foam along its banks, in the scene's units: 0 to 0.2. Left
+   * out, the stage's own (a pond's shore). 0 for a puddle, which is shallow all over and would be all foam.
+   */
+  shore?: number
+  /**
+   * How the pixel renderer mirrors what stands over the water: `strength` times as much as a pond does (0.2 to 8, 1
+   * when left out; a film of rain on a road mirrors a sign far more than a pond seen from above), and looking `reach`
+   * times as far along the mirrored line for something to mirror (1 to 4, 1 when left out; further costs more looks a pixel).
+   */
+  mirror?: { strength?: number; reach?: number }
 }
 
 /**
@@ -717,6 +728,18 @@ export type PaintDoc =
    * edge (a tide mark at a canal wall, rising damp). `seed` places it all.
    */
   | { kind: 'weathered'; paint: PaintDoc; stain: string; streaks?: number; every?: number; long?: number; mottle?: number; size?: number; damp?: number; seed?: number }
+  /**
+   * A small picture laid on a surface over another `paint`, a letter a pixel: a shop sign, a poster, a number on a
+   * door, a chalk mark, a face on a clock. `rows` are the picture from its top row down, all the same length (at most
+   * `DECAL_MOST` rows and letters a row); a letter in `colors` is that color (at most 15 of them), any other (a `.`)
+   * lets the paint under it show. It is thrown along the axis `on` onto faces turned toward that axis (`side` 1, when
+   * left out) or away from it (`side` -1), and reads the right way round from the side it faces (from above, with -z
+   * at its top). `at` is its middle, `size` its height in the scene, its width following from the rows, and it reaches
+   * `depth` either side of `at` along `on` (half its height when left out), so it marks one wall and not the next.
+   * The pixel renderer draws it a pixel at a time, so keep a letter at least a pixel of the picture
+   * (`size` over the rows about 0.013 or more); elsewhere it is as fine as the grid.
+   */
+  | { kind: 'decal'; paint: PaintDoc; rows: string[]; colors: Record<string, string>; on: 'x' | 'y' | 'z'; at: Vec3; size: number; side?: 1 | -1; depth?: number }
 
 /**
  * When in the loop a move happens: [from, to] as shares of the loop (0 to 1). The move's `times` then fit between the
@@ -847,6 +870,14 @@ export interface LightDoc {
    * right round it is taken for part of the lamp and lets the light through.
    */
   clear?: number
+  /**
+   * It shines one way only: a cone with its tip at the light, down the way `toward` points (any length), `angle`
+   * degrees (5 to 85) from its middle to its edge, fading over the outer `soft` share of that (0.35 where left out).
+   * `air` is how much the air in the cone shows of it (1 where left out, 0 for none): a street lamp's cone on a damp
+   * night, a headlight's beam. With `bone`, the cone turns with the bone. The pixel renderer draws it; the older blob
+   * pages and Blocks light all round as if it were not said.
+   */
+  cone?: { toward: Vec3; angle: number; soft?: number; air?: number }
 }
 
 // --- Checking
@@ -866,9 +897,36 @@ const SMALL_SURFACE = 200
 /** Every paint kind, in the order the checker names them; the record fails to compile when `PaintDoc` gains or loses one. */
 const PAINT_KIND_SET: Record<Exclude<PaintDoc, string>['kind'], true> = {
   bands: true, bricks: true, boards: true, hex: true, speckle: true, patches: true, clumps: true, key: true,
-  faces: true, split: true, pieces: true, near: true, waves: true, weathered: true,
+  faces: true, split: true, pieces: true, near: true, waves: true, weathered: true, decal: true,
 }
 const PAINT_KINDS = Object.keys(PAINT_KIND_SET)
+/** The most rows a decal has, and letters a row. */
+export const DECAL_MOST = 48
+/** How squarely a face must be turned toward a decal's axis to take it (the facing's share along the axis). */
+export const DECAL_FACING = 0.3
+type DecalPaint = Extract<PaintDoc, { kind: 'decal' }>
+/** A decal's picture as numbers: each pixel 0 (clear) or one more than its color's place in `colors`, row by row from the top. */
+export function decalGrid(p: DecalPaint): { wide: number; high: number; cells: Uint8Array; colors: string[] } {
+  const keys = Object.keys(p.colors), wide = [...p.rows[0]].length, high = p.rows.length, cells = new Uint8Array(wide * high)
+  p.rows.forEach((row, j) => [...row].forEach((ch, i) => { if (i < wide) cells[j * wide + i] = keys.indexOf(ch) + 1 }))
+  return { wide, high, cells, colors: keys.map((k) => p.colors[k]) }
+}
+/**
+ * Which of a decal's pixels lies at `q` on a face turned `n`: its number in the grid (row by row from the top), or -1
+ * where the decal does not reach (off its picture, past its depth, or a face not turned its way). The pixel
+ * renderer's reader does the same arithmetic (`PAINT.decal` in pixel/paint.ts): change both.
+ */
+export function decalPixel(p: DecalPaint, wide: number, high: number, q: ArrayLike<number>, n: ArrayLike<number>): number {
+  const ax = IDX_OF[p.on], side = p.side ?? 1
+  if (n[ax] * side <= DECAL_FACING) return -1
+  const d = [q[0] - p.at[0], q[1] - p.at[1], q[2] - p.at[2]]
+  if (Math.abs(d[ax]) >= (p.depth ?? p.size / 2)) return -1
+  // across and up the picture, as read from the side it faces
+  const u = ax === 0 ? -d[2] * side : ax === 1 ? d[0] : d[0] * side, v = ax === 1 ? -d[2] * side : d[1]
+  const px = p.size / high, col = Math.floor(u / px + wide / 2), row = Math.floor(high / 2 - v / px)
+  return col < 0 || col >= wide || row < 0 || row >= high ? -1 : row * wide + col
+}
+const IDX_OF = { x: 0, y: 1, z: 2 } as const
 /** A `big` scene's room: reach, bones and surface. */
 const BIG = { reach: 8, bones: 128, surface: 800 }
 /** A `huge` scene's room. */
@@ -890,7 +948,7 @@ const keysIn = (p: unknown): Record<string, unknown>[] => {
   if (typeof p !== 'object' || p === null) return []
   const q = p as Record<string, unknown>
   if (q.kind === 'key') return [q]
-  return [q.top, q.side, q.under, q.below, q.above].flatMap(keysIn)
+  return [q.top, q.side, q.under, q.below, q.above, q.paint].flatMap(keysIn)
 }
 const show = (v: unknown) => (typeof v === 'string' ? `'${v.slice(0, 40)}'` : typeof v === 'number' || typeof v === 'boolean' ? String(v) : v === undefined ? 'nothing' : `a ${Array.isArray(v) ? 'list' : typeof v}`)
 /** Half the size of a sound shape's box, near enough: for adding up how much surface a scene has. */
@@ -1340,6 +1398,21 @@ export function checkScene(doc: unknown): string[] {
         opt(p.streaks, `${at}.streaks`, 0, 1); opt(p.every, `${at}.every`, 0.05, REACH); opt(p.long, `${at}.long`, 0.01, REACH)
         opt(p.mottle, `${at}.mottle`, 0, 1); opt(p.size, `${at}.size`, 0.01, REACH); opt(p.damp, `${at}.damp`, -REACH, REACH); opt(p.seed, `${at}.seed`, 0, 1e9)
         break
+      case 'decal': {
+        paint(p.paint, `${at}.paint`, depth + 1); axis(p.on, `${at}.on`); vec(p.at, `${at}.at`, -REACH, REACH, 3); num(p.size, `${at}.size`, 0.01, REACH)
+        if (p.side !== undefined && p.side !== 1 && p.side !== -1) bad(`${at}.side`, 'must be 1 or -1')
+        opt(p.depth, `${at}.depth`, 0.001, REACH)
+        if (!obj(p.colors) || !Object.keys(p.colors).length || Object.keys(p.colors).length > 15) bad(`${at}.colors`, 'must map 1 to 15 letters to colors')
+        else for (const [k, c] of Object.entries(p.colors)) { if ([...k].length !== 1) bad(`${at}.colors`, `${show(k)} is not one letter`); hex(c, `${at}.colors.${k}`) }
+        const rows = p.rows
+        if (!Array.isArray(rows) || !rows.length || rows.length > DECAL_MOST || rows.some((r) => typeof r !== 'string')) bad(`${at}.rows`, `must be 1 to ${DECAL_MOST} rows of letters, top row first`)
+        else {
+          const wide = [...(rows[0] as string)].length
+          if (!wide || wide > DECAL_MOST) bad(`${at}.rows[0]`, `must be 1 to ${DECAL_MOST} letters`)
+          rows.forEach((r, j) => { if ([...(r as string)].length !== wide) bad(`${at}.rows[${j}]`, `must be ${wide} letters, as the first row is`) })
+        }
+        break
+      }
       default: bad(`${at}.kind`, `${show(p.kind)} is not a paint (${PAINT_KINDS.join(', ')})`)
     }
   }
@@ -1479,6 +1552,13 @@ export function checkScene(doc: unknown): string[] {
       litWhen(l.lit, `${at}.lit`)
       during(l.during, `${at}.during`)
       if (l.clear !== undefined) num(l.clear, `${at}.clear`, 0.01, 1)
+      if (l.cone !== undefined) {
+        if (!obj(l.cone)) bad(`${at}.cone`, 'must be an object')
+        else {
+          if (vec(l.cone.toward, `${at}.cone.toward`) && Math.hypot(...(l.cone.toward as number[])) < 1e-6) bad(`${at}.cone.toward`, 'must point some way')
+          num(l.cone.angle, `${at}.cone.angle`, 5, 85); opt(l.cone.soft, `${at}.cone.soft`, 0, 1); opt(l.cone.air, `${at}.cone.air`, 0, 4)
+        }
+      }
       if (l.fire !== undefined && (typeof l.fire !== 'number' || !Number.isInteger(l.fire) || l.fire < 0 || !Array.isArray(doc.fires) || l.fire >= doc.fires.length)) bad(`${at}.fire`, 'must be the number of one of the scene\'s fires (0 is the first)')
       if (l.bone !== undefined) {
         if (typeof l.bone !== 'string' || !(Array.isArray(doc.bones) && (doc.bones as BoneDoc[]).some((b) => b.name === l.bone))) bad(`${at}.bone`, `${show(l.bone)} is not one of the scene's bones`)
@@ -1596,6 +1676,11 @@ export function checkScene(doc: unknown): string[] {
       if (w.caustics !== undefined && w.caustics !== true) {
         if (!obj(w.caustics)) bad('water.caustics', 'must be true or an object')
         else { opt(w.caustics.strength, 'water.caustics.strength', 0, 3); opt(w.caustics.reach, 'water.caustics.reach', 0.1, 2) }
+      }
+      opt(w.shore, 'water.shore', 0, 0.2)
+      if (w.mirror !== undefined) {
+        if (!obj(w.mirror)) bad('water.mirror', 'must be an object')
+        else { opt(w.mirror.strength, 'water.mirror.strength', 0.2, 8); opt(w.mirror.reach, 'water.mirror.reach', 1, 4) }
       }
       if (w.swells !== undefined) {
         if (!Array.isArray(w.swells) || w.swells.length > 4) bad('water.swells', 'must be a list of at most 4')
@@ -1912,6 +1997,13 @@ function toPaint(p: PaintDoc, cell: number, letterAt?: (p: Vec3, n: Vec3) => str
       const near = toPaint(p.near, cell, letterAt, pieceAt), far = toPaint(p.far, cell, letterAt, pieceAt), sh = toShape(p.shape, 0)
       return (q, n) => (sh.sdf(q[0], p.at ?? q[1], q[2]) < p.within ? near : far)(q, n)
     }
+    case 'decal': {
+      const under = toPaint(p.paint, cell, letterAt, pieceAt), g = decalGrid(p), cs = g.colors.map(unit)
+      return (q, n) => {
+        const k = decalPixel(p, g.wide, g.high, q, n), c = k < 0 ? 0 : g.cells[k]
+        return c ? cs[c - 1] : under(q, n)
+      }
+    }
     case 'weathered': {
       const under = toPaint(p.paint, cell, letterAt, pieceAt), stain = unit(p.stain)
       return (q, n) => {
@@ -2034,7 +2126,7 @@ export interface CompiledScene {
    * sail, a boat on the water, a walker), with the index of the bone that carries it (0 for the land or the water), so
    * the snow lying there can ride that bone (snowCover.ts `followSnow`). In the rest pose.
    */
-  lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number }
+  lying(x: number, z: number, top: number, bottom: number): { y: number; bone: number; under?: number }
   /** The scene's water, if it has any, with its defaults filled in: what `SceneWater` plays. */
   water?: WaterPlan
   /** The scene's fires, with their defaults filled in: what `SceneFire` plays. */
@@ -2099,6 +2191,8 @@ export interface WaterPlan {
   wet(x: number, z: number): boolean
   /** Whether something stands out of the water at a dry point (a rock, a bank, a post), rather than there being no ground at all (past the edge of a scene's sea). Measured each time, as `wet` is. */
   stands(x: number, z: number): boolean
+  /** How deep the water is at a point, in scene units (0 where there is none). Measured each time, as `wet` is: ice asks it (`ice.ts`). */
+  depth?(x: number, z: number): number
   /** Every raindrop that lands on the water in one loop: where, and how many seconds into the loop. */
   drops: WaterDrop[]
   /** What moves through the surface: a ball of radius `r` round the rest point `at`, riding the bone at index `bone`, moving water `draft` deep where it crosses. */
@@ -2111,6 +2205,10 @@ export interface WaterPlan {
   foam: number
   /** How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is. */
   caustics?: { strength?: number; reach?: number }
+  /** How deep the water is where the pixel renderer lays foam along its banks (`WaterDoc.shore`), when the scene says. */
+  shore?: number
+  /** How much more than a pond the pixel renderer mirrors, and how much further it looks (`WaterDoc.mirror`), when the scene says. */
+  mirror?: { strength: number; reach: number }
   /** Where the pool is molten rock (`SceneDoc.lava`): how it turns over, cools and bubbles. */
   lava?: LavaPlan
   /** Where the pool is a potion (`SceneDoc.potion`): how it is stirred, marbles and bubbles. */
@@ -2308,6 +2406,8 @@ function planWater(w: WaterDoc, box: { x0: number; x1: number; z0: number; z1: n
     floats: (w.floats ?? []).map((f) => ({ bone: bones.findIndex((k) => k.name === f.bone), at: f.at, size: f.size })),
     foam: w.foam ?? 0,
     ...(w.caustics ? { caustics: w.caustics === true ? {} : { ...w.caustics } } : {}),
+    ...(w.shore !== undefined ? { shore: w.shore } : {}),
+    ...(w.mirror ? { mirror: { strength: w.mirror.strength ?? 1, reach: w.mirror.reach ?? 1 } } : {}),
   }
 }
 
@@ -2512,7 +2612,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
   for (const m of moves) if (m.kind === 'pulse' || (m.kind === 'drift' && m.grow)) swelling.add(m.bone)
   // what floats rides the water, so it is no ground under it
   for (const f of doc.water?.floats ?? []) moved.add(f.bone)
-  for (const b of doc.bones ?? []) if (b.parent && moved.has(b.parent)) moved.add(b.name)
+  // what only visits (a `pass` kept to part of the loop: a car that drives through) gathers no snow: it is not there to
+  // be snowed on for most of the loop, and where it waits at rest the ground under it is as white as the rest
+  const visiting = new Set<string>()
+  for (const m of moves) if (m.kind === 'pass' && m.during) visiting.add(m.bone)
+  for (const b of doc.bones ?? []) {
+    if (b.parent && moved.has(b.parent)) moved.add(b.name)
+    if (b.parent && visiting.has(b.parent)) visiting.add(b.name)
+  }
   // a part written somewhere else and set down here (PartDoc.placed): its shape and paint are read where it was written
   const placers = doc.parts.map((p) => (p.placed ? placer(p.placed.foot, p.placed) : undefined))
   const solidShapes = (thin: number) => {
@@ -2524,7 +2631,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const sh = t ? placedShape(toShape(p.shape, thin / t.size), t) : toShape(p.shape, thin, (x, z) => groundUnder(still, x, z, 4, -1))
       out.push(sh)
       if (!p.glow && !(p.bone && moved.has(p.bone))) still.push(sh)
-      if (!p.glow && !p.bone?.startsWith('~') && !(p.bone && swelling.has(p.bone))) { lie.push(sh); lieBone.push(p.bone ? bones.findIndex((b) => b.name === p.bone) : 0) }
+      if (!p.glow && !p.bone?.startsWith('~') && !(p.bone && (swelling.has(p.bone) || visiting.has(p.bone)))) { lie.push(sh); lieBone.push(p.bone ? bones.findIndex((b) => b.name === p.bone) : 0) }
     }
     return { out, still, lie, lieBone }
   }
@@ -2548,6 +2655,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
     // nothing between the sky and the water there: the water is what it lands on
     return pond && g < pond.level && wetAt(x, z) ? pond.level : g
   }
+  const movedBone = bones.map((b) => moved.has(b.name))
   /** Like `groundAt`, but over moving parts too, and with the bone that carries what is met (0 for the land or water). */
   const lyingAt = (x: number, z: number, top: number, bottom: number) => {
     const { lie, lieBone } = (solid ??= solidShapes(0.02))
@@ -2561,10 +2669,17 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       const d = sh.sdf(x, y, z)
       if (d < best) { best = d; bone = lieBone[k] }
     }
-    return { y, bone: Math.max(0, bone) }
+    bone = Math.max(0, bone)
+    // on something that moves about, the still ground under it takes snow too (it is bare there once the thing has gone)
+    if (bone > 0 && movedBone[bone]) {
+      const under = groundAt(x, z, top, bottom)
+      if (under > bottom && under < y - 1e-6) return { y, bone, under }
+    }
+    return { y, bone }
   }
   const specks = planSpecks(doc.air, doc.loop, under ?? groundAt, under ? level : pond?.level)
   const water = pond && pondBox ? planWater(pond, pondBox, doc, specks, bones, wetAt, standsAt) : undefined
+  if (water && pond) water.depth = (x, z) => { const bed = bedAt(x, z); return bed > -SMALL_REACH * 2 + 1e-6 ? Math.max(0, pond.level - bed) : 0 }
   if (water && doc.lava) water.lava = planLava(doc.lava, pondBox!)
   else if (water && doc.potion && !doc.water) water.potion = planPotion(doc.potion)
   const banks = doc.air?.mist ?? []
@@ -2620,7 +2735,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       paint: paintOf(p), back: placers[i]?.same === false ? placers[i]!.back : undefined, backDir: placers[i]?.same === false ? placers[i]!.backDir : undefined,
       dressed: !!(p.ink || (doc.cover && !p.bare && !p.glow)), ramp: p.ramp, keeps: !!(p.keeps && !p.lit),
       near: (() => {
-        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : undefined
+        const first = (q: PaintDoc): Extract<PaintDoc, { kind: 'near' }> | undefined => typeof q === 'string' ? undefined : q.kind === 'near' ? q : q.kind === 'faces' ? first(q.side) ?? (q.top === undefined ? undefined : first(q.top)) ?? (q.under === undefined ? undefined : first(q.under)) : q.kind === 'split' ? first(q.below) ?? first(q.above) : q.kind === 'weathered' || q.kind === 'decal' ? first(q.paint) : undefined
         const n = first(paintOf(p))
         if (!n) return undefined
         let sh: Shape | undefined
@@ -2798,7 +2913,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       if (!carriers.some((k) => k >= 0)) return out
       carrier ??= new Skeleton(bones)
       compiled.pose(carrier, t)
-      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position) }))
+      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position), ...(l.cone ? { cone: { ...l.cone, toward: turnedBy(carrier!.matrix, carriers[i], l.cone.toward) } } : {}) }))
     },
   }
   return compiled
@@ -2808,6 +2923,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
 export function carried(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
   const o = b * 16
   return [m[o] * x + m[o + 4] * y + m[o + 8] * z + m[o + 12], m[o + 1] * x + m[o + 5] * y + m[o + 9] * z + m[o + 13], m[o + 2] * x + m[o + 6] * y + m[o + 10] * z + m[o + 14]]
+}
+
+/** A direction in the rest pose as bone `b`'s skin matrix turns it, of length 1 (a cone of light a bone carries). */
+export function turnedBy(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
+  const o = b * 16
+  const v: Vec3 = [m[o] * x + m[o + 4] * y + m[o + 8] * z, m[o + 1] * x + m[o + 5] * y + m[o + 9] * z, m[o + 2] * x + m[o + 6] * y + m[o + 10] * z]
+  const l = Math.hypot(v[0], v[1], v[2])
+  return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : [x, y, z]
 }
 
 /** How bright a flickering light is `u` of the way through the loop, beside its own strength: two flickers out of step, so it doesn't beat like a clock, but still loops. */
@@ -2820,8 +2943,17 @@ export function lightsAt(lights: readonly LightDoc[], u: number): PointLight[] {
     const on = l.during ? sprouted(duringAt(u, l.during) % 1, 0.2, 0.2) : 1
     const k = on * l.strength * flickerAt(l.flicker, u)
     const a = l.circle ? (u * l.circle.times + (l.circle.phase ?? 0)) * TAU : 0, r = l.circle?.r ?? 0
-    return { position: [l.at[0] + Math.cos(a) * r, l.at[1], l.at[2] - Math.sin(a) * r], color: [linear(c[0]) * k, linear(c[1]) * k, linear(c[2]) * k], range: l.range }
+    return { position: [l.at[0] + Math.cos(a) * r, l.at[1], l.at[2] - Math.sin(a) * r], color: [linear(c[0]) * k, linear(c[1]) * k, linear(c[2]) * k], range: l.range, ...(l.cone ? { cone: coneOf(l.cone) } : {}) }
   })
+}
+
+/** How much of a cone's angle its light fades over, and how much of it the air shows, where a description leaves them out. */
+export const CONE_SOFT = 0.35, CONE_AIR = 1
+
+/** A description's cone as a light carries it: its way made of length 1, and what was left out filled in. */
+export function coneOf(c: NonNullable<LightDoc['cone']>): LightCone {
+  const l = Math.hypot(c.toward[0], c.toward[1], c.toward[2]) || 1
+  return { toward: [c.toward[0] / l, c.toward[1] / l, c.toward[2] / l], angle: c.angle, soft: c.soft ?? CONE_SOFT, air: c.air ?? CONE_AIR }
 }
 
 // --- Lamps that come on when it is dark

@@ -85,6 +85,7 @@ export function composeScene(project: SceneProject, find: (id: string) => PropDo
         ...(fire !== undefined && firesFrom + fire < MAX_FIRES ? { fire: firesFrom + fire } : {}),
         ...(l.clear !== undefined ? { clear: l.clear * t.size } : {}),
         ...(l.circle ? { circle: { ...l.circle, r: l.circle.r * t.size } } : {}),
+        ...(l.cone ? { cone: { ...l.cone, toward: t.dir(l.cone.toward) } } : {}),
         ...(lampsAlways(placed) && l.lit === 'dark' ? { lit: 'always' as const } : {}),
       })
     }

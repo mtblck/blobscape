@@ -34,6 +34,7 @@ import { CORNUCOPIA_MADE } from './cornucopia.ts'
 import { LIVING_ROOM_MADE } from './livingroom.ts'
 import { MAKER_MADE } from './maker.ts'
 import { CANAL_MADE } from './canal.ts'
+import { STREET_MADE } from './street.ts'
 
 export type { MadeProp } from './garden.ts'
 
@@ -89,6 +90,7 @@ export const MADE: MadeProp[] = [
   ...LIVING_ROOM_MADE,
   ...MAKER_MADE,
   ...CANAL_MADE,
+  ...STREET_MADE,
 ]
 
 const BY_ID = new Map(MADE.map((m) => [m.id, m]))

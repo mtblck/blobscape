@@ -24,7 +24,7 @@ export const CARD = [320, 240]
 
 /** When in its loop a card is drawn, as a share of it: a tenth in, unless the thing is only there later. */
 // the cornucopia's visitors are drawn halfway in, where they stand as written (a visit's `go` bone is at rest a quarter of the way through it)
-export const MOMENT = { 'white-witch-sparks': 0.5, 'visiting-squirrel': 0.09, 'visiting-cardinal': 0.41, 'visiting-fox': 0.73 }
+export const MOMENT = { 'white-witch-sparks': 0.5, 'passing-wagon': 0.4, 'visiting-squirrel': 0.09, 'visiting-cardinal': 0.41, 'visiting-fox': 0.73 }
 export const momentOf = (id) => MOMENT[id] ?? 0.1
 
 /** A prop's description with the view on it alone: its box in the middle, from a little above and to the side. */

@@ -185,6 +185,11 @@ A part's `paint` is a color or a pattern. Patterns nest.
   `icicles`, `shell`, `land`, `butte`, `hoodoo`, `arch`, `mud`, `pebbles`, `frost`): each piece takes one of `colors`
   and the joints take `line`. `ordered` takes the colors in turn.
 - `key`: for a `blocks` shape only, a color for every letter its rows use.
+- `weathered` (years of weather over another `paint`: `stain` in streaks under ledges, blotches, and solid below
+  `damp`) and `decal` (a small picture over another `paint`, a letter a pixel: `rows` from the top down, `colors` for
+  up to 15 letters, any other letter clear; thrown along the axis `on` onto faces turned toward it, or away with
+  `side: -1`; `at` its middle, `size` its height, `depth` its reach either side). A sign, a poster, a door number.
+  Give each letter a pixel or more on screen: `size` over its rows about 0.013 at a scene's own view.
 
 Every pattern lists 1 to 8 colors (`bands`, `speckle` and `patches` need at least 2; `waves` exactly 3). Sizes are in
 scene units; a line or a stripe is never drawn thinner than a grid cell.
@@ -198,6 +203,7 @@ const paints: PaintDoc[] = [
   { kind: 'faces', top: { kind: 'clumps', size: 0.3, base: '#2c5a38', colors: ['#4a8048'] }, side: '#4a3020' },
   { kind: 'split', axis: 'y', at: 0.1, below: '#4a3020', above: { kind: 'speckle', size: 0.04, colors: ['#4a8048', '#2c5a38'] } },
   { kind: 'near', shape: { kind: 'sweep', path: [[-1, 0, 0], [1, 0, 0.3]], r: 0.1 }, within: 0, at: 0, near: '#6e4a2e', far: '#2c5a38' },
+  { kind: 'decal', on: 'z', at: [0, 0.8, 0.2], size: 0.1, colors: { w: '#f4ecd0' }, rows: ['w.w.www', 'www..w.', 'w.w.www'], paint: '#8f2d1c' },
 ]
 ```
 
@@ -266,7 +272,11 @@ const moves: MoveDoc[] = [
 `flicker` (`by` a share, a whole number of `times`), go round a `circle`, ride a `bone`, shine only `during` part of
 the loop, or follow a fire (`fire: 0` names the first of `fires`). A light that stays put can cast baked
 `shadows: true`; `clear` is the open room round it that never shades it (0.15 left out; smaller inside a lantern's
-box). A light a bone carries cannot have `shadows`.
+box). A light a bone carries cannot have `shadows`. A light with `cone: { toward, angle, soft?, air? }` shines one way only (a
+street lamp, a headlight): `toward` is the way its middle points, `angle` the degrees from its middle to its edge (5 to
+85), `soft` the outer share the light fades over (0.35 left out), `air` how much the air in the cone shows of it (1
+left out, 0 for none). The pixel renderer draws the cone, on surfaces and in the air; the blob renderer lights all
+round.
 
 Say when everything that gives light is lit, with `lit`:
 
@@ -294,6 +304,8 @@ const lamp: LightDoc = { at: [0.3, 0.5, 0.3], color: '#ffd166', strength: 1.5, r
 ```
 
 `laid: true` cuts a part's face whole over what it lies on (a pane on its frame), so an unlit window leaves no hole.
+A glowing part laid flush on another without it can lose the shared face and vanish: mark it `laid` or stand it
+0.01 or more proud.
 Where it is never day (a cave, a room), still write `lit: 'dark'` and set the scene's `lamps: 'always'`.
 
 ## Glass
@@ -321,6 +333,8 @@ most one pool: `water`, `lava` or `potion`.
   must be at least 4 cells each way and at most 40,000 cells. `bodies` (at most 12) push water aside as their bone
   moves, `floats` (at most 12) ride the surface on their bone, `swells` (at most 4) roll in from the open sea, `foam`
   (0 to 4) gathers where waves strike. Rain specks with `land` ring it where they come down.
+  Water freezes by itself under snow (ice grows in from the banks, shallow water first; snow then lies on it;
+  a warm light keeps a hole open), so write nothing for it.
 - `lava`: the same box as water, run slow and thick: rock wells up at `vents` (1 to 6), cools to a crust and bubbles.
 - `potion`: a round pool `{ at: [x, z], r, level }` that is stirred and bubbles. A prop may carry one.
 - `fires` (at most 10): `{ at, r }`, the middle and radius of the bed of fuel; `height` (from `r` to 12 `r`), `sparks`
@@ -347,8 +361,9 @@ const firelight: LightDoc = { at: [0.9, 0.3, -0.6], color: '#f59a2a', strength: 
 - `shafts` (at most 6): beams `{ from, to, r, color }` that light what they land on; `seen` shows them in the air.
 - `windows` (at most 4): openings the sun comes in through, `{ at, half: [w, h], facing: 'x' | 'z', color }`; the
   beams are worked out for the sun of the moment.
-- `specks` (at most 8 swarms, 300 specks in all): `dust`, `embers`, `rain`, `snow`, `leaves`, `fireflies` or
-  `bubbles` in the box `from` to `to`, 1 to 4 `colors`. Rain, snow and leaves can `land` and be blown by `wind`
+- `specks` (at most 8 swarms, 300 specks in all): `dust`, `embers`, `rain`, `snow`, `leaves`, `fireflies`,
+  `bubbles` or `smoke` in the box `from` to `to`, 1 to 4 `colors`, an optional `size`. Smoke is solid puffs that
+  swell to about twice their `size` as they climb: for steam keep `size` at 0.008 or under and the count high. Rain, snow and leaves can `land` and be blown by `wind`
   ([x, z]); only rain takes `long`, only leaves `shaken`.
 
 ```ts
@@ -600,6 +615,14 @@ passes `checkScene` with nothing outside a prop.
    a clear lightest and darkest place, did shade snap to the wrong hue, does what should move, move?
 8. **Change one thing at a time,** and run the checks again. When stuck on the look, write two or three different
    takes on the weak part and keep the best.
+9. **Give it a detail pass,** once it reads and not before. Look at it close and ask of each quarter of the picture
+   whether it would hold up alone. No big surface stays one flat color: the pixel renderer works paint out a pixel at
+   a time, so a pattern (`bricks`, `boards`, `speckle`, `clumps`, `weathered` over any of them) costs nothing and
+   stays sharp; size it at three to eight pixels a piece. Scatter small things in loose bunches, each a little
+   different in size, turn and color, and give them small motion (`rustle`, a `sway` with `wind`, `smoke` specks).
+   More parts hardly change what a scene costs to draw: that goes with its surface area over the spacing squared
+   (about 420,000 surfels is what a phone has held, 2,000,000 a laptop). To spend less, cut big plain surfaces
+   coarser with `grid` or `focus`; never take detail out.
 
 ### Review checks
 

@@ -174,6 +174,23 @@ export interface PointLight {
   range: number
   /** Whether it casts shadows (`shadow.ts`): blobs between a blob and the light take some of it. Off unless set. */
   shadow?: boolean
+  /**
+   * It shines one way only, as a street lamp or a headlight does (`LightCone`). The pixel renderer lights only what
+   * is inside the cone and draws the light in the air there; `SplatWorld` takes no notice and lights all round.
+   */
+  cone?: LightCone
+}
+
+/** The cone a light shines in (`PointLight.cone`): its tip is at the light. */
+export interface LightCone {
+  /** The way down its middle, of length 1. */
+  toward: [number, number, number]
+  /** From its middle to its edge, in degrees (under 90). */
+  angle: number
+  /** How much of that angle, from the edge inward, the light fades over: 0 a hard edge, 1 fading all the way from the middle. */
+  soft: number
+  /** How much of its light the air in the cone shows: 0 none (only surfaces are lit), 1 a lamp on a damp night. */
+  air: number
 }
 
 /**

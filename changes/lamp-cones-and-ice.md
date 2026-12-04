@@ -1,0 +1,1 @@
+Diorama and Scene Creator: a lamp can throw a cone of light you can see in the air (the back street's lamp and the wagon's headlights do), snow lying on something that moves now stays on it, and water freezes when it snows: ice grows in from the banks, shallow water first, and snow piles up on it, then it thaws when the snow stops.

@@ -50,3 +50,50 @@ test('given no bones, snow lies on one still bone as before', () => {
   assert.equal(c.skeleton.count, 1)
   for (let k = 0; k < c.blobs.count; k++) if (c.skin.joints[k * 4] !== 0) assert.fail(`blob ${k}`)
 })
+
+test('the blobs one bone carries lie together in the layer, and a thing that moves about has snow on the ground under it too', () => {
+  // the slab moves about over the floor: snow on it, and on the floor under where it rests
+  const c = makeSnowCover((x) => (x > 0.1 ? { y: 0.2, bone: 1, under: 0 } : { y: 0, bone: 0 }), { x: 0, z: 0, radius: 1, top: 2, bottom: -1, spacing: 0.05, bones })
+  const plain = cover()
+  let last = 0, under = 0, onSlab = 0
+  for (let k = 0; k < c.blobs.count; k++) {
+    const b = c.skin.joints[k * 4]
+    assert.ok(b >= last, 'sorted by bone')
+    last = b
+    if (b === 1) onSlab++
+    else if (c.at[k * 3] > 0.2) { under++; assert.ok(Math.abs(c.at[k * 3 + 1]) < 1e-9) }
+  }
+  assert.ok(onSlab > 100 && under > onSlab * 0.8, `${onSlab} on the slab, ${under} under it`)
+  assert.ok(c.blobs.count > plain.blobs.count + under * 0.9)
+})
+
+test('snow lies on water only where it has frozen, and goes again as it thaws', () => {
+  // land for x < 0, a pond for x >= 0: its cells are numbered by columns of 0.1 along x
+  const cell = (x: number) => (x >= 0 ? Math.min(9, Math.floor(x / 0.1)) : -1)
+  const c = makeSnowCover(() => 0, { x: 0, z: 0, radius: 1, top: 2, bottom: -1, spacing: 0.05, water: (x) => cell(x) })
+  assert.ok(c.over, 'the cover knows which blobs are over water')
+  const lying = (wet: boolean, from = -1) => { let n = 0; for (let k = 0; k < c.blobs.count; k++) if ((c.over![k] >= 0) === wet && c.over![k] >= from && c.blobs.scale[k * 3] > 1e-6) n++; return n }
+  const ice = { ice: new Float32Array(10), version: 0 }
+  // open water takes no snow, with no ice field or an empty one; the land is covered all the same
+  pileSnow(c, 1)
+  assert.ok(lying(false) > 300, `${lying(false)} on land`)
+  assert.equal(lying(true), 0)
+  pileSnow(c, 1, ice)
+  assert.equal(lying(true), 0)
+  // the three cells by the bank freeze: snow lies there and nowhere further out; slush takes none
+  ice.ice.set([1, 1, 1, 0.5]); ice.version++
+  assert.ok(pileSnow(c, 1, ice), 'a change in the ice alone lays the snow again')
+  const near = lying(true)
+  assert.ok(near > 50, `${near} on the ice`)
+  assert.equal(lying(true, 3), 0, 'none on slush or open water')
+  // frozen over: everywhere
+  ice.ice.fill(1); ice.version++
+  pileSnow(c, 1, ice)
+  assert.ok(lying(true) > near * 2.5)
+  // thawed: gone from the water, still on the land
+  ice.ice.fill(0); ice.version++
+  pileSnow(c, 1, ice)
+  assert.equal(lying(true), 0)
+  assert.ok(lying(false) > 300)
+  assert.ok(!pileSnow(c, 1, ice), 'nothing to do when neither the depth nor the ice changed')
+})
