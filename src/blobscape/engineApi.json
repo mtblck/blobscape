@@ -4167,6 +4167,18 @@
        "optional": true,
        "type": "true | { strength?: number; reach?: number }",
        "doc": "Caustics (caustics.ts, a shared recipe): the light the scene's lamps throw off the moving water onto what stands\nround it, a net of bright lines that moves with the ripples on walls, posts and the underside of a bridge. `true`\nfor the usual, or `strength` (0 to 3, 1 when left out) times as bright and `reach` (0.1 to 2, 0.7 when left out)\nhow far above the water and out past it blobs take it. Only lamps over the water throw any; drawn on the blobs'\nown colors, so every style but Blocks shows it."
+      },
+      {
+       "name": "shore",
+       "optional": true,
+       "type": "number",
+       "doc": "How deep the water is where the pixel renderer lays pale foam along its banks, in the scene's units: 0 to 0.2. Left\nout, the stage's own (a pond's shore). 0 for a puddle, which is shallow all over and would be all foam."
+      },
+      {
+       "name": "mirror",
+       "optional": true,
+       "type": "{ strength?: number; reach?: number }",
+       "doc": "How the pixel renderer mirrors what stands over the water: `strength` times as much as a pond does (0.2 to 8, 1\nwhen left out; a film of rain on a road mirrors a sign far more than a pond seen from above), and looking `reach`\ntimes as far along the mirrored line for something to mirror (1 to 4, 1 when left out; further costs more looks a pixel)."
       }
      ]
     },
@@ -5290,6 +5302,18 @@
        "optional": true,
        "type": "{ strength?: number; reach?: number }",
        "doc": "How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is."
+      },
+      {
+       "name": "shore",
+       "optional": true,
+       "type": "number",
+       "doc": "How deep the water is where the pixel renderer lays foam along its banks (`WaterDoc.shore`), when the scene says."
+      },
+      {
+       "name": "mirror",
+       "optional": true,
+       "type": "{ strength: number; reach: number }",
+       "doc": "How much more than a pond the pixel renderer mirrors, and how much further it looks (`WaterDoc.mirror`), when the scene says."
       },
       {
        "name": "lava",

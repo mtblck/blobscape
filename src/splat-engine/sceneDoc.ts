@@ -222,6 +222,17 @@ export interface WaterDoc {
    * own colors, so every style but Blocks shows it.
    */
   caustics?: true | { strength?: number; reach?: number }
+  /**
+   * How deep the water is where the pixel renderer lays pale foam along its banks, in the scene's units: 0 to 0.2. Left
+   * out, the stage's own (a pond's shore). 0 for a puddle, which is shallow all over and would be all foam.
+   */
+  shore?: number
+  /**
+   * How the pixel renderer mirrors what stands over the water: `strength` times as much as a pond does (0.2 to 8, 1
+   * when left out; a film of rain on a road mirrors a sign far more than a pond seen from above), and looking `reach`
+   * times as far along the mirrored line for something to mirror (1 to 4, 1 when left out; further costs more looks a pixel).
+   */
+  mirror?: { strength?: number; reach?: number }
 }
 
 /**
@@ -1597,6 +1608,11 @@ export function checkScene(doc: unknown): string[] {
         if (!obj(w.caustics)) bad('water.caustics', 'must be true or an object')
         else { opt(w.caustics.strength, 'water.caustics.strength', 0, 3); opt(w.caustics.reach, 'water.caustics.reach', 0.1, 2) }
       }
+      opt(w.shore, 'water.shore', 0, 0.2)
+      if (w.mirror !== undefined) {
+        if (!obj(w.mirror)) bad('water.mirror', 'must be an object')
+        else { opt(w.mirror.strength, 'water.mirror.strength', 0.2, 8); opt(w.mirror.reach, 'water.mirror.reach', 1, 4) }
+      }
       if (w.swells !== undefined) {
         if (!Array.isArray(w.swells) || w.swells.length > 4) bad('water.swells', 'must be a list of at most 4')
         else w.swells.forEach((v: unknown, i: number) => {
@@ -2111,6 +2127,10 @@ export interface WaterPlan {
   foam: number
   /** How the lamps' light thrown off the water is laid on what stands round it (`WaterDoc.caustics`), when it is. */
   caustics?: { strength?: number; reach?: number }
+  /** How deep the water is where the pixel renderer lays foam along its banks (`WaterDoc.shore`), when the scene says. */
+  shore?: number
+  /** How much more than a pond the pixel renderer mirrors, and how much further it looks (`WaterDoc.mirror`), when the scene says. */
+  mirror?: { strength: number; reach: number }
   /** Where the pool is molten rock (`SceneDoc.lava`): how it turns over, cools and bubbles. */
   lava?: LavaPlan
   /** Where the pool is a potion (`SceneDoc.potion`): how it is stirred, marbles and bubbles. */
@@ -2308,6 +2328,8 @@ function planWater(w: WaterDoc, box: { x0: number; x1: number; z0: number; z1: n
     floats: (w.floats ?? []).map((f) => ({ bone: bones.findIndex((k) => k.name === f.bone), at: f.at, size: f.size })),
     foam: w.foam ?? 0,
     ...(w.caustics ? { caustics: w.caustics === true ? {} : { ...w.caustics } } : {}),
+    ...(w.shore !== undefined ? { shore: w.shore } : {}),
+    ...(w.mirror ? { mirror: { strength: w.mirror.strength ?? 1, reach: w.mirror.reach ?? 1 } } : {}),
   }
 }
 

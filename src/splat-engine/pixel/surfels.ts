@@ -236,6 +236,10 @@ export interface WaterInfo {
   bodies: { bone: number; at: [number, number, number]; r: number }[]
   /** The lamps' light thrown back off the ripples onto what stands round the water (`WaterDoc.caustics`): how strong, and how far from the water it reaches. Left out, none. */
   glints?: { strength: number; reach: number }
+  /** How deep the water is where foam lies along its banks (`WaterDoc.shore`), in place of the look's own. Left out, the look's. */
+  shore?: number
+  /** How many times the look's mirror the surface mirrors, and how many times as far it looks along the mirrored line (`WaterDoc.mirror`). Left out, 1 and 1. */
+  mirror?: { strength: number; reach: number }
   /**
    * Where the pool is not water but lava or a potion (`WaterPlan.lava`, `WaterPlan.potion`): its surface is drawn opaque,
    * a pixel at a time, from the field handed in each frame (a lava's glow a cell, or a potion's dye, froth and swell),

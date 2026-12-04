@@ -1465,7 +1465,7 @@ float foamNoise(vec2 p) {
   return mix(mix(foamHash(i), foamHash(i + vec2(1., 0.)), f.x), mix(foamHash(i + vec2(0., 1.)), foamHash(i + vec2(1., 1.)), f.x), f.y);
 }
 uniform vec3 uRight, uUp, uFwd, uOrigin, uSunWay, uSunColor, uBody, uSkyUp, uSkyLow;
-uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uFoam, uTime;
+uniform float uUnit, uDepth, uWaterLevel, uWaterFloor, uRipple, uRefract, uMurk, uMirror, uMirrorReach, uFoam, uTime;
 uniform vec2 uHalf, uWaterCells;
 ${VIEW_GLSL}
 uniform vec4 uWaterGrid;
@@ -1597,7 +1597,10 @@ void main() {
   // the mirror: a walk from the surface along the mirrored line, looking for something drawn that stands in it
   vec3 r = reflect(look, n);
   vec3 seen = mix(uSkyLow, uSkyUp, clamp(r.y, 0., 1.));
-  for (int i = 1; i <= 40; i++) {
+  // (40 looks, or as many times that as the scene's water asks to look further: WaterInfo.mirror.reach)
+  int looks = int(40. * uMirrorReach + 0.5);
+  for (int i = 1; i <= 160; i++) {
+    if (i > looks) break;
     vec3 v = viewOf(at + r * (float(i) * 2.5 * px), uUnit);
     ivec2 q = ivec2(floor(v.xy + uHalf));
     if (q.x < 0 || q.y < 0 || q.x > most.x || q.y > most.y || (uPersp > 0. && v.z < -uUnit / uPersp)) break;
@@ -3010,8 +3013,10 @@ export class SurfelView {
       gl.uniform1f(this.u(wp, 'uRipple'), this.simAt.length ? w.ripple : 1e-6)
       gl.uniform1f(this.u(wp, 'uRefract'), look.refract)
       gl.uniform1f(this.u(wp, 'uMurk'), look.murk)
-      gl.uniform1f(this.u(wp, 'uMirror'), look.mirror)
-      gl.uniform1f(this.u(wp, 'uFoam'), look.foam)
+      // a scene's water may say for itself how it mirrors and where its shore foam lies (a puddle: more, further, none)
+      gl.uniform1f(this.u(wp, 'uMirror'), look.mirror * (w.mirror?.strength ?? 1))
+      gl.uniform1f(this.u(wp, 'uMirrorReach'), w.mirror?.reach ?? 1)
+      gl.uniform1f(this.u(wp, 'uFoam'), w.shore ?? look.foam)
       gl.uniform1f(this.u(wp, 'uHasBase'), this.hasBase ? 1 : 0)
       gl.uniform3fv(this.u(wp, 'uBody'), w.body)
       gl.uniform3fv(this.u(wp, 'uSkyUp'), w.sky)

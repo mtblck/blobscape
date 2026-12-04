@@ -1,0 +1,1 @@
+Diorama: a new scene, the rainy back street at night: a pink neon sign over a doorway, a woman on a bench with her phone, a parked sedan, a street lamp, puddles that mirror the sign, and a wagon that drives through throwing spray. Its street and eighteen props are in Scene Creator's library.
