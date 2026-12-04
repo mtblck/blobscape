@@ -18,8 +18,9 @@ import type { WaxKnobs } from './lavalamp/wax.ts'
  * Lava Lamp on the pixel renderer (`?engine=new`): the base and cap cut crisp, the glass a hollow shell of real glass
  * tinted by the liquid and glowing low over the bulb, and the wax as a melt the stage marches a pixel at a time
  * (pixel/melt.ts): round to the pixel, hot at its core, glowing and lighting the liquid round it, with nothing cut again
- * as it moves. The wax is the same simulation as the page on the blob engine (LavaLamp.tsx, still the default), tuned
- * livelier (wax.ts `LIVELY`): more blobs up at once, drawn out further into teardrops and necks.
+ * as it moves. The wax is the same simulation as the page on the blob engine (LavaLamp.tsx, still the default), made
+ * to creep (wax.ts `VISCOUS`): slow and heavy, rising up the middle and coming down the glass, running together where
+ * blobs meet, drawn out into teardrops and necks.
  */
 
 declare global {

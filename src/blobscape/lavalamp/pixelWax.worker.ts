@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 /**
- * Runs the pixel renderer's lamp's wax (pixelLamp.ts `LampWax`, the lively tuning) off the main thread on the wall
+ * Runs the pixel renderer's lamp's wax (pixelLamp.ts `LampWax`, the creeping tuning) off the main thread on the wall
  * clock and posts it about thirty times a second as shapes for the stage's melt: nothing is cut, so a frame is small.
  */
 import { LampWax, type WaxShapes } from './pixelLamp.ts'

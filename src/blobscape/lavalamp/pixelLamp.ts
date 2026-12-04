@@ -9,7 +9,7 @@ import type { CompiledScene } from '../../splat-engine/sceneDoc.ts'
 import { MAX_MELT_SHAPES, MELT_FLOATS, MELT_RADII, cutPixelScene, type PixelLamp, type PixelMelt, type PixelScene } from '../../splat-engine/pixel/index.ts'
 import { GLASS_FLOOR, GLASS_HEIGHT, GLASS_THICK, LAMP_STYLES, VESSEL, glassRadius, type LampStyle, type WaxColor } from './lamp.ts'
 import { waxParts } from './surface.ts'
-import { LIVELY, Wax, radiiOf, type WaxKnobs } from './wax.ts'
+import { VISCOUS, Wax, radiiOf, type WaxKnobs } from './wax.ts'
 
 type Vec3 = [number, number, number]
 
@@ -152,11 +152,11 @@ export function lampLamps(style: LampStyle, heat: number, on: boolean, f: WaxSha
   return out
 }
 
-/** The lamp's wax as the pixel renderer's page runs it: the lively tuning, already `warm` seconds on, moved by the page's seconds. */
+/** The lamp's wax as the pixel renderer's page runs it: the creeping tuning (`VISCOUS`), already `warm` seconds on, moved by the page's seconds. */
 export class LampWax {
   readonly wax: Wax
   constructor(seed: number, knobs: WaxKnobs, warm: number) {
-    this.wax = new Wax(VESSEL, 0.12, seed, LIVELY)
+    this.wax = new Wax(VESSEL, 0.12, seed, VISCOUS)
     this.wax.knobs = { ...knobs }
     this.wax.run(warm)
   }

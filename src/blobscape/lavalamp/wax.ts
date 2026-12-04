@@ -16,6 +16,10 @@
  *   the film of liquid between them drains (`DRAIN_LEAST` to `DRAIN_MOST`), and they may part again before it has;
  *   once it has drained a bridge of wax opens between them and widens, and the smaller runs into the larger over a
  *   second or two (`RUN`). A blob that sinks onto the pool runs into it the same way.
+ * - Creeping (a tuning with `creep`, the pixel renderer's lamp, `creepWax`): nothing is pushed; every speed eases
+ *   toward the one buoyancy, the liquid's slow turning over and the necks give it. Warm wax keeps to the middle and
+ *   cooled wax drifts out to come down the glass; blobs that touch move as one and run together, and one rising past
+ *   one sinking slides by where there is room.
  *
  * Stepped at a fixed `WAX_TICK` with the rest of a frame carried, from a seed, so the same frames give the same wax.
  */
@@ -41,8 +45,8 @@ export const WAX_KNOBS: WaxKnobs = { heat: 1, pace: 1 }
 
 /**
  * How a lamp's wax is made to behave, beyond the sliders: each field left out is the old page's (the constants below).
- * `LIVELY` is the pixel renderer's lamp: more wax in smaller buds, slower to cool, drawn out further and slower to round
- * off again, so more blobs are up at once and their necks and teardrops show.
+ * `VISCOUS` is the pixel renderer's lamp: wax that creeps (`creep`) rather than being pushed, buds one after another,
+ * running together where blobs meet, drawn out into necks and teardrops.
  */
 export interface WaxTuning {
   /** The share of the vessel's volume that is wax. */
@@ -78,13 +82,29 @@ export interface WaxTuning {
   /** Seconds the film between two blobs pressed together takes to drain, between these. */
   drainLeast?: number
   drainMost?: number
+  /**
+   * Viscous creep (`creepWax`), when over 0: the seconds a blob takes to come round to the speed its buoyancy, the
+   * liquid and its neck give it. Nothing is pushed by a spring or kicked: every speed eases toward where it is going,
+   * no faster than `steepest`, so nothing jitters or bounces. Blobs that touch move as one and run together (a small
+   * one is swallowed sooner); two too big to join slide slowly past. Left out (0), the old pushing and pressing.
+   */
+  creep?: number
+  /** How fast the liquid turns over (up the middle over the bulb, down along the glass), in vessel heights a second at full heat; blobs are carried by it. */
+  flow?: number
+  /** The most a blob's speed changes in a second, in vessel heights a second, while it creeps. */
+  steepest?: number
 }
 
-/** The pixel renderer's lamp (`LavaLampNext`): five to eight blobs up, of varied sizes, drawn out into teardrops and necks. */
-export const LIVELY: WaxTuning = {
-  share: 0.14, budLeast: 0.03, budMost: 0.11, buds: 2, poolKeeps: 0.3, poolHeat: 0.13,
-  lift: 0.75, drag: 2.6, cool: 0.05, shapeBack: 0.55, shapeSpeed: 16, splitStretch: 2.3, splitShare: 0.07,
-  snap: 2.6, snapMore: 1.6, tieGive: 0.22, drainLeast: 1.2, drainMost: 4, mergeMost: 0.2,
+/**
+ * The pixel renderer's lamp (`LavaLampNext`): slow, heavy wax that creeps (`creep`). Buds of varied sizes rise up the
+ * middle on long necks, linger under the cap, cool and come down along the glass; two that touch flatten together and
+ * run into one, so three to six are up at a time and they never jam.
+ */
+export const VISCOUS: WaxTuning = {
+  share: 0.14, budLeast: 0.035, budMost: 0.13, buds: 1, poolKeeps: 0.3, poolHeat: 0.12,
+  lift: 0.42, drag: 2.6, cool: 0.06, shapeBack: 0.5, shapeSpeed: 16, splitStretch: 2.2, splitShare: 0.09,
+  snap: 2.6, snapMore: 1.6, tieGive: 0.22, drainLeast: 0.9, drainMost: 2, mergeMost: 0.45,
+  creep: 1.1, flow: 0.03, steepest: 0.12,
 }
 
 /** One blob of wax, free in the liquid. */
@@ -166,6 +186,29 @@ const TIE_PULL = 6, TIE_GIVE = 0.3
 /** How quickly a blob comes back to its own shape, and how much its speed draws it out. */
 const SHAPE_BACK = 1.4, SHAPE_SPEED = 5
 
+/** Creeping wax (a viscous tuning): the speed a neck draws a blob back at, a second per unit it is stretched past its rest. */
+const NECK_PULL = 1.2
+/** Creeping wax: two blobs too big to run together slide past each other at this speed, in vessel heights a second. */
+const SLIDE = 0.025
+/** Creeping wax: seconds two touching blobs take to come to one speed. */
+const TOUCH_EASE = 0.45
+/** Creeping wax: how far under the cap (a share of the height) a rising blob starts to slow; the glass is met in less. */
+const SOFT = 0.12
+/** Creeping wax: the two halves of a blob that necked in two do not run back together for this many seconds, and the back half is this much cooler, so it falls back as the front goes on. */
+const PARTED = 5, BACK_COOLER = 0.16
+/** Creeping wax: seconds a neck between two blobs lasts before it pinches off, and seconds a blob takes to come to rest against the cap or the glass. */
+const NECK_LIFE = 3, ARRIVE = 0.8
+/** Creeping wax: seconds between one bud and the next, at full heat: at least the first, up to the two together. */
+const BUD_GAP = 3, BUD_GAP_MORE = 5
+/** Creeping wax: how fast, in vessel heights a second at full heat, cooled wax drifts out to the glass and warm wax in to the middle. */
+const SIDEWAYS = 0.02
+/** Creeping wax: a blob holding more than this share of the wax necks in two by itself once it is this many seconds old. */
+const SHED = 0.3, SHED_AFTER = 4
+/** Creeping wax: one rising and one sinking (temperatures this far apart) slide past each other where their widths come to less than this many times the glass's radius. */
+const PASS_APART = 0.08, ROOM = 1.5
+/** Creeping wax: two too big to run together that have touched this many seconds and are both sinking run together after all. */
+const TOUCH_MOST = 6
+
 /** A tiny seeded random number generator. */
 export function rng(seed: number) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)
@@ -207,6 +250,8 @@ export class Wax {
   /** Seconds each pair of blobs pressed together has been touching (key `a:b`, a < b). */
   private readonly touching = new Map<string, number>()
   private carry = 0
+  /** Creeping wax: no bud swells out of the pool before this time. */
+  private budAfter = 0
   private next = 1
   private readonly random: () => number
   /** The behaviour it was made with: the constants above, with what a `WaxTuning` changed. */
@@ -217,7 +262,7 @@ export class Wax {
     this.t = {
       share: tuning.share ?? share, budLeast: BUD_LEAST, budMost: BUD_MOST, buds: 1, poolKeeps: POOL_KEEPS, poolHeat: POOL_HEAT, lift: LIFT, drag: DRAG, cool: COOL,
       shapeBack: SHAPE_BACK, shapeSpeed: SHAPE_SPEED, splitStretch: SPLIT_STRETCH, splitShare: SPLIT_SHARE, snap: 2.2, snapMore: 1.2, tieGive: TIE_GIVE,
-      drainLeast: DRAIN_LEAST, drainMost: DRAIN_MOST, mergeMost: MERGE_MOST, ...tuning,
+      drainLeast: DRAIN_LEAST, drainMost: DRAIN_MOST, mergeMost: MERGE_MOST, creep: 0, flow: 0, steepest: 0.12, ...tuning,
     }
     this.vessel = vessel
     this.total = volumeOf(vessel) * (tuning.share ?? share)
@@ -261,13 +306,15 @@ export class Wax {
     pool.temp = Math.min(0.95, pool.temp + dt * (T.poolHeat * heat * (1.2 - pool.temp) - POOL_COOL * (pool.temp - LIQUID_LOW)))
     // a bud swells out of it once it is hot enough and has wax to spare (one at a time, or as many as the tuning allows)
     const spare = pool.vol - this.total * T.poolKeeps
-    if (this.blobs.filter((b) => b.grow > 0).length < T.buds && pool.temp > BUD_AT && spare > this.total * T.budLeast) {
+    if (this.blobs.filter((b) => b.grow > 0).length < T.buds && pool.temp > BUD_AT && spare > this.total * T.budLeast && this.time >= this.budAfter) {
       const full = Math.min(spare, this.total * (T.budLeast + (T.budMost - T.budLeast) * r()))
       const vol = full * BUD_START, rad = radiusOf(vol), off = this.vessel.radius(0) * 0.4 * r(), a = r() * Math.PI * 2
       const b = this.add({ x: Math.cos(a) * off, y: pool.depth - rad * 0.2, z: Math.sin(a) * off, vx: 0, vy: 0, vz: 0, vol, temp: pool.temp + 0.12, stretch: 1, wobble: r() * 1000, age: 0, grow: full })
       this.ties.push({ a: b.id, b: -1, rest: 0, snap: radiusOf(full) * (T.snap + T.snapMore * r()), age: 0 })
       pool.vol -= vol
       pool.temp -= 0.1 + 0.08 * r()
+      // creeping, the pool gathers itself a while before the next bud, so they come one after another, not in a crowd
+      if (T.creep > 0) this.budAfter = this.time + (BUD_GAP + BUD_GAP_MORE * r()) / Math.max(0.3, heat)
     }
     // a bud is fed by the pool while it is still joined to it
     for (const b of this.blobs) {
@@ -277,6 +324,9 @@ export class Wax {
       if (!joined || want <= 0) { b.grow = 0; continue }
       b.vol += want; pool.vol -= want
     }
+    // the wax creeps (a viscous tuning), or is pushed, pressed and pulled as the old page's is
+    if (T.creep > 0) this.creepWax(dt)
+    else {
     // each blob: heat, lift, drag
     for (const b of this.blobs) {
       const rad = radiusOf(b.vol)
@@ -333,6 +383,7 @@ export class Wax {
         c.vx -= dx * f * wc; c.vy -= dy * f * wc; c.vz -= dz * f * wc
       } else { a.vx += dx * f * 0.5; a.vy += dy * f * 0.5; a.vz += dz * f * 0.5 }
     }
+    }
     // running together: the bridge widens, the smaller is drawn into the larger and its wax flows across
     for (const b of [...this.blobs]) {
       if (b.into === undefined) continue
@@ -384,11 +435,17 @@ export class Wax {
     }
     // a long blob necks in two along its way: two halves still joined by a neck that thins until it pinches off
     for (const b of [...this.blobs]) {
-      if (b.stretch < T.splitStretch || b.vol < this.total * T.splitShare || b.age < 1.5 || b.into !== undefined || b.grow > 0) continue
+      // (creeping, a blob grown past what holds together necks in two even unstretched)
+      const heavy = T.creep > 0 && b.vol > this.total * SHED && b.age > SHED_AFTER
+      if ((b.stretch < T.splitStretch && !heavy) || b.vol < this.total * T.splitShare || b.age < 1.5 || b.into !== undefined || b.grow > 0) continue
       const way = Math.hypot(b.vx, b.vy, b.vz) || 1, ux = b.vx / way, uy = b.vy / way || 1, uz = b.vz / way
       const share = 0.45 + 0.15 * r(), rad = radiusOf(b.vol), off = rad * 0.4
-      const back = this.add({ ...b, x: b.x - ux * off, y: b.y - uy * off, z: b.z - uz * off, vx: b.vx * 0.6, vy: b.vy * 0.6, vz: b.vz * 0.6, vol: b.vol * (1 - share), temp: b.temp - 0.08, stretch: 1.3, wobble: r() * 1000, age: 0, grow: 0 })
+      // creeping, the back half keeps its speed and eases off it, and the halves go apart: the back half of a rising
+      // blob is cooler and falls behind, the front half of a sinking one is cooler and goes on ahead
+      const slow = T.creep > 0 ? 1 : 0.6, cooler = T.creep > 0 ? (b.vy >= 0 ? BACK_COOLER : 0) : 0.08
+      const back = this.add({ ...b, x: b.x - ux * off, y: b.y - uy * off, z: b.z - uz * off, vx: b.vx * slow, vy: b.vy * slow, vz: b.vz * slow, vol: b.vol * (1 - share), temp: b.temp - cooler, stretch: 1.3, wobble: r() * 1000, age: 0, grow: 0 })
       b.vol *= share
+      if (T.creep > 0 && b.vy < 0) b.temp -= BACK_COOLER
       b.x += ux * off; b.y += uy * off; b.z += uz * off
       b.stretch = 1.3
       b.age = 0
@@ -408,6 +465,147 @@ export class Wax {
       if (t.age >= TAIL_LIFE || (t.blob >= 0 && !this.blobById(t.blob))) this.tails.splice(k, 1)
     }
     this.time += dt
+  }
+
+  /**
+   * The liquid's slow turning over (a viscous tuning's `flow`), as a speed at a place: up the middle over the bulb, out
+   * under the cap, down along the cooler glass and in again over the pool, from a stream function that carries as much
+   * up as down at every height. Stronger the hotter the bulb.
+   */
+  liquidFlow(x: number, y: number, z: number): [number, number, number] {
+    const H = this.vessel.height, U = this.t.flow * H * this.knobs.heat
+    if (U <= 0) return [0, 0, 0]
+    const R = Math.max(1e-3, this.vessel.radius(Math.max(0, Math.min(H, y)))), r = Math.min(R, Math.hypot(x, z))
+    const u = Math.max(0, Math.min(1, y / H)), s = r / R
+    const g = Math.sin(Math.PI * u), dg = (Math.PI / H) * Math.cos(Math.PI * u)
+    const up = U * g * (1 - 2 * s * s)
+    const out = -U * 0.5 * r * (1 - s * s) * dg
+    return r > 1e-6 ? [(out * x) / r, up, (out * z) / r] : [0, up, 0]
+  }
+
+  /**
+   * One tick of viscous creep: each blob's heat as ever, then the speed it is going toward (buoyancy, the liquid, its
+   * necks, and a slow slide past one it cannot join), eased toward with `creep` and never changing faster than
+   * `steepest`; blobs that touch ease to one speed, are held from pressing further in by their places alone, and run
+   * together once the film between them has drained, a small one sooner.
+   */
+  private creepWax(dt: number) {
+    const T = this.t, H = this.vessel.height, heat = this.knobs.heat, pool = this.pool
+    const want = new Map<number, [number, number, number]>()
+    for (const b of this.blobs) {
+      const rad = radiusOf(b.vol)
+      const small = DRAG_R / Math.max(rad, 0.006)
+      b.temp += dt * T.cool * small * (this.liquidAt(b.y) - b.temp)
+      if (b.y - rad < pool.depth + rad * 0.3) b.temp += dt * T.poolHeat * heat * (1.2 - b.temp)
+      b.age += dt
+      if (b.into !== undefined) continue
+      // buoyancy against the liquid's hold: a bigger blob goes faster, as a bigger drop does
+      const rise = (T.lift * H * (b.temp - NEUTRAL)) / (T.drag * Math.max(0.6, Math.min(3, small)))
+      let [wx, wy, wz] = this.liquidFlow(b.x, b.y, b.z)
+      wy += rise
+      // the narrow glass turns its liquid over mostly up and down, so the sideways part is carried by the wax's own
+      // warmth: warm wax is drawn in toward the rising middle, cooled wax out to the glass where the liquid comes down
+      const out0 = Math.hypot(b.x, b.z), side = SIDEWAYS * H * this.knobs.heat * Math.max(-1, Math.min(1, (NEUTRAL - b.temp) * 5))
+      if (out0 > 1e-6) { wx += (b.x / out0) * side; wz += (b.z / out0) * side }
+      else { const turn = (b.wobble % 360) * (Math.PI / 180); wx += Math.cos(turn) * Math.max(0, side); wz += Math.sin(turn) * Math.max(0, side) }
+      // the cap and the glass are met softly: going toward them slows to nothing before they are reached
+      const [along, across] = radiiOf(b), top = H - along * 0.9
+      if (wy > 0) wy *= ease((top - b.y) / (SOFT * H))
+      const R = Math.max(across * 0.3, this.vessel.radius(Math.max(0, b.y)) - across * 0.9), out = Math.hypot(b.x, b.z)
+      if (out > 1e-6) {
+        const vr = (wx * b.x + wz * b.z) / out
+        if (vr > 0) { const cut = vr * (1 - ease((R - out) / (SOFT * H * 0.4))); wx -= (cut * b.x) / out; wz -= (cut * b.z) / out }
+      }
+      want.set(b.id, [wx, wy, wz])
+    }
+    // necks: a pull toward the other end by how far each is drawn past its rest; they slacken, and pinch off
+    for (let k = this.ties.length - 1; k >= 0; k--) {
+      const t = this.ties[k], a = this.blobById(t.a), c = t.b >= 0 ? this.blobById(t.b) : undefined
+      if (!a || (t.b >= 0 && !c)) { this.ties.splice(k, 1); continue }
+      const to = c ? [c.x, c.y, c.z] : [a.x * 0.7, pool.depth, a.z * 0.7]
+      const dx = to[0] - a.x, dy = to[1] - a.y, dz = to[2] - a.z, d = Math.hypot(dx, dy, dz)
+      t.age += dt
+      // a neck between two blobs thins and pinches off within a few seconds however far it is drawn
+      if (d > t.snap || (c && t.age > NECK_LIFE)) { this.ties.splice(k, 1); this.pinch(a, c, to, d); continue }
+      const over = Math.max(0, d - t.rest)
+      t.rest += dt * T.tieGive * over
+      const f = (NECK_PULL * over) / Math.max(d, 1e-6), wa = c ? c.vol / (a.vol + c.vol) : 0.5
+      const va = want.get(a.id)
+      if (va) { va[0] += dx * f * wa; va[1] += dy * f * wa; va[2] += dz * f * wa }
+      const vc = c && want.get(c.id)
+      if (vc) { vc[0] -= dx * f * (1 - wa); vc[1] -= dy * f * (1 - wa); vc[2] -= dz * f * (1 - wa) }
+    }
+    // who touches whom, and whether they will run together or slide slowly past each other round the side: the two
+    // halves of a blob just necked in two, two too big to join (unless both are sinking and have touched a while), and
+    // one rising past one sinking where there is room for them side by side
+    const pairs: [Blob, Blob, number, boolean][] = []
+    const seen = new Set<string>()
+    const free = this.blobs.filter((b) => b.into === undefined)
+    for (let i = 0; i < free.length; i++) for (let j = i + 1; j < free.length; j++) {
+      const a = free[i], c = free[j]
+      const dx = c.x - a.x, dy = c.y - a.y, dz = c.z - a.z, d = Math.hypot(dx, dy, dz) || 1e-6
+      const ra = radiiOf(a)[1], rc = radiiOf(c)[1]
+      if (d > (ra + rc) * 1.02) continue
+      if (this.ties.some((t) => (t.a === a.id && t.b === c.id) || (t.a === c.id && t.b === a.id))) continue
+      const held = this.touching.get(a.id < c.id ? `${a.id}:${c.id}` : `${c.id}:${a.id}`) ?? 0
+      const big = a.vol + c.vol > this.total * T.mergeMost && (held < TOUCH_MOST || Math.max(a.temp, c.temp) > NEUTRAL)
+      const going = Math.sign(a.temp - NEUTRAL) * Math.sign(c.temp - NEUTRAL) < 0 && Math.abs(a.temp - c.temp) > PASS_APART && a.vy * c.vy < 0
+      const room = ra + rc < ROOM * this.vessel.radius(Math.max(0, Math.min(H, (a.y + c.y) / 2)))
+      const passing = (a.age < PARTED && c.age < PARTED) || big || (going && room && held < TOUCH_MOST)
+      pairs.push([a, c, d, passing])
+      if (!passing) continue
+      let hx = dx, hz = dz, h = Math.hypot(hx, hz)
+      if (h < d * 0.2) { const turn = ((a.id * 7919 + c.id * 104729) % 360) * (Math.PI / 180); hx = Math.cos(turn); hz = Math.sin(turn); h = 1 }
+      const wa = c.vol / (a.vol + c.vol), s = (SLIDE * H) / h
+      const va = want.get(a.id)!, vc = want.get(c.id)!
+      va[0] -= hx * s * wa; va[2] -= hz * s * wa
+      vc[0] += hx * s * (1 - wa); vc[2] += hz * s * (1 - wa)
+    }
+    // every speed eases toward the one it wants, never faster than the steepest change allows
+    const toward = 1 - Math.exp(-dt / T.creep), most = T.steepest * H * dt
+    for (const b of free) {
+      const w = want.get(b.id)!
+      let ax = (w[0] - b.vx) * toward, ay = (w[1] - b.vy) * toward, az = (w[2] - b.vz) * toward
+      const m = Math.hypot(ax, ay, az)
+      if (m > most) { ax *= most / m; ay *= most / m; az *= most / m }
+      b.vx += ax; b.vy += ay; b.vz += az
+      // and coming up to the cap or the glass it slows by how near it is, so it arrives at nothing
+      const [along, across] = radiiOf(b), top = H - along * 0.9
+      if (b.vy > 0) b.vy = Math.min(b.vy, Math.max(0, top - b.y) / ARRIVE)
+      const R = Math.max(across * 0.3, this.vessel.radius(Math.max(0, b.y)) - across * 0.9), out = Math.hypot(b.x, b.z)
+      if (out > 1e-6) {
+        const vr = (b.vx * b.x + b.vz * b.z) / out, most = Math.max(0, R - out) / ARRIVE
+        if (vr > most) { b.vx -= ((vr - most) * b.x) / out; b.vz -= ((vr - most) * b.z) / out }
+      }
+    }
+    // touching blobs ease to one speed, are kept from pressing further into each other by their places alone, and
+    // run together once the film between them has drained (a small one into a big one sooner)
+    const together = 1 - Math.exp(-dt / TOUCH_EASE)
+    for (const [a, c, d, passing] of pairs) {
+      if (a.into !== undefined || c.into !== undefined) continue
+      const key = a.id < c.id ? `${a.id}:${c.id}` : `${c.id}:${a.id}`
+      seen.add(key)
+      const held = (this.touching.get(key) ?? 0) + dt
+      this.touching.set(key, held)
+      const wa = a.vol / (a.vol + c.vol)
+      const mx = a.vx * wa + c.vx * (1 - wa), my = a.vy * wa + c.vy * (1 - wa), mz = a.vz * wa + c.vz * (1 - wa)
+      if (!passing) {
+        a.vx += (mx - a.vx) * together; a.vy += (my - a.vy) * together; a.vz += (mz - a.vz) * together
+        c.vx += (mx - c.vx) * together; c.vy += (my - c.vy) * together; c.vz += (mz - c.vz) * together
+      }
+      const ra = radiiOf(a)[1], rc = radiiOf(c)[1], least = ra + rc - Math.min(ra, rc) * SQUASH
+      if (d < least) {
+        const back = (least - d) * Math.min(1, dt / 0.4), ux = (c.x - a.x) / d, uy = (c.y - a.y) / d, uz = (c.z - a.z) / d
+        a.x -= ux * back * (1 - wa); a.y -= uy * back * (1 - wa); a.z -= uz * back * (1 - wa)
+        c.x += ux * back * wa; c.y += uy * back * wa; c.z += uz * back * wa
+      }
+      if (passing) continue
+      const [small, big] = a.vol < c.vol ? [a, c] : [c, a]
+      const size = Math.max(0.35, Math.min(1, radiusOf(small.vol) / radiusOf(big.vol)))
+      const drain = (T.drainLeast + (T.drainMost - T.drainLeast) * (((a.id * 7919 + c.id * 104729) % 97) / 96)) * size
+      if (held > drain) this.startRun(small, big.id)
+    }
+    for (const key of [...this.touching.keys()]) if (!seen.has(key)) this.touching.delete(key)
   }
 
   /** Starts a blob running into another (`into` its id) or the pool (-1); a bigger one takes longer. */
