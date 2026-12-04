@@ -606,6 +606,14 @@ passes `checkScene` with nothing outside a prop.
    a clear lightest and darkest place, did shade snap to the wrong hue, does what should move, move?
 8. **Change one thing at a time,** and run the checks again. When stuck on the look, write two or three different
    takes on the weak part and keep the best.
+9. **Give it a detail pass,** once it reads and not before. Look at it close and ask of each quarter of the picture
+   whether it would hold up alone. No big surface stays one flat color: the pixel renderer works paint out a pixel at
+   a time, so a pattern (`bricks`, `boards`, `speckle`, `clumps`, `weathered` over any of them) costs nothing and
+   stays sharp; size it at three to eight pixels a piece. Scatter small things in loose bunches, each a little
+   different in size, turn and color, and give them small motion (`rustle`, a `sway` with `wind`, `smoke` specks).
+   More parts hardly change what a scene costs to draw: that goes with its surface area over the spacing squared
+   (about 420,000 surfels is what a phone has held, 2,000,000 a laptop). To spend less, cut big plain surfaces
+   coarser with `grid` or `focus`; never take detail out.
 
 ### Review checks
 
