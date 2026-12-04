@@ -304,6 +304,8 @@ const lamp: LightDoc = { at: [0.3, 0.5, 0.3], color: '#ffd166', strength: 1.5, r
 ```
 
 `laid: true` cuts a part's face whole over what it lies on (a pane on its frame), so an unlit window leaves no hole.
+A glowing part laid flush on another without it can lose the shared face and vanish: mark it `laid` or stand it
+0.01 or more proud.
 Where it is never day (a cave, a room), still write `lit: 'dark'` and set the scene's `lamps: 'always'`.
 
 ## Glass
@@ -359,8 +361,9 @@ const firelight: LightDoc = { at: [0.9, 0.3, -0.6], color: '#f59a2a', strength: 
 - `shafts` (at most 6): beams `{ from, to, r, color }` that light what they land on; `seen` shows them in the air.
 - `windows` (at most 4): openings the sun comes in through, `{ at, half: [w, h], facing: 'x' | 'z', color }`; the
   beams are worked out for the sun of the moment.
-- `specks` (at most 8 swarms, 300 specks in all): `dust`, `embers`, `rain`, `snow`, `leaves`, `fireflies` or
-  `bubbles` in the box `from` to `to`, 1 to 4 `colors`. Rain, snow and leaves can `land` and be blown by `wind`
+- `specks` (at most 8 swarms, 300 specks in all): `dust`, `embers`, `rain`, `snow`, `leaves`, `fireflies`,
+  `bubbles` or `smoke` in the box `from` to `to`, 1 to 4 `colors`, an optional `size`. Smoke is solid puffs that
+  swell to about twice their `size` as they climb: for steam keep `size` at 0.008 or under and the count high. Rain, snow and leaves can `land` and be blown by `wind`
   ([x, z]); only rain takes `long`, only leaves `shaken`.
 
 ```ts

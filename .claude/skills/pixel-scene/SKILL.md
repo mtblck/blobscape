@@ -10,7 +10,7 @@ A scene is data alone: shapes, paints, bones and moves in one `SceneDoc` object.
 ## Read first
 
 1. `docs/scene-descriptions.md`: every field, shape and paint, the numbered rules that make a scene work, and the habits of a showpiece. Read all of it once.
-2. The type: `src/splat-engine/sceneDoc.ts` down to the end of `LightDoc`. Every field has a comment.
+2. The type: `src/splat-engine/sceneDoc.ts` down to the end of `LightDoc`. Every field has a comment. `packages/engine/AGENTS.md` has the same fields as tables (each shape's, paint's, move's and swarm's own fields, the camera's), which is quicker to write from.
 3. One scene close to what is asked. `npm run scene -- --list` names them with what is in each; `npm run scene -- --example campfire` prints one as JSON. `campfire` is the plainest, `dragon` a showpiece built from many small parts, `windmill` a thing that turns, `ruin`, `cave`, `canyon` and `cabin` use the built things, formations, worn land and weather, `koi` has real water (`water`: rain that rings it and fish that push wakes), `campfire` has real fire (`fires`: never make a flame out of parts; lay a fire over the logs and give its light `fire: 0`), and `turkey` has figures that run on the spot while the road goes by (`pass` moves).
 
 ## The loop
@@ -40,7 +40,7 @@ Work in a scratch folder (`scratch/` is git-ignored), on a `.json` file. The che
    - Signs, posters, numbers and road markings are `decal` paints: a picture typed as rows of letters over another paint, each letter a pixel or more on screen (`size` over its rows at least 0.013).
    - Walls, roofs and ground get age: `weathered` over their paint, a darker `near` paint under eaves and round posts, `ink` on plain surfaces.
    - Scatter small things in loose bunches, each a little different in size, turn and color, each bunch a marked prop. Then draw `--detail 1` as well: what is fine at Finest can clump at Standard, which is what a phone starts on.
-   - Give small things small motion: `rustle` and `sway` with `wind`, `smoke`, `dust` in lamp light.
+   - Give small things small motion: `rustle` and `sway` with `wind`, `smoke` (for steam, `size` 0.008 or under and many of them), `dust` in lamp light.
    - Read the `size` line. If a phone cannot hold Standard, coarsen big plain surfaces (`grid`, `focus`); never take detail out.
 
 The same file opens on the site itself: Diorama, Scene tab, Open a file. There it plays, the view orbits, and How it's made steps through how it was cut. That is the way to show it to a person before it is in the site.
