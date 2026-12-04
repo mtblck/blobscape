@@ -1,8 +1,27 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { routeOf } from 'peepless'
 import { ROUTES, savedAs } from './count.ts'
 import { LESSONS, href } from '../blobscape/routes.ts'
+
+/**
+ * The page kind peepless sends for a path: the first pattern it matches, `/_other` for none. A copy of the
+ * client's own matcher (mtblck/peepless src/internal/routes.ts), which the package stopped exporting in 0.2.
+ */
+function routeOf(path: string, routes: readonly string[]): string {
+  const clean = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
+  const p = clean(path)
+  const parts = p.split('/')
+  for (const pattern of routes) {
+    if (pattern.endsWith('/*')) {
+      const base = clean(pattern.slice(0, -2) || '/')
+      if (base === '/' || p === base || p.startsWith(`${base}/`)) return pattern
+      continue
+    }
+    const want = clean(pattern).split('/')
+    if (want.length === parts.length && want.every((w, i) => (/^\[[^\]/]+\]$/.test(w) ? parts[i] !== '' : w === parts[i]))) return pattern
+  }
+  return '/_other'
+}
 
 test('a saved file counts by its type, and a scene file only where it says so', () => {
   assert.equal(savedAs('video/mp4'), 'video_saved')
