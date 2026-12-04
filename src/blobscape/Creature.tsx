@@ -16,6 +16,7 @@ import { Swing } from '../splat-engine/swing.ts'
 import { Crumbs, useFocusHeading } from './Shell.tsx'
 import { ZoomBar, beginOrbitDrag, dragOrbit, orbitKey, useWheelZoom, type OrbitDrag } from './Viewport.tsx'
 import { download, kb } from './files.ts'
+import { track } from '../shared/count.ts'
 import { LESSONS, href } from './routes.ts'
 import type { CreatureStage, PickedBone, Show } from './creature/stage.ts'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
@@ -286,6 +287,7 @@ export function Creature() {
       setMorphW((r.morphs ?? []).map(() => 0))
       const morphs = r.morphs?.length ? `, ${r.morphs.length} morph${r.morphs.length === 1 ? '' : 's'}` : ''
       setFileNote(`Opened ${file.name}: ${r.blobs.count.toLocaleString()} blobs, ${r.skeleton.count} bones, ${r.clips.length} clip${r.clips.length === 1 ? '' : 's'}${morphs}.`)
+      track('file_opened')
     } catch (e) {
       setFileNote(e instanceof GlbError || e instanceof MeshFileError ? `${file.name} didn't open: ${e.message}.` : `${file.name} didn't open: it isn't a rigged splat .glb or a rigged model this page can read.`)
     }

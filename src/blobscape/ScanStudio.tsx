@@ -11,6 +11,7 @@ import { ZoomBar, beginOrbitDrag, dragOrbit, orbitKey, useWheelZoom, type OrbitD
 import { href } from './routes.ts'
 import { handOff, handOffScan } from './handoff.ts'
 import { download, kb } from './files.ts'
+import { track } from '../shared/count.ts'
 import type { CreatureStage } from './creature/stage.ts'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
 import { about, extent, keepOnly, type Mask } from './scan/clean.ts'
@@ -207,6 +208,7 @@ export function ScanStudio() {
       if (file.size > (coarse ? 400e6 : 1.5e9)) throw new TooBig(`${file.name} is ${kb(file.size)}, more than this device can open here. A compressed .spz of the same scan is much smaller.`)
       await openBytes(await file.arrayBuffer(), file.name)
       setMessage(`Opened ${file.name}.`)
+      track('file_opened')
     } catch (err) {
       console.warn(err)
       setMessage('')

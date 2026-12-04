@@ -33,6 +33,7 @@ import { blobsInMasks } from './tapSelect.ts'
 import { thingAt } from './select/thing.ts'
 import { SCENE_SPACING, readDoc } from './build/scene.ts'
 import { buildVoxels } from '../splat-engine/voxel.ts'
+import { track } from '../shared/count.ts'
 
 type ToolId = 'orbit' | BuildTool | SelectTool
 type BuildTool = 'add' | 'spray' | 'paint' | 'erase' | 'fill' | 'stamp'
@@ -348,11 +349,12 @@ export function Sandbox() {
         replace(made.blobs, file.name)
         setOrbit(made.orbit)
         setMessage(`Made ${file.name} into ${made.blobs.count.toLocaleString()} blobs, one for each pixel of ${made.width} by ${made.height}. Turn the view a little to see its depth`)
+        track('file_opened')
         return
       }
       const bytes = await file.arrayBuffer()
       // A rigged .glb (a saved sandbox scene, or a creature from Splat Creatures) opens live
-      if (/\.glb$/i.test(file.name)) { await openRigged(new Uint8Array(bytes), file.name); return }
+      if (/\.glb$/i.test(file.name)) { await openRigged(new Uint8Array(bytes), file.name); track('file_opened'); return }
       decoded = true
       const { blobs: b, step: n, dropped } = await readSplatFile(bytes, file.name, maxBlobs)
       if (!b.count) throw new Error('empty')
@@ -364,6 +366,7 @@ export function Sandbox() {
       setOrbit((o) => ({ ...o, ...frame(b) }))
       const skipped = dropped ? `, skipping ${dropped.toLocaleString()} broken ones` : ''
       setMessage(n > 1 ? `Opened ${file.name}, keeping 1 blob in ${n} (${b.count.toLocaleString()})${skipped}` : `Opened ${file.name}: ${b.count.toLocaleString()} blobs${skipped}`)
+      track('file_opened')
     } catch (err) {
       console.warn(err)
       setMessage('')
@@ -454,6 +457,7 @@ export function Sandbox() {
       setTimeout(() => URL.revokeObjectURL(url), 60_000)
       const roaming = actorsRef.current.some((x) => x.roam > 0) ? '. Creatures walking about are saved standing on their spots' : ''
       setMessage(`Saved ${r.blobs.count.toLocaleString()} blobs on ${r.skeleton.count} bones as a rigged .glb${roaming}`)
+      track('model_saved')
     } catch (err) {
       setError(`Couldn't save the .glb: ${err instanceof Error ? err.message : String(err)}. Remove or freeze a creature and try again.`)
     }
@@ -552,6 +556,7 @@ export function Sandbox() {
       a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 60_000)
       setMessage(`Saved a ${pathSeconds(stops.length, leg)} second video, ${w} by ${h}`)
+      track('video_saved')
     } catch (err) {
       setError(`Couldn't save the video: ${err instanceof Error ? err.message : String(err)}.`)
     } finally {
@@ -572,6 +577,7 @@ export function Sandbox() {
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
     setMessage(`Saved ${all.count.toLocaleString()} blobs${all !== blobsRef.current ? ', creatures as they stand now' : ''}`)
+    track('model_saved')
   }
 
   // --- placing blobs ---------------------------------------------------------

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../../shared/ui.tsx'
 import { SHARE_SITES } from './shareLink.ts'
+import { track } from '../../shared/count.ts'
 
 /**
  * Share the scene as it is set up: its link, with every setting changed in the address, to copy or to post on
@@ -22,6 +23,7 @@ export function ShareDialog({ link, title, note, onClose, heading = 'Share this 
     try {
       await navigator.clipboard.writeText(link ?? '')
       setCopied('Link copied.')
+      track('shared')
     } catch {
       // no clipboard (an older browser, or permission refused): the link is selected to copy by hand
       field.current?.select()
@@ -73,6 +75,7 @@ export function ShareDialog({ link, title, note, onClose, heading = 'Share this 
                 href={link ? s.url(link, title) : undefined}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => track('shared')}
                 className="rounded border border-rule px-3 py-1.5 text-sm transition-colors hover:border-ink-faint hover:bg-paper-sunk"
               >
                 {s.label}<span className="sr-only"> (opens in a new tab)</span>

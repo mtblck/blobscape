@@ -4,6 +4,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "trailingSlash": true,
+  "rewrites": [
+    { "source": "/_mb/events/", "destination": "https://mattblack.space/boards/api/events" }
+  ],
   "redirects": [
     {
       "source": "/experiments/blobscape/:path*",

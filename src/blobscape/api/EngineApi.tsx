@@ -2,6 +2,7 @@ import { memo, useContext, useEffect, useId, useMemo, useRef, useState, type Rea
 import readme from '../../../packages/engine/README.md?raw'
 import pkg from '../../../packages/engine/package.json'
 import { Button } from '../../shared/ui.tsx'
+import { track } from '../../shared/count.ts'
 import { href, LESSONS, PARTS } from '../routes.ts'
 import { Crumbs, useFocusHeading } from '../Shell.tsx'
 import { guideSections } from './guide.ts'
@@ -198,6 +199,7 @@ function CopyInstall() {
     try {
       await navigator.clipboard.writeText(INSTALL)
       setCopied(true)
+      track('code_copied')
       setTimeout(() => setCopied(false), 2000)
     } catch { setCopied(false) }
   }

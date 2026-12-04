@@ -8,11 +8,16 @@ if (!/BASE = '\/'/.test(vite)) fail("vite base must be '/' (the site is served f
 if (!vite.includes("outDir: 'dist'")) fail("vite outDir must be 'dist'")
 // Every page is a folder with an index.html, so its address ends in a slash
 if (v.trailingSlash !== true) fail('"trailingSlash" must be true: pages are folders (/lessons/one-blob/)')
-for (const k of ['cleanUrls', 'routes', 'rewrites']) if (k in v) fail(`"${k}" isn't needed: every page is a prerendered file; remove it`)
+for (const k of ['cleanUrls', 'routes']) if (k in v) fail(`"${k}" isn't needed: every page is a prerendered file; remove it`)
+// One rewrite only: the visit counter, same-origin so the CSP keeps connect-src 'self' (src/shared/count.ts). Its
+// source ends in a slash because trailingSlash would redirect a POST to /_mb/events, and the beacon would be lost.
+const COUNTER = { source: '/_mb/events/', destination: 'https://mattblack.space/boards/api/events' }
+if ('rewrites' in v && JSON.stringify(v.rewrites) !== JSON.stringify([COUNTER])) fail(`"rewrites" holds only ${JSON.stringify(COUNTER)}: every page is a prerendered file`)
 const block = v.headers?.find((h) => h.source === '/(.*)')
 const csp = block?.headers.find((h) => h.key === 'Content-Security-Policy')?.value ?? ''
 if (!csp.includes("'wasm-unsafe-eval'")) fail("CSP script-src needs 'wasm-unsafe-eval' (Spark decodes splats in WASM)")
 if (!/worker-src [^;]*blob:/.test(csp)) fail('CSP needs worker-src blob: (Spark sorts splats in a blob worker)')
+if (!/connect-src 'self'/.test(csp)) fail("CSP connect-src must keep 'self' (the counter is reached through the rewrite)")
 // Old mattblack.space/experiments/ addresses reach this repo through the portfolio's proxy to the old
 // `experiments` project. Any host that isn't Blobscape's sends them on to blobscape.dev, absolute so the visitor
 // lands on blobscape.dev; on Blobscape's own hosts /experiments/ is the Experiments page and must not redirect.

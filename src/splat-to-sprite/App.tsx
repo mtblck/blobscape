@@ -9,6 +9,7 @@ import { TipButton } from '../blobscape/Chrome.tsx'
 import { Crumbs } from '../blobscape/Shell.tsx'
 import { Chip, Field, Slider, Toggle } from '../shared/ui.tsx'
 import { TAB_SECTIONS, Workbench } from '../shared/Workbench.tsx'
+import { track } from '../shared/count.ts'
 import { countColors, countSolid, rgbToHex, type Frame } from '../splat-core/pixel.ts'
 
 const CAMERAS: { id: string; name: string; view: Partial<View>; note: string }[] = [
@@ -186,6 +187,7 @@ export function App() {
   const openFile = async (file: File) => {
     const bytes = await file.arrayBuffer()
     load(meshFromBytes(bytes, file.name), true, { kind: 'file', id: file.name, name: file.name.replace(/\.[^.]+$/, '') })
+    track('file_opened')
   }
   const [dragOver, setDragOver] = useState(false)
 
@@ -224,6 +226,7 @@ export function App() {
     if (!sheet) return
     const url = URL.createObjectURL(new Blob([JSON.stringify(sheet.json, null, 2)], { type: 'application/json' }))
     triggerDownload(url, `${slug(source.name)}.spritesheet.json`)
+    track('sprite_sheet', sheet.key)
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
@@ -612,7 +615,7 @@ function SheetView({ sheet, name, onJson, stale, baking }: { sheet: Sheet; name:
           </div>
           <p className="mt-2 text-xs text-ink-faint tabular-nums">{name}.png · {w}×{h} px · {n} {n === 1 ? 'frame' : 'frames'}</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <a href={sheet.url} download={`${name}.png`} className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-paper hover:opacity-90">Download PNG</a>
+            <a href={sheet.url} download={`${name}.png`} onClick={() => track('sprite_sheet', sheet.key)} className="rounded bg-accent px-3 py-1.5 text-sm font-medium text-paper hover:opacity-90">Download PNG</a>
             <button type="button" onClick={onJson} className="rounded border border-rule px-3 py-1.5 text-sm hover:border-accent">Download Tinkerkit sheet (.json)</button>
           </div>
         </div>

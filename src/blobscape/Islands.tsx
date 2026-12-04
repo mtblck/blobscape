@@ -490,7 +490,7 @@ export function Islands() {
     if (leftWalk.current && !walking) setOrbit(overview(made?.world ?? world, shown.views[0].orbit))
     leftWalk.current = walking
   }, [walking]) // eslint-disable-line react-hooks/exhaustive-deps
-  const save = () => download(new TextEncoder().encode(JSON.stringify(island.doc, null, 1)), `${island.plan.biome}-island-${seed}.json`, 'application/json')
+  const save = () => download(new TextEncoder().encode(JSON.stringify(island.doc, null, 1)), `${island.plan.biome}-island-${seed}.json`, 'application/json', 'model_saved')
   const waiting = !failed && (!drawn || !ready || (walking && !walker))
   const backend = stage ? (stage.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2') : 'WebGPU or WebGL 2'
   const names = world.islands.map((i) => i.plan.name)

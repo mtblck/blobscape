@@ -28,6 +28,7 @@ import { START_LANDS, START_SCENES, nameFor, slug, openingAsked, openingLand, op
 import { isDescription, readDescribed } from './creator/described.ts'
 import { AUTOSAVE_MS, FILE_END, type ModelFile, cleanName, copyName, fileName, fileText, mergedLike, newId, openShelf, readFile, renamed, type SavedScene, type Shelf } from './creator/store.ts'
 import { download } from './files.ts'
+import { track } from '../shared/count.ts'
 import { takeScan } from './handoff.ts'
 import { isLink, linkFor, readLink } from './creator/link.ts'
 import { registerTools } from './agentTools.ts'
@@ -793,6 +794,7 @@ export function SceneCreator() {
     setLinking(url)
     try {
       await navigator.clipboard.writeText(url)
+      track('shared')
       say('Copied a link to this scene. The link holds the whole scene, so nothing is stored anywhere.')
     } catch { say('Here is a link to this scene, below. The link holds the whole scene, so nothing is stored anywhere.') }
   }
@@ -892,7 +894,7 @@ export function SceneCreator() {
   }
   const saveFile = () => {
     if (!keeping) return
-    download(new TextEncoder().encode(fileText(keeping, [...modelFiles.current.values()])), fileName(keeping), 'application/json')
+    download(new TextEncoder().encode(fileText(keeping, [...modelFiles.current.values()])), fileName(keeping), 'application/json', 'model_saved')
     say(`Saved ${fileName(keeping)}.`)
   }
   const fileInput = useRef<HTMLInputElement>(null)

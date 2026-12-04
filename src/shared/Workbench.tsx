@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Tabs } from './ui.tsx'
 import { recordName, type Recorded, type Recording } from './record.ts'
+import { track } from './count.ts'
 
 /** For the box inside a tab: its sections (each direct child) stand apart, with a light rule between them. */
 export const TAB_SECTIONS = 'grid gap-5 pt-1 [&>*+*]:border-t [&>*+*]:border-rule-soft [&>*+*]:pt-5'
@@ -113,6 +114,7 @@ function RecordButton({ view }: { view: React.RefObject<HTMLDivElement | null> }
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 60000)
     setNote(`Saved ${a.download}`)
+    track('video_saved')
   }, [])
   // leaving the page ends a recording
   useEffect(() => () => recording.current?.cancel(), [])

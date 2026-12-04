@@ -1,0 +1,1 @@
+Blobscape now counts visits, and a few things people do here (finishing a lesson, saving a video, picture, model or sprite sheet, sharing a link, copying engine code, opening a file of their own), as daily totals with nothing about the visitor: no cookie, address or id, and never the files themselves. The footer says so.
