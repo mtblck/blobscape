@@ -141,8 +141,8 @@ function wallWindow(at: Vec3, half: [number, number], lit?: string): PartDoc[] {
   return [
     { shape: { kind: 'cut', shape: box([x, y, z + 0.004], [w + 0.014, h + 0.014, 0.012]), hole: box([x, y, z + 0.004], [w, h, 0.03]) }, material: 'iron' },
     lit
-      ? { shape: box([x, y, z - 0.002], [w, h, 0.006]), paint: { kind: 'bands', axis: 'y', size: 0.022, colors: [lit, lit, '#7a5a30'] }, glow: true, lit: 'dark', unlit: '#262044', laid: true }
-      : { shape: box([x, y, z - 0.002], [w, h, 0.006]), material: 'pane', laid: true },
+      ? { shape: box([x, y, z + 0.003], [w, h, 0.009]), paint: { kind: 'bands', axis: 'y', size: 0.022, colors: [lit, lit, '#7a5a30'] }, glow: true, lit: 'dark', unlit: '#262044', laid: true }
+      : { shape: box([x, y, z + 0.003], [w, h, 0.009]), material: 'pane', laid: true },
     { shape: box([x, y - h - 0.02, z + 0.012], [w + 0.022, 0.008, 0.02]), material: 'concrete' },
   ]
 }
@@ -235,7 +235,7 @@ export const NEON_SIGN: PropDoc = (() => {
     },
     // the emblem on top: a dark disc with a glowing crescent
     { shape: { kind: 'ball', at: [0, tall + 0.075, zc], r: [0.02, 0.062, 0.062] }, paint: '#100d1c' },
-    { shape: { kind: 'cut', shape: { kind: 'ball', at: [0, tall + 0.075, zc], r: [0.027, 0.042, 0.042] }, hole: { kind: 'ball', at: [0, tall + 0.09, zc + 0.022], r: [0.05, 0.034, 0.034] } }, paint: '#ffa6dc', glow: true, lit: 'dark', unlit: '#5c1244' },
+    { shape: { kind: 'cut', shape: { kind: 'ball', at: [0, tall + 0.075, zc], r: [0.036, 0.042, 0.042] }, hole: { kind: 'ball', at: [0, tall + 0.09, zc + 0.022], r: [0.06, 0.034, 0.034] } }, paint: '#ffa6dc', glow: true, lit: 'dark', unlit: '#5c1244' },
     // the brackets back to the wall
     { shape: { kind: 'join', shapes: [box([0, tall - 0.04, 0.035], [0.008, 0.008, 0.04]), box([0, 0.05, 0.035], [0.008, 0.008, 0.04]), { kind: 'cone', from: [0, tall + 0.07, 0.004], to: [0, tall - 0.03, 0.07], r: 0.005 }] }, material: 'iron' },
   ], {
@@ -294,7 +294,7 @@ export const STREET_LAMP: PropDoc = made('Tall street lamp', 1.6, [
   { shape: { kind: 'cylinder', at: [0, 0.06, 0], height: 1.3, r: 0.02, rTop: 0.014 }, paint: '#34353f', ramp: METAL_RAMP },
   { shape: { kind: 'sweep', path: [[0, 1.34, 0], [0, 1.5, 0.03], [0, 1.57, 0.14], [0, 1.57, 0.3]], r: 0.014, rTo: 0.011 }, paint: '#34353f', ramp: METAL_RAMP },
   { shape: box([0, 1.565, 0.36], [0.04, 0.02, 0.075], 0.01), material: 'iron' },
-  { shape: box([0, 1.542, 0.365], [0.028, 0.008, 0.055]), paint: '#ffe2a0', glow: true, lit: 'dark', unlit: '#666978' },
+  { shape: box([0, 1.535, 0.365], [0.03, 0.013, 0.058]), paint: '#ffe2a0', glow: true, lit: 'dark', unlit: '#666978' },
 ], {
   lights: [{ at: [0, 1.46, 0.37], color: '#ffb040', strength: 2.6, range: 1.9, lit: 'dark', shadows: true, clear: 0.14, flicker: { by: 0.03, times: 3 }, cone: { toward: [0, -1, 0.06], angle: 35, soft: 0.7 } }],
   air: { specks: [{ kind: 'dust', count: 8, from: [-0.24, 0.5, 0.1], to: [0.24, 1.5, 0.62], colors: ['#ffb848', '#ffe2a0', '#d08a28'], size: 0.006, glow: true, lit: 'dark' }] },
@@ -349,8 +349,8 @@ function car(look: CarLook): PartDoc[] {
     { shape: box([0, 0.158, -len - 0.002], [0.09, 0.022, 0.006]), paint: { kind: 'bands', axis: 'y', size: 0.012, colors: ['#16161c', '#4a4c58'] }, ...on },
     { shape: { kind: 'join', shapes: [box([0, 0.1, -len - 0.022], [0.05, 0.012, 0.003]), box([0, 0.105, len + 0.022], [0.05, 0.012, 0.003])] }, paint: '#c4b8d8', ...on },
     // headlights and tail lights
-    { shape: { kind: 'join', shapes: [box([-0.145, 0.158, -len - 0.003], [0.042, 0.02, 0.006]), box([0.145, 0.158, -len - 0.003], [0.042, 0.02, 0.006])] }, ...lamp('#ffe2a0', '#9484b4'), ...on },
-    { shape: { kind: 'join', shapes: [box([-0.14, 0.158, len + 0.003], [0.05, 0.018, 0.006]), box([0.14, 0.158, len + 0.003], [0.05, 0.018, 0.006])] }, ...lamp('#cc3038', '#96202c'), ...on },
+    { shape: { kind: 'join', shapes: [box([-0.145, 0.158, -len - 0.006], [0.042, 0.02, 0.01]), box([0.145, 0.158, -len - 0.006], [0.042, 0.02, 0.01])] }, ...lamp('#ffe2a0', '#9484b4'), ...on },
+    { shape: { kind: 'join', shapes: [box([-0.14, 0.158, len + 0.006], [0.05, 0.018, 0.01]), box([0.14, 0.158, len + 0.006], [0.05, 0.018, 0.01])] }, ...lamp('#cc3038', '#96202c'), ...on },
     // door mirrors and the seams of the doors
     { shape: { kind: 'join', shapes: [box([-w - 0.014, base + 0.012, cz - ch + 0.07], [0.014, 0.01, 0.008]), box([w + 0.014, base + 0.012, cz - ch + 0.07], [0.014, 0.01, 0.008])] }, paint: look.low, ...on },
     { shape: { kind: 'join', shapes: [-1, 1].flatMap((s): ShapeDoc[] => [box([s * (w + 0.001), 0.155, cz - ch + 0.1], [0.003, 0.05, 0.003]), box([s * (w + 0.001), 0.155, cz], [0.003, 0.05, 0.003]), box([s * (w + 0.001), 0.155, cz + ch - 0.1], [0.003, 0.05, 0.003])]) }, paint: look.low, noShadow: true, ...on },
