@@ -10,6 +10,8 @@
  *   npm run bake -- windmill --site             into public/baked/, where the site serves them: Diorama then fetches
  *                                               the file in place of cutting when a visitor asks for exactly that
  *                                               scene, time and detail (`?detailx=3`), and the scene has not changed since
+ *   npm run bake -- windmill --exact           every number as it was cut (three to four times the size: by default numbers
+ *                                               are rounded to steps far finer than can be seen, `roundedCut`)
  *   npm run bake -- windmill --morton           surfels in order along a space-filling curve (for culling later; a little larger)
  *   npm run bake -- --list                      what public/baked/ holds, and which are stale (their scene edited since)
  *
@@ -18,7 +20,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { compileScene } from '../src/splat-engine/sceneDoc.ts'
-import { cutPixelScene, inMortonOrder, packPixelScene, unpackPixelScene } from '../src/splat-engine/pixel/index.ts'
+import { cutPixelScene, inMortonOrder, packPixelScene, roundedCut, unpackPixelScene } from '../src/splat-engine/pixel/index.ts'
 import { cutFrom } from '../src/blobscape/diorama/pixelCut.ts'
 import { DIORAMAS } from '../src/blobscape/diorama/scenes.ts'
 import { BAKED_LIST, bakedName, docKey, readBakedList, withBaked } from '../src/blobscape/diorama/baked.ts'
@@ -49,7 +51,7 @@ if (args.includes('--list')) {
 
 const by = Number(flag('--detail') ?? 3)
 const time = flag('--time')
-if (!ids.length) { console.error('Which scenes? npm run bake -- <scene id…> [--detail 1-8] [--time morning|afternoon|night] [--lamps] [--out dir | --site] [--morton]'); process.exit(2) }
+if (!ids.length) { console.error('Which scenes? npm run bake -- <scene id…> [--detail 1-8] [--time morning|afternoon|night] [--lamps] [--out dir | --site] [--exact] [--morton]'); process.exit(2) }
 if (!(by >= 1 && by <= 8)) { console.error('--detail is 1 to 8 (times Standard each way)'); process.exit(2) }
 if (time && !TIMES.some((t) => t.id === time)) { console.error(`--time is one of: ${TIMES.map((t) => t.id).join(', ')}`); process.exit(2) }
 for (const id of ids) if (!DIORAMAS.some((d) => d.id === id)) { console.error(`No scene '${id}'. npm run scene -- --list shows them.`); process.exit(2) }
@@ -64,6 +66,7 @@ for (const id of ids) {
   const began = performance.now()
   const { set, doc } = cutFrom(job)
   let cut = cutPixelScene({ make: (s) => set.make(s), compiled: doc ? compileScene(doc) : undefined, pose: set.pose, loop: set.loop }, { spacing: FINEST / by, live: true })
+  if (!args.includes('--exact')) cut = roundedCut(cut)
   if (args.includes('--morton')) cut = inMortonOrder(cut)
   const cutSeconds = (performance.now() - began) / 1000
   const bytes = await packPixelScene(cut)

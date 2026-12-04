@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BAKED_MAGIC, inMortonOrder, packPixelScene, shuffled, unpackPixelScene, unshuffled } from './bake.ts'
+import { BAKED_MAGIC, inMortonOrder, packPixelScene, roundedCut, shuffled, unpackPixelScene, unshuffled } from './bake.ts'
 import type { PixelScene } from './cut.ts'
 import { SURFEL_FLOATS } from './surfels.ts'
 
@@ -59,4 +59,24 @@ test('Morton order keeps every surfel, solid before glass, and is the same each 
   assert.ok(hop(a) < hop(scene) * 0.5)
   const skinned = { ...scene, skin: new Float32Array(300 * 16) } as PixelScene
   assert.equal(inMortonOrder(skinned), skinned)
+})
+
+test('a rounded cut moves nothing by more than a 64th of the spacing, keeps whole numbers, and packs smaller', async () => {
+  const scene = cut(4000)
+  // numbers as a real cut has them: axes about half a spacing long, shares between 0 and 1
+  for (let i = 0; i < scene.data.length; i += SURFEL_FLOATS) {
+    for (const k of [4, 5, 6, 8, 9, 10]) scene.data[i + k] = Math.sin(i + k) * 0.009
+    for (const k of [13, 14, 15]) scene.data[i + k] = Math.abs(Math.sin(i * 3 + k))
+    for (const k of [3, 7, 11, 12]) scene.data[i + k] = (i * 7919 + k) % 16777216
+  }
+  const r = roundedCut(scene)
+  assert.notEqual(r.data, scene.data)
+  for (let i = 0; i < scene.data.length; i += SURFEL_FLOATS) {
+    for (const k of [0, 1, 2]) if (Math.abs(r.data[i + k] - scene.data[i + k]) > 0.017 / 64) assert.fail(`middle ${i}`)
+    for (const k of [4, 5, 6, 8, 9, 10]) if (Math.abs(r.data[i + k] - scene.data[i + k]) > 0.017 / 256) assert.fail(`axis ${i}`)
+    for (const k of [3, 7, 11, 12]) if (r.data[i + k] !== scene.data[i + k]) assert.fail(`whole number ${i}`)
+  }
+  assert.deepEqual(roundedCut(r).data, r.data)
+  const [exact, rounded] = [await packPixelScene(scene), await packPixelScene(r)]
+  assert.ok(rounded.length < exact.length * 0.75, `${rounded.length} of ${exact.length}`)
 })
