@@ -266,7 +266,11 @@ const moves: MoveDoc[] = [
 `flicker` (`by` a share, a whole number of `times`), go round a `circle`, ride a `bone`, shine only `during` part of
 the loop, or follow a fire (`fire: 0` names the first of `fires`). A light that stays put can cast baked
 `shadows: true`; `clear` is the open room round it that never shades it (0.15 left out; smaller inside a lantern's
-box). A light a bone carries cannot have `shadows`.
+box). A light a bone carries cannot have `shadows`. A light with `cone: { toward, angle, soft?, air? }` shines one way only (a
+street lamp, a headlight): `toward` is the way its middle points, `angle` the degrees from its middle to its edge (5 to
+85), `soft` the outer share the light fades over (0.35 left out), `air` how much the air in the cone shows of it (1
+left out, 0 for none). The pixel renderer draws the cone, on surfaces and in the air; the blob renderer lights all
+round.
 
 Say when everything that gives light is lit, with `lit`:
 

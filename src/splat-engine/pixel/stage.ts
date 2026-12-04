@@ -555,7 +555,7 @@ export class PixelStage {
    * (1 for full). `setScene` forgets them.
    */
   setLights(lights: readonly PixelLamp[], ambient: number | readonly number[] = 1) {
-    this.hostLights = lights.map((l) => ({ position: l.position, color: l.color, range: l.range }))
+    this.hostLights = lights.map((l) => ({ position: l.position, color: l.color, range: l.range, cone: l.cone }))
     this.hostDim = typeof ambient === 'number' ? [ambient, ambient, ambient] : [ambient[0], ambient[1], ambient[2]]
     this.dirty = true
   }
@@ -985,6 +985,8 @@ export class PixelStage {
       ambient: sky.map((c, k) => c * l.skyLight * this.hostDim[k]) as Vec3,
       shadow: l.shadows,
       lamps: l.lamps > 0 ? (this.hostLights ?? p.lights?.(t) ?? []).map((x) => ({ ...x, color: x.color.map((c) => c * l.lamps) })) : [],
+      // a beam shows more in thick air: rain, snow and fog
+      lampAir: 1 + 1.2 * (this.falling?.rain ?? 0) + 0.8 * (this.falling?.snow ?? 0) + (this.haze ? Math.min(3, 30 / Math.max(0.5, this.haze.to - this.haze.from)) : 0),
       glow: GLOW, lampShadow: l.lampShadow, corners: l.corners, steps: l.steps, stepDither: l.stepDither, shift: l.shift, ramps: l.ramps,
       shafts: this.state.windows ? l.beams : 0, mist: l.mist, mistTop: l.mistTop,
       haze: this.haze ? { ...this.haze, at: this.hazeAt } : undefined,

@@ -3,7 +3,7 @@ import type { Vec3 } from '../splat-core/blobs.ts'
 import type { Orbit } from '../splat-core/orbit.ts'
 import { fromOklab, toOklab } from '../splat-core/color.ts'
 import { MAX_PALETTE_SIZE, darkest, heatPace, type PixelLook, type Rgb } from '../splat-core/pixel.ts'
-import type { PointLight } from './engine.ts'
+import type { LightCone, PointLight } from './engine.ts'
 import { axisAngle, mulQ, Skeleton, type Bone } from './rig.ts'
 import { INK_MARKS, LETTERS, MAX_LAMPS, PAINTED, blend, box, many, lathe, letterGrid, pixelText, sweep, cone, cut, cylinder, displace, ellipsoid, roof, sphere, torus, union, type LooseBlob, type Shape, type VoxelPart, type VoxelSpec } from './voxel.ts'
 import { PUFFS } from './poke.ts'
@@ -858,6 +858,14 @@ export interface LightDoc {
    * right round it is taken for part of the lamp and lets the light through.
    */
   clear?: number
+  /**
+   * It shines one way only: a cone with its tip at the light, down the way `toward` points (any length), `angle`
+   * degrees (5 to 85) from its middle to its edge, fading over the outer `soft` share of that (0.35 where left out).
+   * `air` is how much the air in the cone shows of it (1 where left out, 0 for none): a street lamp's cone on a damp
+   * night, a headlight's beam. With `bone`, the cone turns with the bone. The pixel renderer draws it; the older blob
+   * pages and Blocks light all round as if it were not said.
+   */
+  cone?: { toward: Vec3; angle: number; soft?: number; air?: number }
 }
 
 // --- Checking
@@ -1490,6 +1498,13 @@ export function checkScene(doc: unknown): string[] {
       litWhen(l.lit, `${at}.lit`)
       during(l.during, `${at}.during`)
       if (l.clear !== undefined) num(l.clear, `${at}.clear`, 0.01, 1)
+      if (l.cone !== undefined) {
+        if (!obj(l.cone)) bad(`${at}.cone`, 'must be an object')
+        else {
+          if (vec(l.cone.toward, `${at}.cone.toward`) && Math.hypot(...(l.cone.toward as number[])) < 1e-6) bad(`${at}.cone.toward`, 'must point some way')
+          num(l.cone.angle, `${at}.cone.angle`, 5, 85); opt(l.cone.soft, `${at}.cone.soft`, 0, 1); opt(l.cone.air, `${at}.cone.air`, 0, 4)
+        }
+      }
       if (l.fire !== undefined && (typeof l.fire !== 'number' || !Number.isInteger(l.fire) || l.fire < 0 || !Array.isArray(doc.fires) || l.fire >= doc.fires.length)) bad(`${at}.fire`, 'must be the number of one of the scene\'s fires (0 is the first)')
       if (l.bone !== undefined) {
         if (typeof l.bone !== 'string' || !(Array.isArray(doc.bones) && (doc.bones as BoneDoc[]).some((b) => b.name === l.bone))) bad(`${at}.bone`, `${show(l.bone)} is not one of the scene's bones`)
@@ -2834,7 +2849,7 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
       if (!carriers.some((k) => k >= 0)) return out
       carrier ??= new Skeleton(bones)
       compiled.pose(carrier, t)
-      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position) }))
+      return out.map((l, i) => (carriers[i] < 0 ? l : { ...l, position: carried(carrier!.matrix, carriers[i], l.position), ...(l.cone ? { cone: { ...l.cone, toward: turnedBy(carrier!.matrix, carriers[i], l.cone.toward) } } : {}) }))
     },
   }
   return compiled
@@ -2844,6 +2859,14 @@ export function compileScene(given: SceneDoc, { puffs = true, ground: under, wat
 export function carried(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
   const o = b * 16
   return [m[o] * x + m[o + 4] * y + m[o + 8] * z + m[o + 12], m[o + 1] * x + m[o + 5] * y + m[o + 9] * z + m[o + 13], m[o + 2] * x + m[o + 6] * y + m[o + 10] * z + m[o + 14]]
+}
+
+/** A direction in the rest pose as bone `b`'s skin matrix turns it, of length 1 (a cone of light a bone carries). */
+export function turnedBy(m: ArrayLike<number>, b: number, [x, y, z]: readonly number[]): Vec3 {
+  const o = b * 16
+  const v: Vec3 = [m[o] * x + m[o + 4] * y + m[o + 8] * z, m[o + 1] * x + m[o + 5] * y + m[o + 9] * z, m[o + 2] * x + m[o + 6] * y + m[o + 10] * z]
+  const l = Math.hypot(v[0], v[1], v[2])
+  return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : [x, y, z]
 }
 
 /** How bright a flickering light is `u` of the way through the loop, beside its own strength: two flickers out of step, so it doesn't beat like a clock, but still loops. */
@@ -2856,8 +2879,17 @@ export function lightsAt(lights: readonly LightDoc[], u: number): PointLight[] {
     const on = l.during ? sprouted(duringAt(u, l.during) % 1, 0.2, 0.2) : 1
     const k = on * l.strength * flickerAt(l.flicker, u)
     const a = l.circle ? (u * l.circle.times + (l.circle.phase ?? 0)) * TAU : 0, r = l.circle?.r ?? 0
-    return { position: [l.at[0] + Math.cos(a) * r, l.at[1], l.at[2] - Math.sin(a) * r], color: [linear(c[0]) * k, linear(c[1]) * k, linear(c[2]) * k], range: l.range }
+    return { position: [l.at[0] + Math.cos(a) * r, l.at[1], l.at[2] - Math.sin(a) * r], color: [linear(c[0]) * k, linear(c[1]) * k, linear(c[2]) * k], range: l.range, ...(l.cone ? { cone: coneOf(l.cone) } : {}) }
   })
+}
+
+/** How much of a cone's angle its light fades over, and how much of it the air shows, where a description leaves them out. */
+export const CONE_SOFT = 0.35, CONE_AIR = 1
+
+/** A description's cone as a light carries it: its way made of length 1, and what was left out filled in. */
+export function coneOf(c: NonNullable<LightDoc['cone']>): LightCone {
+  const l = Math.hypot(c.toward[0], c.toward[1], c.toward[2]) || 1
+  return { toward: [c.toward[0] / l, c.toward[1] / l, c.toward[2] / l], angle: c.angle, soft: c.soft ?? CONE_SOFT, air: c.air ?? CONE_AIR }
 }
 
 // --- Lamps that come on when it is dark

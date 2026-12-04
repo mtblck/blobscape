@@ -296,8 +296,8 @@ export const STREET_LAMP: PropDoc = made('Tall street lamp', 1.6, [
   { shape: box([0, 1.565, 0.36], [0.04, 0.02, 0.075], 0.01), material: 'iron' },
   { shape: box([0, 1.542, 0.365], [0.028, 0.008, 0.055]), paint: '#ffe2a0', glow: true, lit: 'dark', unlit: '#666978' },
 ], {
-  lights: [{ at: [0, 1.46, 0.37], color: '#ffb040', strength: 2.6, range: 1.9, lit: 'dark', shadows: true, clear: 0.14, flicker: { by: 0.03, times: 3 } }],
-  air: { specks: [{ kind: 'dust', count: 26, from: [-0.24, 0.5, 0.1], to: [0.24, 1.5, 0.62], colors: ['#ffb848', '#ffe2a0', '#d08a28'], size: 0.006, glow: true, lit: 'dark' }] },
+  lights: [{ at: [0, 1.46, 0.37], color: '#ffb040', strength: 2.6, range: 1.9, lit: 'dark', shadows: true, clear: 0.14, flicker: { by: 0.03, times: 3 }, cone: { toward: [0, -1, 0.06], angle: 35, soft: 0.7 } }],
+  air: { specks: [{ kind: 'dust', count: 8, from: [-0.24, 0.5, 0.1], to: [0.24, 1.5, 0.62], colors: ['#ffb848', '#ffe2a0', '#d08a28'], size: 0.006, glow: true, lit: 'dark' }] },
 }, 0.6)
 
 // ---- the cars ----
@@ -393,7 +393,7 @@ export const PASSING_WAGON: PropDoc = (() => {
       ...spray,
     ], {
       bones, moves,
-      lights: [{ at: [0, 0.16, -0.85], color: '#ffe2a0', strength: 2.2, range: 1.1, lit: 'dark', bone: 'car', during: PASSING }],
+      lights: [{ at: [0, 0.16, -0.85], color: '#ffe2a0', strength: 2.2, range: 1.1, lit: 'dark', bone: 'car', during: PASSING, cone: { toward: [0, -0.14, -1], angle: 26, soft: 0.6, air: 0.8 } }],
     }, 1.1),
     water: { wakes: [{ bone: 'car', at: [-0.19, 0.03, -0.35], r: 0.06 }, { bone: 'car', at: [0.19, 0.03, -0.35], r: 0.06 }] },
   }

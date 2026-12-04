@@ -341,7 +341,7 @@ export class PlacedPoser {
   /** The prop's live lights `t` seconds in, where it stands. */
   lights(time: number): PointLight[] {
     if (this.still) time = 0
-    return this.c.lights(time + this.later).map((l) => ({ ...l, position: this.t.point(l.position), range: l.range * this.t.size }))
+    return this.c.lights(time + this.later).map((l) => ({ ...l, position: this.t.point(l.position), range: l.range * this.t.size, ...(l.cone ? { cone: { ...l.cone, toward: this.t.dir(l.cone.toward) } } : {}) }))
   }
 }
 

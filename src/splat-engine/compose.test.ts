@@ -121,3 +121,21 @@ test('falling leaves come down from under a leafy prop\'s crown, never from the 
   assert.ok(!cp.props[1].c.bones.some((b) => b.name.startsWith('~')))
   assert.ok(!cp.land.c.bones.some((b) => b.name.startsWith('~speck')))
 })
+
+test("a prop's cone of light turns with the prop, in the composed scene and as Scene Creator poses it", () => {
+  const lamp: PropDoc = { ...POST, doc: { ...POST.doc, lights: [{ ...POST.doc.lights![0], cone: { toward: [1, -1, 0], angle: 30 } }] } }
+  const pl = { at: [0.3, 0, 0.2] as [number, number, number], turn: 90, size: 1.5 }
+  const lookup = (id: string) => (id === 'post' ? lamp : find(id))
+  const doc = composeScene(project([{ prop: 'post', ...pl }]), lookup)
+  assert.deepEqual(checkScene(doc), [])
+  const t = placer(POST.foot, pl)
+  const want = t.dir([1, -1, 0])
+  doc.lights![0].cone!.toward.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-9))
+  assert.equal(doc.lights![0].cone!.angle, 30)
+  // a turn, not a move: as long as it was, and no longer along +x
+  assert.ok(Math.abs(Math.hypot(...want) - Math.SQRT2) < 1e-9 && Math.abs(want[0]) < 1e-9)
+  const poser = new PlacedPoser(compileScene(lamp.doc, { puffs: false }), lamp.foot, pl)
+  const l = poser.lights(0)[0]
+  const len = Math.hypot(...want)
+  l.cone!.toward.forEach((v, i) => assert.ok(Math.abs(v - want[i] / len) < 1e-6))
+})

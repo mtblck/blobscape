@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PASS_EDGE, checkScene, compileScene, dulled, duringAt, hasLamps, isLit, litFor, passed, sprouted, type SceneDoc } from './sceneDoc.ts'
+import { CONE_AIR, CONE_SOFT, PASS_EDGE, checkScene, compileScene, dulled, duringAt, hasLamps, isLit, litFor, passed, sprouted, type SceneDoc } from './sceneDoc.ts'
 import { buildVoxels } from './voxel.ts'
 import { PUFFS } from './poke.ts'
 import { Skeleton } from './rig.ts'
@@ -550,4 +550,39 @@ test('snow lies on what moves about and on the ground under it, but not on what 
   const visits = make([0.3, 0.5]).lying(0.5, 0.5, 2, -1)
   assert.equal(visits.bone, 0)
   assert.ok(Math.abs(visits.y - on.under!) < 1e-6 && visits.under === undefined, JSON.stringify(visits))
+})
+
+test('a light with a cone: checked, filled in, of length 1, and turned by the bone that carries it', () => {
+  const doc = sound()
+  doc.bones!.push({ name: 'carrier', at: [0, 0, 0] })
+  doc.parts.push({ shape: { kind: 'sphere', at: [1, 0.5, 0], r: 0.05 }, paint: '#ffd166', bone: 'carrier' })
+  doc.moves!.push({ kind: 'spin', bone: 'carrier', axis: 'y', times: 1 })
+  doc.lights = [
+    { at: [1, 0.5, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always', bone: 'carrier', cone: { toward: [2, 0, 0], angle: 25 } },
+    { at: [0, 1, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always', cone: { toward: [0, -3, 0], angle: 40, soft: 0.2, air: 0 } },
+    { at: [0, 1, 0], color: '#ffd166', strength: 1, range: 2, lit: 'always' },
+  ]
+  assert.deepEqual(checkScene(doc), [])
+  const c = compileScene(doc), sk = new Skeleton(c.bones), b = sk.index('carrier')
+  const [carried0, still, plain] = c.lights(0)
+  assert.deepEqual(still.cone, { toward: [0, -1, 0], angle: 40, soft: 0.2, air: 0 })
+  assert.equal(plain.cone, undefined)
+  assert.equal(carried0.cone!.soft, CONE_SOFT)
+  assert.equal(carried0.cone!.air, CONE_AIR)
+  for (const t of [0, 1, 2, 5, 7.9]) {
+    const l = c.lights(t)[0]
+    c.pose(sk, t)
+    const m = sk.matrix, o = b * 16
+    // +x as the bone has turned it
+    const want = [m[o], m[o + 1], m[o + 2]]
+    l.cone!.toward.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-5, `turned at ${t} s`))
+    assert.ok(Math.abs(Math.hypot(...l.cone!.toward) - 1) < 1e-6)
+    // it still points out from the middle, as the lamp goes round
+    assert.ok(Math.abs(l.cone!.toward[0] - l.position[0]) < 1e-4 && Math.abs(l.cone!.toward[2] - l.position[2]) < 1e-4)
+  }
+  const wrong = (cone: unknown) => checkScene({ ...doc, lights: [{ ...doc.lights![1], cone } as never] })
+  assert.ok(wrong({ toward: [0, 0, 0], angle: 30 }).some((e) => e.startsWith('lights[0].cone.toward')))
+  assert.ok(wrong({ toward: [0, -1, 0], angle: 120 }).some((e) => e.startsWith('lights[0].cone.angle')))
+  assert.ok(wrong({ toward: [0, -1, 0], angle: 30, soft: 2 }).some((e) => e.startsWith('lights[0].cone.soft')))
+  assert.ok(wrong('down').some((e) => e.startsWith('lights[0].cone')))
 })
