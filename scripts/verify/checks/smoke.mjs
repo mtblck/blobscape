@@ -28,7 +28,7 @@ const PAGES = [
   { id: 'time-lapse', path: '/experiments/time-lapse/?offscreen=1&scene=windmill&detail=light', wait: () => window.__timelapse?.stage.blobCount > 0, draw: () => window.__timelapse.stage.frame(1), view: 'timelapse-view', entries: [`${B}TimeLapse.tsx`] },
   { id: 'destructible-diorama', path: '/experiments/destructible-diorama/?offscreen=1&scene=windmill&detail=light', wait: () => window.__crumble?.stage.blobCount > 0, draw: () => window.__crumble.stage.frame(1), view: 'crumble-view', entries: [`${B}DestructibleDiorama.tsx`] },
   { id: 'veggie-slayer', path: '/experiments/veggie-slayer/?offscreen=1&sound=0', wait: () => window.__veggies?.stage.blobCount > 0, draw: () => window.__veggies.stage.frame(1), view: 'veggie-view', entries: [`${B}VeggieSlayer.tsx`] },
-  { id: 'lava-lamp', path: '/experiments/lava-lamp/?offscreen=1', wait: () => !!window.__lava?.wax(), draw: () => window.__lava.frame(1), view: 'lava-view', entries: [`${B}LavaLamp.tsx`] },
+  { id: 'lava-lamp', path: '/experiments/lava-lamp/?offscreen=1&detail=standard', wait: () => !!window.__lavaNext?.ready && !document.querySelector('[data-testid=lava-next-loading]'), draw: () => window.__lavaNext.frame(1), view: 'lava-next-view', entries: [`${B}LavaLampNext.tsx`] },
   // drawn on screen: Spark (the sandbox, a lesson) and the two tools, read from a screenshot after a moment
   { id: 'sandbox', path: '/experiments/sandbox/', settle: 4000, view: 'main canvas', entries: [`${B}Sandbox.tsx`] },
   { id: 'paint', path: '/lessons/paint/', settle: 4000, view: 'main canvas', entries: [`${B}lessons/Paint.tsx`] },
