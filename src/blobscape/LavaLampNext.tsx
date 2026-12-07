@@ -16,7 +16,7 @@ import type { FromLampWax, ToLampWax } from './lavalamp/pixelWax.worker.ts'
 import type { WaxKnobs } from './lavalamp/wax.ts'
 
 /**
- * Lava Lamp on the pixel renderer (`?engine=new`): the base and cap cut crisp, the glass a hollow shell of real glass
+ * Lava Lamp on the pixel renderer (the default; the old blob page is `?engine=old`): the base and cap cut crisp, the glass a hollow shell of real glass
  * tinted by the liquid and glowing low over the bulb, and the wax as a melt the stage marches a pixel at a time
  * (pixel/melt.ts): round to the pixel, opaque and lit, warmest in the pool over the bulb, with nothing cut again
  * as it moves. The wax is its own (lavalamp/waxFlow.ts): a few big masses that creep, born as columns out of the pool

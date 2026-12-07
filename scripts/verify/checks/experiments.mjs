@@ -1527,7 +1527,7 @@ export default [
     about: 'Lava Lamp: the wax buds, rises and is cut into discs every frame; picking colors and a base one after another keeps the page answering',
     entries: ['src/blobscape/LavaLamp.tsx'],
     async run({ fails, ok, open }) {
-      const g = await open('/experiments/lava-lamp/?offscreen=1', { viewport: { width: 1280, height: 900 } })
+      const g = await open('/experiments/lava-lamp/?engine=old&offscreen=1', { viewport: { width: 1280, height: 900 } })
       await g.page.waitForFunction(() => window.__lava, null, { timeout: 120000 }).catch(() => {})
       const step = (t) => g.page.evaluate(async (t) => { await window.__lava.frame(t); const f = window.__lava.wax(); return f && { count: f.count, blobs: f.blobs, ...f.events } }, t)
       const early = await g.page.evaluate(() => !!window.__lava) ? await step(2) : null

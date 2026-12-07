@@ -35,7 +35,7 @@ export const EXPERIMENTS = [
     tags: ['creatures', 'watch'],
     needs: 'WebGPU or WebGL 2',
     published: '2026-11-26',
-    updated: '2026-11-26',
+    updated: '2026-12-07',
     body: 'A moon jelly made of blobs that are nearly all clear, drifting through space so you see the stars through its bell. Each beat sends light down its canals and out along its tentacles, in one color or a rainbow, a hue to each.',
   },
   {
@@ -46,7 +46,7 @@ export const EXPERIMENTS = [
     tags: ['watch'],
     needs: 'WebGPU or WebGL 2',
     published: '2026-11-26',
-    updated: '2026-11-26',
+    updated: '2026-12-07',
     body: 'A lava lamp whose wax is simulated: buds swell off the warm pool, rise, press together and run into each other, then cool at the top and sink back. Eight wax colors, and a pulp rocket, a light bulb, a volcano and a coffee cup to stand it in.',
   },
   {
@@ -57,7 +57,7 @@ export const EXPERIMENTS = [
     tags: ['game'],
     needs: 'WebGPU or WebGL 2',
     published: '2026-11-26',
-    updated: '2026-11-26',
+    updated: '2026-12-07',
     body: 'A mini game for everyone who was ever told to finish their vegetables. Grumpy carrots, pumpkins and broccoli made of blocks fly up faster and faster: tap or swipe to burst them into showers of cubes, and leave the treats alone.',
   },
   {
