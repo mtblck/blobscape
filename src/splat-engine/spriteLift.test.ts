@@ -68,8 +68,8 @@ test('a lifted sprite has a front and a back, is thickest in its middle, and kee
   }
   assert.equal(front, back)
   assert.ok(front > 100)
-  // 8 pixels tall is 1 unit, and the body is 3 pixels thick each way at most
-  assert.ok(deepest <= 3 / 8 + 0.31 / 8 && mid > 2.5 / 8, `deepest ${deepest}, middle ${mid}`)
+  // 8 pixels tall is 1 unit, and the body is 3 pixels thick each way at most, with the eye standing a little off it
+  assert.ok(deepest <= 3 / 8 + 0.31 / 8 + 0.4 / 8 && mid > 2.5 / 8, `deepest ${deepest}, middle ${mid}`)
   assert.ok(rim < 1.5 / 8)
   for (const c of [RED, GREEN, DARK, WHITE]) assert.ok(colors.has(c.join()))
   assert.ok(!colors.has(BLUE.join()))
@@ -112,4 +112,31 @@ test('a recipe\'s mistakes are named', () => {
   assert.ok(bad.some((m) => /whole number/.test(m)))
   assert.ok(bad.some((m) => /no bone nobody/.test(m)))
   assert.throws(() => liftSprite(sprite(), r))
+})
+
+test('a ball is a sphere that glows, an outline is filled from inside, and glow survives a file', () => {
+  // a dark-edged green disc of radius 5 on a see-through ground
+  const W = 13, H = 13, data = new Uint8ClampedArray(W * H * 4)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const r = Math.hypot(x - 6, y - 6), i = (y * W + x) * 4
+    if (r <= 5.5) { const edge = r > 4.5; data.set(edge ? [10, 20, 10, 255] : [90, 180, 40, 255], i) }
+  }
+  const made = liftSprite({ width: W, height: H, data }, {
+    name: 'bulb', outline: 'fill', height: 1,
+    bones: [{ name: 'root', at: [6.5, 6.5] }],
+    parts: [{ name: 'bulb', shape: 'ball', thick: 1, glow: true, bones: ['root'] }],
+    moves: [],
+  })
+  const b = made.blobs
+  let deep = 0, dark = 0
+  for (let i = 0; i < b.count; i++) {
+    deep = Math.max(deep, Math.abs(b.center[i * 3 + 2]))
+    if (Math.max(b.color[i * 3], b.color[i * 3 + 1], b.color[i * 3 + 2]) < 0.99) dark++
+  }
+  // as deep as it is wide: half a unit across 11 pixels, so about 0.5 each way
+  assert.ok(deep > 0.4 && deep < 0.6, `half depth ${deep}`)
+  assert.equal(dark, 0, 'every blob is at full strength, the outline too')
+  assert.ok(made.glow && made.glow.every((g) => g === 255))
+  const back = readRiggedGlb(writeRiggedGlb(made))
+  assert.ok(back.glow && back.glow.length === b.count && back.glow[0] === 255)
 })

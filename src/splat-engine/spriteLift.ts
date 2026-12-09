@@ -29,15 +29,22 @@ export interface LiftPart {
   name: string
   /** Outlines round its pixels (each a polygon). The part with none takes every pixel no part before it took. */
   region?: Px[][]
-  /** `round` is puffed up from the sprite's edge inward; `flat` is a sheet of one thickness. */
-  shape: 'round' | 'flat'
+  /**
+   * `round` is puffed up from the sprite's edge inward; `flat` is a sheet of one thickness; `ball` is a sphere as
+   * big as the part's own pixels cover, about their middle (a lure, an eye on a stalk), whatever `thick` says.
+   */
+  shape: 'round' | 'flat' | 'ball'
   /** Half its thickness at its thickest, in pixels. */
   thick: number
+  /** It gives its own light: its colors are drawn at full strength and its blobs marked in `Rigged.glow`. */
+  glow?: boolean
   /** For a round part, how far in from the edge it reaches full thickness, in pixels (`thick` when left out: a round rim). */
   rim?: number
   /**
    * It lies on top of whatever is drawn under it (a side fin over the body, an eye), on both sides: the part under it
-   * is filled in beneath, and the far side's copy hangs on the bone named `<bone>.far` when there is one.
+   * is filled in beneath, and the far side's copy hangs on the bone named `<bone>.far` when there is one. Its bones
+   * with no `z` of their own stand on that surface (the far side's on the far surface), so a fin hinged there
+   * swings out from the body, not through it.
    */
   over?: boolean
   /** The bone it hangs on, or several: then it is shared out along the line through them, so it bends. */
@@ -62,8 +69,12 @@ export interface LiftRecipe {
   background?: 'alpha' | 'corner'
   /** How near the corner's color counts as background, 0 to 1 a channel (0.06). */
   tolerance?: number
-  /** `drop` peels the dark line round the sprite's edge, for styles that draw their own outline. */
-  outline?: 'keep' | 'drop'
+  /**
+   * The dark line round the sprite's edge. `drop` peels it off. `fill` keeps its pixels but paints those of round
+   * parts and balls in the nearest color inside: left dark, the line is the whole rim of a puffed-up part, a black
+   * stripe down the middle of the thing seen end on. Styles that draw outlines draw their own.
+   */
+  outline?: 'keep' | 'drop' | 'fill'
   /** How tall it stands. */
   height: number
   /** How far off the floor its lowest pixel is. */
@@ -81,6 +92,25 @@ const DISC = 0.62
 const FLAT = 0.18
 /** A flat part thinner than this is one sheet, not two. */
 const ONE_SHEET = 0.75
+/** How dark a pixel on the sprite's edge is to count as its outline. */
+const OUTLINE_UNDER = 0.13
+/** How far an `over` part stands off what it lies on, in pixels. */
+const OVER_GAP = 0.4
+
+/** The dark pixels on the edge of the sprite, and those just inside them (a line two pixels thick). */
+export function outlinePixels(image: SpriteImage, mask: Uint8Array): Uint8Array {
+  const { width: W, height: H, data: D } = image
+  const line = new Uint8Array(W * H)
+  const dark = (i: number) => (0.2126 * D[i * 4] + 0.7152 * D[i * 4 + 1] + 0.0722 * D[i * 4 + 2]) / 255 < OUTLINE_UNDER
+  for (let pass = 1; pass <= 2; pass++) {
+    const out = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H || !mask[y * W + x] || (pass === 2 && line[y * W + x] === 1)
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x
+      if (mask[i] && !line[i] && dark(i) && (out(x + 1, y) || out(x - 1, y) || out(x, y + 1) || out(x, y - 1))) line[i] = pass
+    }
+  }
+  return line
+}
 
 /** A blown-up picture read back at its own size: each art pixel is the picture's color at its middle. */
 export function artPixels(image: SpriteImage, cols: number, rows: number): SpriteImage {
@@ -111,14 +141,8 @@ export function spriteMask(image: SpriteImage, recipe: Pick<LiftRecipe, 'backgro
     while (queue.length) { const i = queue.pop()!, x = i % W, y = (i - x) / W; visit(x + 1, y); visit(x - 1, y); visit(x, y + 1); visit(x, y - 1) }
   }
   if (recipe.outline === 'drop') {
-    const lum = (i: number) => (0.2126 * D[i * 4] + 0.7152 * D[i * 4 + 1] + 0.0722 * D[i * 4 + 2]) / 255
-    const out = (x: number, y: number) => x < 0 || y < 0 || x >= W || y >= H || !mask[y * W + x]
-    const peel: number[] = []
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x
-      if (mask[i] && lum(i) < 0.13 && (out(x + 1, y) || out(x - 1, y) || out(x, y + 1) || out(x, y - 1))) peel.push(i)
-    }
-    for (const i of peel) mask[i] = 0
+    const line = outlinePixels(image, mask)
+    for (let i = 0; i < W * H; i++) if (line[i] === 1) mask[i] = 0
   }
   return mask
 }
@@ -229,8 +253,15 @@ export function liftSprite(picture: SpriteImage, recipe: LiftRecipe): Rigged {
     if (owner[i] >= 0) { mine[owner[i]][i] = 1; colorOf[owner[i]][i] = i }
     if (under[i] >= 0) mine[under[i]][i] = 1
   }
-  parts.forEach((_, p) => {
+  const line = recipe.outline === 'fill' ? outlinePixels(image, mask) : undefined
+  parts.forEach((part, p) => {
     const from = colorOf[p]
+    if (line && part.shape !== 'flat') {
+      // the outline's pixels take a color from inside, unless the part is all outline
+      let inner = 0
+      for (let i = 0; i < N; i++) if (from[i] >= 0 && !line[i]) inner++
+      if (inner) for (let i = 0; i < N; i++) if (from[i] >= 0 && line[i]) from[i] = -1
+    }
     let edge: number[] = []
     for (let i = 0; i < N; i++) if (from[i] >= 0) edge.push(i)
     while (edge.length) {
@@ -254,9 +285,14 @@ export function liftSprite(picture: SpriteImage, recipe: LiftRecipe): Rigged {
     const h = new Float32Array(N)
     const own = part.shape === 'round' && part.over ? edgeDistance(mine[p], W, H) : fromEdge
     const rim = Math.max(0.5, part.rim ?? part.thick)
+    let cx = 0, cy = 0, area = 0
+    if (part.shape === 'ball') for (let i = 0; i < N; i++) if (mine[p][i]) { cx += i % W + 0.5; cy += Math.floor(i / W) + 0.5; area++ }
+    cx /= area || 1; cy /= area || 1
+    const R = Math.sqrt(area / Math.PI)
     for (let i = 0; i < N; i++) {
       if (!mine[p][i]) continue
       if (part.shape === 'flat') h[i] = part.thick
+      else if (part.shape === 'ball') h[i] = Math.sqrt(Math.max(0.25, R * R - (i % W + 0.5 - cx) ** 2 - (Math.floor(i / W) + 0.5 - cy) ** 2))
       else { const u = Math.min(1, own[i] / rim); h[i] = part.thick * Math.sqrt(1 - (1 - u) * (1 - u)) }
     }
     return h
@@ -273,7 +309,15 @@ export function liftSprite(picture: SpriteImage, recipe: LiftRecipe): Rigged {
   const world = (x: number, y: number, z: number): Vec3 => [(x - (x0 + x1 + 1) / 2) * unit, (y1 + 1 - y) * unit + (recipe.float ?? 0), z * unit]
 
   const index = new Map(recipe.bones.map((b, i) => [b.name, i]))
-  const bones: Bone[] = recipe.bones.map((b, i) => ({ name: b.name, parent: i ? index.get(b.parent ?? recipe.bones[0].name)! : -1, head: world(b.at[0], b.at[1], b.z ?? 0) }))
+  // a bone an `over` part hangs on stands on the surface the part lies on, its far twin on the far surface
+  const stands = new Map<string, number>()
+  const bedAt = (at: Px) => { const x = Math.min(W - 1, Math.max(0, Math.floor(at[0]))), y = Math.min(H - 1, Math.max(0, Math.floor(at[1]))); let best = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < W && ny < H) best = Math.max(best, bed[ny * W + nx]) } return best }
+  for (const part of parts) if (part.over) for (const name of part.bones) {
+    const z = bedAt(recipe.bones[index.get(name)!].at) + OVER_GAP
+    stands.set(name, z)
+    if (index.has(`${name}.far`)) stands.set(`${name}.far`, -z)
+  }
+  const bones: Bone[] = recipe.bones.map((b, i) => ({ name: b.name, parent: i ? index.get(b.parent ?? recipe.bones[0].name)! : -1, head: world(b.at[0], b.at[1], b.z ?? stands.get(b.name) ?? 0) }))
   /** A point's share of each bone of a chain: between the two bones whose dots it lies between, along the line through them. */
   const shares = (names: string[], x: number, y: number): [number, number][] => {
     if (names.length === 1) return [[index.get(names[0])!, 1]]
@@ -290,22 +334,29 @@ export function liftSprite(picture: SpriteImage, recipe: LiftRecipe): Rigged {
 
   const blobs = new Blobs(N * 3)
   const pairs: [number, number][][] = []
+  const glows: number[] = []
   const width = DISC * unit
+  let lit = false
   const put = (x: number, y: number, z: number, n: Vec3, from: number, stretch: number, on: [number, number][]) => {
     const l = Math.hypot(n[0], n[1], n[2]) || 1
+    let color: Vec3 = [D[from * 4] / 255, D[from * 4 + 1] / 255, D[from * 4 + 2] / 255]
+    // what gives its own light is drawn at its color's full strength
+    if (lit) { const m = Math.max(color[0], color[1], color[2], 1e-3); color = [color[0] / m, color[1] / m, color[2] / m] }
     // the picture's y runs down, the world's up
-    blobs.push({ center: world(x + 0.5, y + 0.5, z), scale: [width * stretch, width * stretch, width * FLAT], quat: quatFacing([n[0] / l, -n[1] / l, n[2] / l]), color: [D[from * 4] / 255, D[from * 4 + 1] / 255, D[from * 4 + 2] / 255], opacity: 0.95 })
+    blobs.push({ center: world(x + 0.5, y + 0.5, z), scale: [width * stretch, width * stretch, width * FLAT], quat: quatFacing([n[0] / l, -n[1] / l, n[2] / l]), color, opacity: 0.95 })
     pairs.push(on)
+    glows.push(lit ? 255 : 0)
   }
   parts.forEach((part, p) => {
     const h = half[p], M = mine[p]
+    lit = !!part.glow
     const far = part.over ? part.bones.map((b) => (index.has(`${b}.far`) ? `${b}.far` : b)) : part.bones
     const top = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H || !M[y * W + x] ? -1 : h[y * W + x])
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x
       if (!M[i]) continue
       const from = colorOf[p][i]
-      const t = h[i], lift = part.over ? bed[i] : 0
+      const t = h[i], lift = part.over ? bed[i] + OVER_GAP : 0
       const l = top(x - 1, y), r = top(x + 1, y), u = top(x, y - 1), d = top(x, y + 1)
       // the slope of the surface, from neighbors that are part of it
       const gx = ((r < 0 ? t : r) - (l < 0 ? t : l)) / 2, gy = ((d < 0 ? t : d) - (u < 0 ? t : u)) / 2
@@ -328,5 +379,5 @@ export function liftSprite(picture: SpriteImage, recipe: LiftRecipe): Rigged {
   const clips = recipe.moves.map((m) => recordClip(m.name, skeleton, liftPose(m), m.seconds, LIFT_FPS))
   skeleton.reset()
   skeleton.update()
-  return { name: recipe.name, blobs, skin, skeleton, clips }
+  return { name: recipe.name, blobs, skin, skeleton, clips, ...(glows.some((g) => g) ? { glow: Uint8Array.from(glows) } : {}) }
 }

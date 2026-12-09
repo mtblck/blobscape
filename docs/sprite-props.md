@@ -51,3 +51,16 @@ looks from everywhere else.
 Light given off (a lure's glow), finer blobs than one a pixel, a page to drop a picture on and draw the parts and
 bones by hand, morphs for squash and stretch, and cutting the result for the pixel renderer with paint a pixel at
 a time.
+
+## What the first fish taught (2026-12-09)
+
+- Set `"outline": "fill"` for anything with round parts. Left dark, the sprite's outline becomes the whole rim of a
+  puffed-up part: a black stripe down the middle of the thing seen end on.
+- A lure, a bulb or an eye on a stalk is a `ball` (a true sphere as big as its pixels cover), with `"glow": true`
+  when it gives light: its colors are drawn at full strength, which pixel art gives a halo, and its blobs are marked
+  in the file (`_GLOW`).
+- A fin that lies on the body is an `over` part on a bone put at its root, where it joins the body. The bone stands
+  on the body's surface by itself, so swing it about `y` with a `bias` that keeps it opening outward (the far side's
+  bone the other way). Swung about a bone in the body's middle, it passes through the body.
+- An open mouth wants parts of its own, thinner than the head round it, or the teeth are a slab as wide as the head.
+- End on is still the weak view: a side view says nothing of how wide a thing is or what its face looks like.
