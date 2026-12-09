@@ -20,6 +20,7 @@
     "reel": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-reel.mjs",
     "bake": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/bake.mjs",
     "scene": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/scene.mjs",
+    "sprite": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sprite-prop.mjs",
     "capture": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/capture.mjs",
     "props": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/record-props.mjs"
   },
