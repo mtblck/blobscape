@@ -22947,6 +22947,12 @@
        "optional": true,
        "type": "Morph[]",
        "doc": "Blend shapes on the blobs (morph.ts), applied to the rest blobs before skinning; clips key their weights."
+      },
+      {
+       "name": "glow",
+       "optional": true,
+       "type": "Uint8Array<ArrayBufferLike>",
+       "doc": "How much each blob gives its own light, a byte a blob (a stage's `Actor.glow`); in a file, the `_GLOW` attribute."
       }
      ]
     },
