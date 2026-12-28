@@ -70,6 +70,8 @@ export interface Rigged {
   clips: Clip[]
   /** Blend shapes on the blobs (morph.ts), applied to the rest blobs before skinning; clips key their weights. */
   morphs?: Morph[]
+  /** How much each blob gives its own light, a byte a blob (a stage's `Actor.glow`); in a file, the `_GLOW` attribute. */
+  glow?: Uint8Array
 }
 
 /**
@@ -229,6 +231,7 @@ export function writeRiggedGlb(r: Rigged): Uint8Array {
     [`${SPLATS}:SH_DEGREE_0_COEF_0`]: w.add(sh0, FLOAT, 'VEC3', n),
     JOINTS_0: w.add(skin.joints.slice(0, n * 4), UBYTE, 'VEC4', n),
     WEIGHTS_0: w.add(weights, FLOAT, 'VEC4', n),
+    ...(r.glow ? { _GLOW: w.add(r.glow.slice(0, n), UBYTE, 'SCALAR', n) } : {}),
   }
 
   const morphs = r.morphs?.length ? r.morphs : undefined
@@ -626,7 +629,8 @@ export function readRiggedGlb(bytes: Uint8Array): Rigged {
     }
     return { name: anim.name ?? `clip${ai}`, times, rotations, offsets, ...(sizes.some(Boolean) ? { sizes } : {}), ...(weights ? { weights } : {}) }
   })
-  return { name: json.nodes[meshNode].name ?? '', blobs, skin, skeleton, clips, ...(morphs ? { morphs } : {}) }
+  const glow = at._GLOW !== undefined && json.accessors[at._GLOW].componentType === UBYTE ? Uint8Array.from(read(at._GLOW, Uint8Array)) : undefined
+  return { name: json.nodes[meshNode].name ?? '', blobs, skin, skeleton, clips, ...(morphs ? { morphs } : {}), ...(glow?.length === n ? { glow } : {}) }
 }
 
 const SIZES: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT3: 9, MAT4: 16 }
