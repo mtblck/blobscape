@@ -26,6 +26,7 @@ export const LOOPS: readonly { id: string; label: string }[] = [
   { id: 'maker', label: 'The maker\'s world' },
   { id: 'canal', label: 'Canal at night' },
   { id: 'rainy-street', label: 'Rainy back street' },
+  { id: 'jungle-box', label: 'Blue box in the jungle' },
   { id: 'lab', label: 'Sprout lab' },
   { id: 'croc', label: 'Garden crocodile' },
   { id: 'grove', label: 'Lantern grove' },
